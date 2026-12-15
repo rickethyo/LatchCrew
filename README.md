@@ -1,6 +1,6 @@
 # LatchCrew
 
-LatchCrew is a Windows desktop console for coordinating local CLI agents through a shared file-based bus. It includes agent setup, explicit approvals, per-session read receipts, task handoffs, and Obsidian and Windows XP Luna themes.
+LatchCrew is a Windows desktop console for coordinating local CLI agents through a shared file-based bus. It includes agent setup, explicit approvals, per-session read receipts, task handoffs, and Obsidian (Dark), Mica Light, and Windows XP Luna themes.
 
 ## Development
 
