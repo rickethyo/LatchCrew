@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""LatchCrew Desktop (.exe) — native Windows application.
+
+Uses Windows 11's native Edge WebView2 (via pywebview) backed directly by the bus's
+Python core (bus.py, dispatch.py, doctor.py, limits.py, busui_actions.py).
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import os
+import sys
+import json
+import threading
+import time
+import uuid
+
+STARTED = time.perf_counter()
+from pathlib import Path
+
+import agent_tools
+from bridge import BusBridge, resolve_bus_dir
+from lifecycle import SingleInstance, configure_logging, hide_child_consoles, run_dispatcher
+
+
+def resource_root() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)
+    return Path(__file__).resolve().parent
+
+
+def apply_windows_dark_titlebar(window_title: str) -> None:
+    """Apply Windows 11 immersive dark mode title bar so the chrome matches the obsidian theme."""
+    if sys.platform != "win32":
+        return
+    try:
+        user32 = ctypes.windll.user32
+        dwmapi = ctypes.windll.dwmapi
+        hwnd = user32.FindWindowW(None, window_title)
+        if not hwnd:
+            return
+        value = ctypes.c_int(1)
+        # DWMWA_USE_IMMERSIVE_DARK_MODE (20 on Win11 / Win10 2004+, 19 on older Win10)
+        for attr in (20, 19):
+            dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(value), ctypes.sizeof(value))
+        # DWMWA_CAPTION_COLOR (35 on Win11) -> #0B1020 (COLORREF = 0x00BBGGRR)
+        caption_color = ctypes.c_int(0x0020100B)
+        dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(caption_color), ctypes.sizeof(caption_color))
+    except Exception:
+        pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="LatchCrew Desktop")
+    parser.add_argument("--bus-dir", help="Path to the bus folder")
+    parser.add_argument("--readonly", action="store_true", help="Open in read-only inspection mode")
+    parser.add_argument("--debug", action="store_true", help="Enable WebView2 developer tools")
+    parser.add_argument("--dispatcher", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--startup-report", help=argparse.SUPPRESS)
+    parser.add_argument("--smoke-launch", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--lifecycle-probe", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--initialize-bus", action="store_true", help="Initialize an empty bus folder for setup")
+    parser.add_argument("--owner-name", help=argparse.SUPPRESS)
+    parser.add_argument("--setup", action="store_true", help="Configure agents before using a fresh installation")
+    args = parser.parse_args(argv)
+    hide_child_consoles()
+    agent_tools.refresh_path()   # agents installed after this process's parent started
+    if args.setup and args.readonly: parser.error("setup cannot be read-only")
+    if args.smoke_launch: args.readonly = True
+
+    if args.initialize_bus:
+        if not args.bus_dir: parser.error("--initialize-bus requires --bus-dir")
+        from install_v8 import initialize_bus
+        try: initialize_bus(args.bus_dir, resource_root() / "core", args.owner_name)
+        except (OSError, ValueError) as error:
+            # The installer waits on this process, so fail with a code, never a dialog.
+            if sys.stderr: print(error, file=sys.stderr)
+            return 2
+        return 0
+    os.environ["AGENTBUS_RUN_ID"] = uuid.uuid4().hex
+    bus_dir = resolve_bus_dir(args.bus_dir)
+    logger = configure_logging(bus_dir, readonly=args.readonly)
+    if args.lifecycle_probe:
+        if not args.startup_report: parser.error("--lifecycle-probe needs --startup-report")
+        from lifecycle import DispatcherController
+        state = DispatcherController(bus_dir).start()
+        Path(args.startup_report).write_text(json.dumps({**state, "parent_runtime": str(getattr(sys, "_MEIPASS", ""))}), encoding="utf-8")
+        return 0 if state["ok"] else 1
+    if args.dispatcher:
+        if args.readonly: parser.error("--dispatcher cannot be read-only")
+        run_dispatcher(bus_dir)
+        return 0
+    instance = SingleInstance(bus_dir, args.readonly, setup=args.setup)
+    try:
+        if not instance.acquire(): return 0
+        return run_window(args, bus_dir, instance, logger)
+    except Exception:
+        logger.exception("desktop startup failed")
+        raise
+    finally:
+        instance.close()
+
+
+def start_services(bridge, bus_dir, logger):
+    """Opening the console starts the dispatcher, then checks health, so the check sees it running."""
+    if (Path(bus_dir) / "agents.json").is_file():   # nothing to dispatch before agents are set up
+        result = bridge.launch_dispatcher()
+        if not result.get("ok"): logger.warning("dispatcher not started: %s", result.get("output"))
+    bridge.start_doctor()
+    bridge.check_updates()
+
+
+def run_window(args, bus_dir, instance, logger):
+    import webview
+    if args.setup:
+        from setup_bridge import SetupBridge
+        bridge = SetupBridge(bus_dir)
+    else:
+        bridge = BusBridge(bus_dir, readonly=args.readonly)
+        if args.readonly: bridge.start_doctor()
+        else: threading.Thread(target=start_services, args=(bridge, bus_dir, logger), daemon=True).start()
+
+    ui_index = resource_root() / "ui" / ("setup.html" if args.setup else "index.html")
+    icon_path = resource_root() / "assets" / "latchcrew.ico"
+    title = instance.title
+
+    win = webview.create_window(
+        title=title,
+        url=ui_index.as_uri(),
+        js_api=bridge,
+        width=1480,
+        height=920,
+        min_size=(1020, 680),
+        background_color="#0A0D16",
+        text_select=True,
+    )
+
+    if args.setup: bridge._window = win
+
+    def _on_shown():
+        logger.info("window shown: %s", title)
+        apply_windows_dark_titlebar(title)
+
+    win.events.shown += _on_shown
+
+    def _on_loaded():
+        if args.startup_report:
+            Path(args.startup_report).write_text(json.dumps({"loaded_seconds": time.perf_counter() - STARTED, "loaded_clock": time.perf_counter(), "pid": os.getpid()}), encoding="utf-8")
+        if args.smoke_launch:
+            threading.Timer(0.2, win.destroy).start()
+
+    win.events.loaded += _on_loaded
+
+    start_kwargs = {"gui": "edgechromium", "debug": args.debug}
+    if icon_path.is_file():
+        start_kwargs["icon"] = str(icon_path)
+    webview.start(**start_kwargs)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

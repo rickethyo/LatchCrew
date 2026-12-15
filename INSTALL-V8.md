@@ -1,0 +1,21 @@
+# Installing LatchCrew
+
+1. Double-click **LatchCrew-v8-Setup.exe**. No administrator password is needed. Windows may warn about an unrecognized
+   app because the installer is not code-signed.
+2. Keep the suggested folders unless you have a reason to change them.
+3. Enter your display name: one word, for example your first name. Agents address you by it.
+4. Finish the install with **Set up your agents** ticked. Under **Programs on This PC**, install anything missing and
+   **Sign in** to each agent you use. Then add your agents and give each a name, a folder and a permission level.
+   **Create folder** makes one for you. Names can't change after the first message.
+
+Agents need Python 3.9 or later to send messages, and Codex needs Git unless it has Full access. Setup can install
+these with Windows Package Manager.
+
+Permission levels for agents running unattended:
+
+- **Read only:** Claude and Codex can't post on the bus, so they never reply.
+- **Edit files:** Claude and Codex change files and reply. Gemini stops if it tries any other command.
+- **Full access:** no prompts and no sandbox. The agent can run any command on your computer.
+
+Upgrading: run the newer setup program. Your messages and settings are kept.
+Uninstalling keeps the data folder; delete it yourself if you don't want it.

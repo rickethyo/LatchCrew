@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Unit tests for agentbus-desktop/bridge.py on an isolated copy of live agentbus."""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+DESKTOP_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(DESKTOP_DIR))
+
+from bridge import BusBridge, resolve_bus_dir
+
+
+class BridgeTests(unittest.TestCase):
+    CORE = DESKTOP_DIR / "core"   # never the installed bus, which changes under the tests
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="busdesk-test-"))
+        for f in ("bus.py", "dispatch.py", "doctor.py", "align.py", "limits.py", "receipt_store.py", "party_names.py", "tasks.json"):
+            src = self.CORE / f
+            if src.is_file():
+                shutil.copy2(src, self.tmp / f)
+        (self.tmp / "agents.json").write_text('{"agents": {}}', encoding="utf-8")
+        (self.tmp / "names.json").write_text('{"A": "Ann", "S": "Ben", "G": "Gemini", "R": "Sam"}', encoding="utf-8")
+        for d in ("msgs", "claims", "state", "tasks"):
+            (self.tmp / d).mkdir()
+        # Reset bus modules so bridge binds to self.tmp
+        for mod in list(sys.modules):
+            if mod in ("bus", "bus_actions", "receipt_store", "party_names", "dispatch", "doctor", "align", "limits"):
+                del sys.modules[mod]
+        self.bridge = BusBridge(self.tmp, readonly=False)
+        os.environ["AGENTBUS_AGENT"] = "S"
+        self.s1 = self.bridge._bus.post("S", "Sam", "ask", "Approve merge of PR 401?")
+        self.s2 = self.bridge._bus.post("S", "Sam", "ask", "Keep ExampleProject bezel glow subtle?")
+        os.environ.pop("AGENTBUS_AGENT")
+
+    def tearDown(self):
+        if str(self.tmp) in sys.path:
+            sys.path.remove(str(self.tmp))
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_snapshot_is_json_serializable(self):
+        snap = self.bridge.get_snapshot()
+        encoded = json.dumps(snap)
+        self.assertIn(self.s1, encoded)
+        self.assertEqual(len(snap["agents"]), 4)
+        self.assertEqual(len(snap["needs"]), 2)
+        self.assertEqual(len(snap["messages"]), 2)
+
+    def test_reply_picker_and_explicit_close(self):
+        chk = self.bridge.check_reply_needed("@ben yes, keep it subtle")
+        self.assertTrue(chk["needsPicker"])
+        self.assertEqual(len(chk["asks"]), 2)
+        res = self.bridge.send_explicit_reply("S", "ask", "Yes, keep it subtle", [self.s2])
+        self.assertTrue(res["ok"])
+        snap = self.bridge.get_snapshot()
+        self.assertEqual([n["id"] for n in snap["needs"]], [self.s1])
+
+    def test_structured_approval_closes_matching_ask(self):
+        ctx = self.bridge.approval_context("S")
+        self.assertEqual(ctx["matchingAsk"]["S"]["id"], self.s1)
+        res = self.bridge.send_approval("S", "merge", "PR 401", 8, self.s1)
+        self.assertTrue(res["ok"])
+        detail = self.bridge.get_detail(f"msg:{res['id']}")
+        self.assertTrue(len(detail["history"]) >= 1)
+
+    def last(self):
+        return self.bridge._bus.load()[-1]
+
+    def test_js_sees_only_the_api_methods(self):
+        """pywebview exposes public attributes to JavaScript, so modules and paths must be private."""
+        public = {n for n in vars(self.bridge) if not n.startswith("_")}
+        self.assertEqual(public, {"readonly"})
+
+    def test_chain_with_at_agent_does_not_open_the_picker(self):
+        for line in ("@ben hold on ; /open", "@ben hold on && /open"):
+            self.assertFalse(self.bridge.check_reply_needed(line)["needsPicker"], line)
+
+    def test_typed_approval_is_scoped_and_closes_the_approval_ask(self):
+        for line in ("/approve @ben merge PR 401", "@ben /approve merge PR 402"):
+            res = self.bridge.run_command(line)
+            self.assertTrue(res["ok"], res)
+            m = self.last()
+            self.assertEqual((m.kind, m.fields.get("action")), ("approve", "merge"))
+            self.assertTrue(m.fields.get("target") and m.fields.get("expires"))
+        self.assertEqual([n["id"] for n in self.bridge.get_snapshot()["needs"]], [self.s2])
+
+    def test_vague_approval_posts_nothing(self):
+        n = len(self.bridge._bus.load())
+        for line in ("/approve @ben looks good", "/approve @ben", "/approve merge PR 1", "@ben /approve"):
+            res = self.bridge.run_command(line)
+            self.assertFalse(res["ok"], line)
+            self.assertIn("openApprove", res)
+        self.assertEqual(len(self.bridge._bus.load()), n)
+
+    def test_failed_commands_report_failure(self):
+        for line in ("/nonsense", "/close", "/reply A99 hi", "/nonsense && /open"):
+            self.assertFalse(self.bridge.run_command(line)["ok"], line)
+        self.assertTrue(self.bridge.run_command("/open")["ok"])
+
+    def test_chain_runs_each_command(self):
+        res = self.bridge.run_command(f"/close {self.s2} ; /open")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual([n["id"] for n in self.bridge.get_snapshot()["needs"]], [self.s1])
+
+    def test_dispatcher_buttons_use_the_controller(self):
+        calls = []
+
+        class Fake:
+            def start(self): calls.append("start"); return {"ok": True}
+            def toggle_pause(self): calls.append("pause"); return {"ok": True}
+
+        self.bridge._lifecycle = Fake()
+        self.bridge.launch_dispatcher()
+        self.bridge.toggle_dispatcher_pause()
+        self.bridge.readonly = True
+        self.assertFalse(self.bridge.launch_dispatcher()["ok"])
+        self.assertFalse(self.bridge.toggle_dispatcher_pause()["ok"])
+        self.assertEqual(calls, ["start", "pause"])
+
+    def test_pause_toggles_the_shared_flag(self):
+        for paused in (True, False):
+            self.assertEqual(self.bridge.toggle_dispatcher_pause()["paused"], paused)
+            self.assertEqual(self.bridge.get_snapshot()["dispatcher"]["paused"], paused)
+
+    def test_a_wrong_bus_dir_never_falls_back_to_the_live_bus(self):
+        self.assertEqual(resolve_bus_dir(str(self.tmp)), self.tmp.resolve())
+        with self.assertRaises(FileNotFoundError):
+            resolve_bus_dir(str(self.tmp / "nope"))
+        os.environ["AGENTBUS_DIR"] = str(self.tmp / "nope")
+        try:
+            with self.assertRaises(FileNotFoundError):
+                resolve_bus_dir()
+        finally:
+            os.environ.pop("AGENTBUS_DIR")
+
+    def configure(self):
+        cwd = str(self.tmp)
+        exe = sys.executable
+        cfg = {"branches": ["master"], "poll_seconds": 15, "agents": {
+            "A": {"enabled": True, "cwd": cwd, "cmd": [exe, "{prompt}"]},
+            "S": {"enabled": True, "cwd": cwd, "cmd": [exe, "{prompt}"], "max_runs_per_hour": 4}}}
+        # A stand-in program named like the CLI, so no real agent is needed or started.
+        for x, name in (("A", "claude.exe"), ("S", "codex.exe")):
+            fake = self.tmp / name
+            fake.write_bytes(b"")
+            cfg["agents"][x]["cmd"] = [str(fake), "exec", "{prompt}"] if x == "S" else [str(fake), "-p", "{prompt}"]
+        (self.tmp / "agents.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+    def config(self):
+        return json.loads((self.tmp / "agents.json").read_text(encoding="utf-8"))
+
+    def test_permissions_change_one_agent_and_keep_the_rest(self):
+        self.configure()
+        before = self.config()
+        refused = self.bridge.set_agent_permission("S", "edit")   # Codex below full access needs a Git folder
+        self.assertFalse(refused["ok"])
+        self.assertIn("Git repository", refused["output"])
+        (Path(before["agents"]["S"]["cwd"]) / ".git").mkdir()
+        self.assertTrue(self.bridge.set_agent_permission("S", "edit")["ok"])
+        after = self.config()
+        cmd = after["agents"]["S"]["cmd"]
+        self.assertEqual(cmd[1:3] + cmd[4:], ["exec", "--add-dir", "--sandbox", "workspace-write", "{prompt}"])
+        self.assertEqual(after["agents"]["A"], before["agents"]["A"])
+        self.assertEqual((after["branches"], after["agents"]["S"]["max_runs_per_hour"]), (["master"], 4))
+        levels = {a["letter"]: a["level"] for a in self.bridge.get_agent_permissions()["agents"]}
+        self.assertEqual(levels, {"A": "default", "S": "edit"})
+
+    def test_full_access_needs_confirmation(self):
+        self.configure()
+        res = self.bridge.set_agent_permission("A", "full")
+        self.assertTrue(res["needsConfirm"])
+        self.assertNotIn("--dangerously-skip-permissions", self.config()["agents"]["A"]["cmd"])
+        self.assertTrue(self.bridge.set_agent_permission("A", "full", True)["ok"])
+        self.assertIn("--dangerously-skip-permissions", self.config()["agents"]["A"]["cmd"])
+        self.assertTrue(self.bridge.set_agent_permission("A", "read")["ok"])
+        self.assertNotIn("--dangerously-skip-permissions", self.config()["agents"]["A"]["cmd"])
+
+    def test_agents_can_be_removed_and_added_back(self):
+        self.configure()
+        self.assertTrue(self.bridge.set_agent_enabled("A", False)["ok"])
+        self.assertFalse(self.config()["agents"]["A"]["enabled"])
+        self.assertTrue(self.bridge.set_agent_enabled("A", True)["ok"])
+        self.assertFalse(self.bridge.set_agent_enabled("G", True)["ok"])
+
+    def test_readonly_cannot_change_agents(self):
+        self.configure()
+        before = self.config()
+        self.bridge.readonly = True
+        self.assertFalse(self.bridge.set_agent_permission("A", "read")["ok"])
+        self.assertFalse(self.bridge.set_agent_enabled("A", False)["ok"])
+        self.assertEqual(self.config(), before)
+
+    def test_readonly_blocks_mutations(self):
+        self.bridge.readonly = True
+        res = self.bridge.run_command("@ben hello")
+        self.assertFalse(res["ok"])
+        self.assertIn("Read-only", res["output"])
+        ap = self.bridge.send_approval("S", "merge", "PR 401", 8, self.s1)
+        self.assertFalse(ap["ok"])
+        self.assertIn("Read-only", ap["output"])
+
+    def card(self, i):
+        return next(m for m in self.bridge.get_snapshot()["messages"] if m["id"] == i)
+
+    def test_times_are_utc_iso(self):
+        snap = self.bridge.get_snapshot()
+        for row in snap["messages"]:
+            self.assertRegex(row["when"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_polling_marks_nothing_and_a_visible_ack_does(self):
+        self.bridge.get_snapshot()
+        self.bridge.get_detail(f"msg:{self.s1}")
+        self.assertNotIn(self.s1, self.bridge._bus.read_ids("R"))
+        self.assertTrue(self.bridge.mark_visible_read([self.s1, "S999"])["ok"])
+        self.assertIn(self.s1, self.bridge._bus.read_ids("R"))
+        self.assertNotIn(self.s2, self.bridge._bus.read_ids("R"))
+        self.bridge.readonly = True
+        self.assertFalse(self.bridge.mark_visible_read([self.s2])["ok"])
+
+
+class ReceiptBridgeTests(BridgeTests):
+    """Every bridge test again, plus receipts."""
+
+    def test_receipts_name_the_session_and_reading_is_not_taking(self):
+        bus = self.bridge._bus
+        os.environ["AGENTBUS_AGENT"] = "S"
+        h = bus.post("S", "Ann", "handoff", "Bridge is yours")
+        os.environ.pop("AGENTBUS_AGENT")
+        self.assertTrue(self.card(h)["needsTake"])
+        bus.mark_read("A", [h], how="inbox", session_id="run-1", session_kind="cli")
+        card = self.card(h)
+        self.assertEqual([(r["name"], r["session_id"], r["how"]) for r in card["receipts"]], [("Ann", "run-1", "inbox")])
+        self.assertTrue(card["receipts"][0]["time"].endswith("Z"))
+        self.assertEqual((card["taken"], card["needsTake"]), ([], True))
+        bus.mark_taken("A", [h], session_id="run-2")
+        card = self.card(h)
+        self.assertEqual(([t["name"] for t in card["taken"]], card["needsTake"]), (["Ann"], False))
+
+    def test_a_reply_counts_as_taken(self):
+        os.environ["AGENTBUS_AGENT"] = "S"
+        h = self.bridge._bus.post("S", "Ann", "handoff", "Please review")
+        os.environ["AGENTBUS_AGENT"] = "A"
+        self.bridge._bus.post("A", "Ben", "fyi", "Reviewed, all fine", re_=h)
+        os.environ.pop("AGENTBUS_AGENT")
+        self.assertFalse(self.card(h)["needsTake"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

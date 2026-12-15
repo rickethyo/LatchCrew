@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LatchCrew Setup</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="setup.css" />
+</head>
+<body>
+  <div class="setup-shell">
+    <!-- Top Bar (shared Obsidian & Windows XP Luna visual system) -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-emblem" aria-hidden="true">
+          <span class="emblem-ring"></span>
+          <span class="emblem-gem">◆</span>
+        </div>
+        <div class="brand-copy">
+          <div class="brand-title-row">
+            <span class="brand-name">LatchCrew Setup</span>
+            <span class="version-chip">v8 · Onboarding</span>
+          </div>
+          <span class="brand-sub" id="setup-subtitle">Configure your LatchCrew folder and headless agent roster</span>
+        </div>
+      </div>
+
+      <!-- 3-Step Clickable Stepper -->
+      <nav class="stepper" aria-label="Setup steps" id="stepper">
+        <button class="step-pill active" data-step="1" type="button">
+          <span class="step-num">1</span>
+          <span class="step-label">Bus Folder</span>
+        </button>
+        <span class="step-sep" aria-hidden="true">›</span>
+        <button class="step-pill" data-step="2" type="button">
+          <span class="step-num">2</span>
+          <span class="step-label">Agents</span>
+        </button>
+        <span class="step-sep" aria-hidden="true">›</span>
+        <button class="step-pill" data-step="3" type="button">
+          <span class="step-num">3</span>
+          <span class="step-label">Validate &amp; Save</span>
+        </button>
+      </nav>
+
+      <div class="top-actions">
+        <select id="theme-select" class="theme-select" aria-label="Theme" title="Switch UI theme">
+          <option value="obsidian">◆ Obsidian</option>
+          <option value="xp">⊞ XP Luna</option>
+        </select>
+      </div>
+    </header>
+
+    <!-- Main 2-Column Onboarding Workspace -->
+    <main class="setup-workspace">
+      <!-- Left: Active Step Content -->
+      <section class="setup-main">
+        <!-- STEP 1: Bus Folder & Mode -->
+        <div class="step-panel" id="step-1">
+          <div class="panel-block setup-card">
+            <div class="section-head">
+              <span class="section-title">1 · Choose LatchCrew Folder</span>
+              <span class="section-meta" id="bus-status-chip">Checking…</span>
+            </div>
+            <p class="setup-intro">
+              Select the folder that stores your LatchCrew runtime (<code>agents.json</code>, messages, claims, and state).
+              No agents or dispatcher will start during onboarding.
+            </p>
+
+            <div class="field">
+              <label class="form-label" for="bus-dir-input">Bus Directory</label>
+              <div class="path-row">
+                <input
+                  type="text"
+                  id="bus-dir-input"
+                  class="form-control mono-input"
+                  placeholder="C:\Users\you\AppData\Local\LatchCrew\bus"
+                  autocomplete="off"
+                />
+                <button type="button" class="btn btn-ghost" id="btn-browse-bus">Browse…</button>
+                <button type="button" class="btn btn-ghost" id="btn-inspect-bus">Inspect</button>
+              </div>
+            </div>
+
+            <div class="detect-banner" id="detect-banner"></div>
+
+            <!-- Mode Selector (shown when existing agents.json is detected) -->
+            <div class="mode-choices" id="mode-choices" hidden>
+              <label class="mode-card" id="mode-card-reuse">
+                <input type="radio" name="config-mode" value="reuse" id="mode-reuse" />
+                <div class="mode-copy">
+                  <div class="mode-title">Reuse Existing Configuration</div>
+                  <div class="mode-desc">Keep your current <code>agents.json</code> intact, validate it, and open the console without overwriting.</div>
+                </div>
+              </label>
+              <label class="mode-card" id="mode-card-replace">
+                <input type="radio" name="config-mode" value="replace" id="mode-replace" checked />
+                <div class="mode-copy">
+                  <div class="mode-title">Reconfigure &amp; Update (with Automatic Backup)</div>
+                  <div class="mode-desc">Edit agents below. Existing <code>agents.json</code> will be backed up before saving changes.</div>
+                </div>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- STEP 2: Names & Agents -->
+        <div class="step-panel" id="step-2" hidden>
+          <div class="panel-block owner-name-card" id="owner-name-card">
+            <div class="section-head">
+              <span class="section-title">Your Display Name</span>
+              <span class="section-meta" id="names-lock-chip">Required · shown on your messages</span>
+            </div>
+            <div class="field">
+              <label class="form-label" for="cfg-owner">Your display name <span class="req-star" aria-hidden="true">*</span></label>
+              <input
+                type="text"
+                id="cfg-owner"
+                class="form-control mono-input"
+                placeholder="e.g. Alex"
+                autocomplete="off"
+                required
+              />
+              <span class="field-hint" id="owner-name-hint">One word, 2–20 chars (letters, digits, <code>-</code> or <code>_</code>), starting with a letter. Unique across all crew members.</span>
+              <span class="field-error-text" id="owner-name-error" hidden></span>
+            </div>
+          </div>
+
+          <div class="panel-block setup-card tools-card">
+            <div class="section-head">
+              <span class="section-title">Programs on This PC</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-check-tools">↻ Check again</button>
+            </div>
+            <p class="setup-intro">Install what you need, then sign in to each agent. Installing and signing in open their own window.</p>
+            <div id="tools-list"></div>
+          </div>
+
+          <div class="panel-block add-agent-bar">
+            <div class="add-agent-copy">
+              <div class="add-agent-title">Configured Agents</div>
+              <div class="add-agent-sub">Add only the agents installed on this machine, or remove/disable any agent anytime.</div>
+            </div>
+            <div class="add-agent-actions" id="add-agent-actions"></div>
+          </div>
+
+          <div class="agents-stack" id="agents-editor-list"></div>
+
+          <details class="panel-block advanced-drawer" id="advanced-drawer">
+            <summary class="advanced-summary">
+              <span>Advanced Bus Timing</span>
+              <span class="section-meta">Optional · defaults prefilled</span>
+            </summary>
+            <div class="advanced-body">
+              <div class="form-grid-4">
+                <label class="field">
+                  <span class="form-label">Poll (sec)</span>
+                  <input type="number" id="cfg-poll" class="form-control" min="5" max="300" />
+                </label>
+                <label class="field">
+                  <span class="form-label">Debounce (sec)</span>
+                  <input type="number" id="cfg-debounce" class="form-control" min="0" max="600" />
+                </label>
+                <label class="field">
+                  <span class="form-label">Live window (min)</span>
+                  <input type="number" id="cfg-live" class="form-control" min="1" max="120" />
+                </label>
+                <label class="field">
+                  <span class="form-label">Align (min)</span>
+                  <input type="number" id="cfg-align" class="form-control" min="1" max="240" />
+                </label>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- STEP 3: Validate & Save -->
+        <div class="step-panel" id="step-3" hidden>
+          <div class="panel-block setup-card">
+            <div class="section-head">
+              <span class="section-title">3 · Validation &amp; Safety Check</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-revalidate">↻ Re-validate</button>
+            </div>
+
+            <div class="validation-box" id="validation-box"></div>
+
+            <div class="safety-notes">
+              <div class="safety-item">
+                <span class="safety-icon">🛡</span>
+                <span id="safety-backup-text">Fresh install: a new <code>agents.json</code> will be written to the selected bus folder.</span>
+              </div>
+              <div class="safety-item">
+                <span class="safety-icon">⏸</span>
+                <span>No agent runs during setup. Opening the console afterwards starts the dispatcher, which wakes agents when they are asked something.</span>
+              </div>
+            </div>
+
+            <div class="json-preview-head">
+              <span class="form-label">Config Preview (<code>agents.json</code>)</span>
+              <span class="section-meta" id="preview-meta"></span>
+            </div>
+            <pre class="json-preview" id="json-preview"></pre>
+
+            <div class="save-receipt" id="save-receipt" hidden></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Live Setup Summary Rail -->
+      <aside class="setup-side">
+        <section class="panel-block summary-card">
+          <div class="section-head">
+            <span class="section-title">Setup Summary</span>
+            <span class="count-badge" id="enabled-count-badge">0 Enabled</span>
+          </div>
+          <div class="summary-block">
+            <div class="summary-label">Target Bus Folder</div>
+            <div class="summary-value mono-text" id="sum-bus-dir">—</div>
+          </div>
+          <div class="summary-block">
+            <div class="summary-label">Configuration Mode</div>
+            <div class="summary-value" id="sum-mode">Fresh Configuration</div>
+          </div>
+          <div class="summary-block">
+            <div class="summary-label">Your Display Name</div>
+            <div class="summary-value mono-text" id="sum-owner">—</div>
+          </div>
+          <div class="summary-block">
+            <div class="summary-label">Agent Roster</div>
+            <div class="summary-agents" id="sum-agents"></div>
+          </div>
+        </section>
+
+        <section class="panel-block summary-card">
+          <div class="section-head">
+            <span class="section-title">Preflight Checklist</span>
+          </div>
+          <ul class="checklist" id="preflight-list"></ul>
+        </section>
+      </aside>
+    </main>
+
+    <!-- Bottom Wizard Navigation Dock -->
+    <footer class="setup-footer">
+      <div class="footer-left">
+        <button type="button" class="btn btn-ghost" id="btn-cancel">Cancel</button>
+      </div>
+      <div class="footer-right">
+        <button type="button" class="btn btn-ghost" id="btn-back" hidden>← Back</button>
+        <button type="button" class="btn btn-primary" id="btn-next">Next: Configure Agents →</button>
+        <button type="button" class="btn btn-success" id="btn-save" hidden>✓ Validate &amp; Save Config</button>
+        <button type="button" class="btn btn-primary" id="btn-launch" hidden>Open LatchCrew Console →</button>
+      </div>
+    </footer>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+  <script src="setup.js"></script>
+</body>
+</html>

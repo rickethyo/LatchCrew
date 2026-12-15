@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LatchCrew</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Command Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-emblem" aria-hidden="true">
+          <span class="emblem-ring"></span>
+          <span class="emblem-gem">◆</span>
+        </div>
+        <div class="brand-copy">
+          <div class="brand-title-row">
+            <span class="brand-name">LatchCrew</span>
+            <span class="version-chip" id="mode-chip">v8 · Desktop</span>
+          </div>
+          <span class="brand-sub" id="bus-path">Connecting to live crew bus…</span>
+        </div>
+      </div>
+
+      <div class="status-cluster">
+        <span class="stat-pill stat-running" id="stat-running" hidden>
+          <span class="pulse-dot"></span><span id="stat-running-text">0 Running</span>
+        </span>
+        <span class="stat-pill stat-asks" id="stat-asks">0 Open Asks</span>
+        <span class="stat-pill stat-needs" id="stat-needs">All Clear</span>
+        <button class="stat-pill stat-disp" id="btn-dispatcher" title="Click to pause/resume or start Dispatcher">
+          <span class="disp-dot" id="disp-dot"></span>
+          <span id="disp-label">Dispatcher …</span>
+        </button>
+      </div>
+
+      <div class="top-actions">
+        <select id="theme-select" class="theme-select" aria-label="Theme" title="Switch UI theme">
+          <option value="obsidian">◆ Obsidian</option>
+          <option value="xp">⊞ XP Luna</option>
+        </select>
+        <button class="btn btn-ghost" id="btn-doctor" title="Run Doctor checks (/doctor)">↻ Doctor</button>
+        <button class="btn btn-ghost" id="btn-sync" title="Sync all repos (/sync)">⟳ Sync</button>
+        <button class="btn btn-ghost btn-updates" id="btn-updates" title="Check for LatchCrew updates (/update)">↑ Updates</button>
+        <button class="btn btn-ghost" id="btn-agents-top" title="Manage agent permissions &amp; enable/disable (/agents)">⚙ Agents</button>
+        <button class="btn btn-ghost" id="btn-tasks-top" title="Open Tasks menu (Ctrl+T)">☰ Tasks</button>
+        <button class="btn btn-success" id="btn-approve" title="Issue structured approval (F2)">✓ Approve</button>
+      </div>
+    </header>
+
+    <!-- In-App Update Notice Banner (R5) -->
+    <div class="update-banner" id="update-banner" role="status" aria-live="polite" hidden>
+      <div class="update-banner-main">
+        <span class="update-banner-pill" id="upd-banner-pill">UPDATE</span>
+        <span class="update-banner-text" id="upd-banner-text"></span>
+        <div class="update-banner-progress" id="upd-banner-progress" hidden>
+          <div class="upd-progress-track upd-progress-track-sm">
+            <div class="upd-progress-fill" id="upd-banner-progress-fill"></div>
+          </div>
+          <span class="upd-progress-pct" id="upd-banner-progress-pct"></span>
+        </div>
+      </div>
+      <div class="update-banner-actions">
+        <button type="button" class="btn btn-ghost btn-xs" id="btn-upd-banner-details">Details</button>
+        <button type="button" class="btn btn-primary btn-xs" id="btn-upd-banner-action" hidden>Download</button>
+        <button type="button" class="update-banner-dismiss" id="btn-upd-banner-dismiss" title="Dismiss update notice">✕</button>
+      </div>
+    </div>
+
+    <!-- Main 2-Column Workspace -->
+    <main class="workspace">
+      <!-- Left: Filter Bar + Message Card Feed -->
+      <section class="feed-col">
+        <div class="filter-bar">
+          <div class="search-wrap">
+            <span class="search-icon">⌕</span>
+            <input type="text" id="search-input" aria-label="Search messages, IDs, or topics" placeholder="Search messages, IDs, or topics… (Ctrl+K)" autocomplete="off" />
+            <button class="search-clear" id="search-clear" hidden title="Clear search">✕</button>
+          </div>
+          <div class="filter-chips" id="agent-filters">
+            <button class="chip active" data-agent="">All</button>
+          </div>
+          <div class="filter-right">
+            <select id="kind-filter" class="select-compact" aria-label="Filter by message kind" title="Filter by message kind">
+              <option value="">All kinds</option>
+              <option value="ask">Open &amp; Closed Asks</option>
+              <option value="open-ask">Open Asks Only</option>
+              <option value="approve">Approvals</option>
+              <option value="handoff">Handoffs</option>
+              <option value="done">Done</option>
+              <option value="fyi">FYI</option>
+            </select>
+            <select id="topic-filter" class="select-compact" aria-label="Filter by topic" title="Filter by topic">
+              <option value="">All topics</option>
+            </select>
+            <button class="chip" id="btn-full-bodies" title="Toggle full message bodies (Ctrl+F)">Full</button>
+          </div>
+        </div>
+
+        <div class="feed-meta-row">
+          <span id="feed-count">Loading messages…</span>
+          <span class="feed-hint">Click any card to view thread history</span>
+        </div>
+
+        <div class="message-feed" id="message-feed" tabindex="0"></div>
+      </section>
+
+      <!-- Right: Agent Seat Grid + Needs You + Workspace Tabs -->
+      <aside class="side-col">
+        <!-- 2x2 Agent Seat Cards -->
+        <section class="panel-block">
+          <div class="section-head">
+            <span class="section-title">Agents</span>
+            <div class="section-head-right">
+              <span class="section-meta" id="disp-warn-banner" hidden></span>
+              <button class="btn-inline-manage" id="btn-agents-manage" type="button" title="Configure agent permissions &amp; enable/disable">⚙ Manage</button>
+            </div>
+          </div>
+          <div class="agent-grid" id="agent-grid"></div>
+        </section>
+
+        <!-- Needs You Priority Triage -->
+        <section class="panel-block needs-card" id="needs-card">
+          <div class="section-head">
+            <span class="section-title">Needs You</span>
+            <span class="count-badge" id="needs-badge">0</span>
+          </div>
+          <div class="needs-list" id="needs-list"></div>
+        </section>
+
+        <!-- Tabbed Command Workspace -->
+        <section class="panel-block workspace-tabs-card">
+          <div class="seg-tabs" id="side-tabs">
+            <button class="seg-tab active" data-tab="runs">Live Runs</button>
+            <button class="seg-tab" data-tab="asks">Asks <span class="tab-count" id="tab-asks-count">0</span></button>
+            <button class="seg-tab" data-tab="lists">Lists &amp; Claims</button>
+            <button class="seg-tab" data-tab="tasks">Tasks</button>
+          </div>
+
+          <div class="tab-body" id="tab-runs">
+            <div class="run-subtabs" id="run-subtabs"></div>
+            <div class="run-log" id="run-log"></div>
+          </div>
+
+          <div class="tab-body" id="tab-asks" hidden>
+            <div class="compact-list" id="asks-list"></div>
+          </div>
+
+          <div class="tab-body" id="tab-lists" hidden>
+            <div class="compact-list" id="lists-list"></div>
+          </div>
+
+          <div class="tab-body" id="tab-tasks" hidden>
+            <div class="tasks-list" id="tasks-list"></div>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <!-- Floating Command Composer -->
+    <footer class="composer-dock">
+      <div class="quick-bar">
+        <span class="quick-mentions" id="quick-mentions"></span>
+        <button class="quick-chip" data-insert="!fyi @">!fyi</button>
+        <button class="quick-chip" data-insert="@all " title="Ask every agent and wake them">@all</button>
+        <button class="quick-chip" data-insert="/close ">/close</button>
+        <button class="quick-chip" data-insert="/t ">/t</button>
+        <span class="quick-spacer"></span>
+        <span class="kbd-hint">↑↓ History · Ctrl+K Search · F2 Approve · Ctrl+T Tasks</span>
+      </div>
+      <form class="composer-form" id="composer-form">
+        <input
+          type="text"
+          id="cmd-input"
+          aria-label="Send command or message to LatchCrew"
+          placeholder="Message all · @codex ask · !fyi @claude note · /approve @codex merge PR 42 · /t 6 codex both · a ; b"
+          autocomplete="off"
+        />
+        <button type="submit" class="btn btn-primary" id="btn-send">Send ↵</button>
+      </form>
+    </footer>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toast" hidden></div>
+
+  <!-- Thread / Detail Modal -->
+  <div class="modal-backdrop" id="detail-modal" hidden>
+    <div class="modal-surface modal-wide" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title" id="detail-title">Thread</h2>
+          <div class="modal-sub" id="detail-sub"></div>
+        </div>
+        <button class="modal-close" data-close="detail-modal" title="Close (Esc)">✕</button>
+      </div>
+      <div class="modal-body detail-body">
+        <div class="detail-history" id="detail-history"></div>
+        <div class="detail-need" id="detail-need"></div>
+        <div class="detail-dlog" id="detail-dlog" hidden></div>
+      </div>
+      <div class="modal-foot" id="detail-buttons"></div>
+    </div>
+  </div>
+
+  <!-- C4 Explicit Reply-to-Ask Picker Modal -->
+  <div class="modal-backdrop" id="reply-modal" hidden>
+    <div class="modal-surface" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title" id="reply-title">Reply to Open Ask(s)</h2>
+          <div class="modal-sub">C4 explicit closure — only checked asks will close</div>
+        </div>
+        <button class="modal-close" data-close="reply-modal" title="Cancel (Esc)">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="reply-quote" id="reply-quote"></div>
+        <div class="form-label">Select open asks answered by this reply:</div>
+        <div class="reply-asks-list" id="reply-asks-list"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close="reply-modal">Cancel</button>
+        <button class="btn btn-ghost" id="btn-reply-none">Send, Close None</button>
+        <button class="btn btn-primary" id="btn-reply-close">Send &amp; Close Checked</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- C3 Structured Approval Modal -->
+  <div class="modal-backdrop" id="approve-modal" hidden>
+    <div class="modal-surface" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title">Issue Structured Approval</h2>
+          <div class="modal-sub">Single agent · explicit action &amp; target · single-use with expiry</div>
+        </div>
+        <button class="modal-close" data-close="approve-modal" title="Cancel (Esc)">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid-3">
+          <label class="field">
+            <span class="form-label">Agent</span>
+            <select id="ap-agent" class="form-control"></select>
+          </label>
+          <label class="field">
+            <span class="form-label">Action</span>
+            <select id="ap-action" class="form-control"></select>
+          </label>
+          <label class="field">
+            <span class="form-label">Expires</span>
+            <select id="ap-expiry" class="form-control"></select>
+          </label>
+        </div>
+        <label class="field">
+          <span class="form-label">Target (PR #, commit SHA, or device/package scope)</span>
+          <input type="text" id="ap-target" class="form-control" placeholder="e.g. PR 42 · commit a1b2c3d · release build" />
+        </label>
+        <div class="ap-answers-note" id="ap-answers-note" hidden></div>
+        <div class="ap-preview" id="ap-preview"></div>
+        <div class="form-error" id="ap-error" hidden></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close="approve-modal">Cancel</button>
+        <button class="btn btn-success" id="btn-ap-submit">✓ Issue Approval</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Agents & Permissions Management Modal (A97 / R80) -->
+  <div class="modal-backdrop" id="agents-modal" hidden>
+    <div class="modal-surface modal-wide" role="dialog" aria-modal="true" aria-labelledby="agents-modal-title">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title" id="agents-modal-title">Agents &amp; Permissions</h2>
+          <div class="modal-sub">Enable or remove agents and set CLI permission levels (applies from each agent's next run)</div>
+        </div>
+        <button class="modal-close" data-close="agents-modal" title="Close (Esc)">✕</button>
+      </div>
+      <div class="modal-body agents-modal-body">
+        <div class="perm-readonly-banner" id="ag-perm-readonly" hidden>
+          Read-only preview mode — agent controls are disabled.
+        </div>
+        <div class="perm-confirm-banner" id="ag-perm-confirm" hidden>
+          <div class="perm-confirm-head">⚠ Confirm Full Access Permission</div>
+          <div class="perm-confirm-text" id="ag-perm-confirm-text"></div>
+          <div class="perm-confirm-actions">
+            <button type="button" class="btn btn-ghost" id="btn-perm-confirm-cancel">Cancel</button>
+            <button type="button" class="btn btn-danger" id="btn-perm-confirm-yes">Confirm Full Access</button>
+          </div>
+        </div>
+        <div class="perm-agents-list" id="ag-perm-list"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close="agents-modal">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LatchCrew Updates Modal (R5) -->
+  <div class="modal-backdrop" id="update-modal" hidden>
+    <div class="modal-surface" role="dialog" aria-modal="true" aria-labelledby="update-modal-title">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title" id="update-modal-title">LatchCrew Updates</h2>
+          <div class="modal-sub" id="upd-modal-sub">GitHub Releases · Not configured</div>
+        </div>
+        <button class="modal-close" data-close="update-modal" title="Close (Esc)">✕</button>
+      </div>
+      <div class="modal-body upd-modal-body">
+        <div class="upd-disabled-banner" id="upd-disabled-banner" hidden>
+          <div class="upd-disabled-head" id="upd-disabled-head">Updates Disabled</div>
+          <div class="upd-disabled-text" id="upd-disabled-text"></div>
+        </div>
+
+        <div class="upd-version-grid">
+          <div class="upd-ver-card">
+            <span class="upd-ver-label">Current Version</span>
+            <span class="upd-ver-value" id="upd-current-ver">v8</span>
+          </div>
+          <div class="upd-ver-card">
+            <span class="upd-ver-label">Latest Release</span>
+            <div class="upd-ver-latest-row">
+              <span class="upd-ver-value" id="upd-latest-ver">—</span>
+              <span class="upd-status-pill" id="upd-status-pill">Not checked</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="upd-meta-row">
+          <span id="upd-source-meta">Source: GitHub Releases (not configured)</span>
+          <span id="upd-checked-meta">Last checked: Never</span>
+        </div>
+
+        <div class="upd-progress-box" id="upd-progress-box" hidden>
+          <div class="upd-progress-head">
+            <span id="upd-progress-label">Working…</span>
+            <span class="upd-progress-pct" id="upd-progress-pct"></span>
+          </div>
+          <div class="upd-progress-track" id="upd-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="upd-progress-fill" id="upd-progress-fill"></div>
+          </div>
+        </div>
+
+        <div class="upd-error-banner" id="upd-error-banner" role="alert" hidden>
+          <div class="upd-error-head">⚠ Update Error</div>
+          <div class="upd-error-text" id="upd-error-text"></div>
+        </div>
+
+        <div class="upd-release-box" id="upd-release-box" hidden>
+          <div class="upd-release-head">
+            <span class="upd-release-title" id="upd-release-title">Release Notes</span>
+            <span class="upd-sha-pill" id="upd-sha-pill"></span>
+          </div>
+          <div class="upd-asset-row" id="upd-asset-row"></div>
+          <pre class="upd-notes" id="upd-notes"></pre>
+          <div class="upd-release-link" id="upd-release-link" hidden></div>
+        </div>
+
+        <div class="upd-confirm-banner" id="upd-install-confirm" hidden>
+          <div class="upd-confirm-head">⚠ Confirm Interactive Install</div>
+          <div class="upd-confirm-text" id="upd-confirm-text"></div>
+          <div class="upd-confirm-actions">
+            <button type="button" class="btn btn-ghost" id="btn-upd-confirm-cancel">Cancel</button>
+            <button type="button" class="btn btn-success" id="btn-upd-confirm-yes">✓ Launch Installer</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot upd-modal-foot">
+        <button type="button" class="btn btn-ghost" id="btn-upd-check">↻ Check for Updates</button>
+        <button type="button" class="btn btn-primary" id="btn-upd-download" hidden>↓ Download Update</button>
+        <button type="button" class="btn btn-success" id="btn-upd-install" hidden>⬆ Install Update…</button>
+        <button type="button" class="btn btn-ghost" data-close="update-modal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

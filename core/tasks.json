@@ -1,0 +1,374 @@
+{
+ "_help": "The Tasks menu. Edit freely: the console rereads this file on every /tasks and /t. Each task has a number n, a name, help, args (name, default, help, type agent|agents, choices, rest = takes the rest of the line) and steps. A step posts a message as you (kind ask|fyi|approve, to, text, optional action, topic, if) or runs a local step (status_report, sync, close_clear, solo, checklist). {arg} fills in an argument, {arg_cap} capitalised, {prev} the id the previous step posted. Asks may be 200 characters, everything else 160.",
+ "tasks": [
+  {
+   "n": 1,
+   "name": "Wrap up",
+   "help": "commit, push, tie every commit to a PR, post the links",
+   "args": [
+    {
+     "name": "who",
+     "default": "all",
+     "type": "agent",
+     "help": "an agent, all, or last"
+    }
+   ],
+   "steps": [
+    {
+     "if": "who!=last",
+     "kind": "ask",
+     "to": "{who}",
+     "text": "Wrap up: commit and push everything, make sure every commit is in a PR, then post one 'PR #N ready' line per PR (bus.py pr)."
+    },
+    {
+     "if": "who=last",
+     "kind": "ask",
+     "to": "all",
+     "text": "Whoever finishes last: check that every agent's commits are in a PR and nothing is left uncommitted; post one 'PR #N ready' line per PR."
+    }
+   ]
+  },
+  {
+   "n": 2,
+   "name": "Review and open a PR",
+   "help": "one agent reviews another's latest work and opens a PR for it",
+   "args": [
+    {
+     "name": "reviewer",
+     "type": "agent",
+     "help": "who reviews"
+    },
+    {
+     "name": "author",
+     "type": "agent",
+     "help": "whose work"
+    }
+   ],
+   "steps": [
+    {
+     "kind": "ask",
+     "to": "{reviewer}",
+     "text": "Review {author_cap}'s latest work, then open a PR for it (or ask {author_cap} to). Post 'PR #N ready' and one short ask per problem."
+    }
+   ]
+  },
+  {
+   "n": 3,
+   "name": "Fix a PR",
+   "help": "CI failing or conflicts",
+   "args": [
+    {
+     "name": "agent",
+     "type": "agent",
+     "help": "who fixes it"
+    },
+    {
+     "name": "pr",
+     "default": "your latest PR",
+     "rest": true,
+     "help": "PR number, or 'your latest PR'"
+    }
+   ],
+   "steps": [
+    {
+     "kind": "ask",
+     "to": "{agent}",
+     "text": "{pr} has failing CI or conflicts: fix it, then post 'PR #N ready' or what blocks it."
+    }
+   ]
+  },
+  {
+   "n": 4,
+   "name": "Approve a merge",
+   "help": "a real approval agents can cite with --approved-by",
+   "args": [
+    {
+     "name": "agent",
+     "type": "agent",
+     "help": "who merges"
+    },
+    {
+     "name": "pr",
+     "help": "PR number"
+    },
+    {
+     "name": "when",
+     "default": "green",
+     "choices": [
+      "green",
+      "now"
+     ],
+     "help": "green = only when CI is green"
+    }
+   ],
+   "steps": [
+    {
+     "if": "when=green",
+     "kind": "approve",
+     "to": "{agent}",
+     "action": "merge",
+     "text": "merge PR #{pr} when its CI is green"
+    },
+    {
+     "if": "when=now",
+     "kind": "approve",
+     "to": "{agent}",
+     "action": "merge",
+     "text": "merge PR #{pr}"
+    }
+   ]
+  },
+  {
+   "n": 5,
+   "name": "Clean up",
+   "help": "stray files, worktrees and branches",
+   "args": [
+    {
+     "name": "who",
+     "default": "all",
+     "type": "agent",
+     "help": "an agent or all"
+    }
+   ],
+   "steps": [
+    {
+     "kind": "ask",
+     "to": "{who}",
+     "text": "Clean up stray files, worktrees and branches in your own folder only; commit or ask before deleting anything uncommitted. Post what you removed."
+    }
+   ]
+  },
+  {
+   "n": 6,
+   "name": "Install",
+   "help": "install apps on devices; sent to ONE agent with the approval attached",
+   "args": [
+    {
+     "name": "agent",
+     "type": "agent",
+     "help": "the one agent that installs"
+    },
+    {
+     "name": "app",
+     "default": "the app",
+     "help": "what to install"
+    },
+    {
+     "name": "devices",
+     "default": "all",
+     "help": "all, or serials joined by commas"
+    },
+    {
+     "name": "build",
+     "default": "latest-merged",
+     "rest": true,
+     "help": "latest-merged, or PR N"
+    }
+   ],
+   "steps": [
+    {
+     "kind": "approve",
+     "to": "{agent}",
+     "action": "install",
+     "text": "install {app} {build}"
+    },
+    {
+     "kind": "ask",
+     "to": "{agent}",
+     "text": "Install {app} {build} on {devices} under {prev}: claim devices, install-check --approved-by {prev} --target \"{app} {build}\", install, post versions, release."
+    }
+   ]
+  },
+  {
+   "n": 7,
+   "name": "Install and smoke-test",
+   "help": "install, launch, screenshot, report",
+   "args": [
+    {
+     "name": "agent",
+     "type": "agent",
+     "help": "the one agent that installs"
+    },
+    {
+     "name": "app",
+     "default": "the app",
+     "help": "what to install"
+    },
+    {
+     "name": "devices",
+     "default": "all"
+    },
+    {
+     "name": "build",
+     "default": "latest-merged",
+     "rest": true
+    }
+   ],
+   "steps": [
+    {
+     "kind": "approve",
+     "to": "{agent}",
+     "action": "install",
+     "text": "install {app} {build}"
+    },
+    {
+     "kind": "ask",
+     "to": "{agent}",
+     "text": "Install {app} ({build}) on {devices} under {prev}, launch it, screenshot each device, post versions + what you saw. Gate: install-check --approved-by {prev} --target \"{app} {build}\"."
+    }
+   ]
+  },
+  {
+   "n": 8,
+   "name": "Start a feature",
+   "help": "lead and helpers; plan first; makes a checklist",
+   "args": [
+    {
+     "name": "lead",
+     "type": "agent"
+    },
+    {
+     "name": "helpers",
+     "default": "none",
+     "help": "agents joined by commas, or none"
+    },
+    {
+     "name": "slug",
+     "help": "short checklist name, e.g. foldable-layout"
+    },
+    {
+     "name": "what",
+     "rest": true,
+     "help": "the feature, in a few words"
+    }
+   ],
+   "steps": [
+    {
+     "local": "checklist"
+    },
+    {
+     "kind": "ask",
+     "to": "{lead}",
+     "topic": "{slug}",
+     "text": "Lead '{what}' ({slug}): post a plan first as short asks to {helpers}, one per point; start once agreed. Mark done {slug} when finished."
+    }
+   ]
+  },
+  {
+   "n": 9,
+   "name": "Plan, review, build",
+   "help": "one posts a plan, a second approves it, then all start",
+   "args": [
+    {
+     "name": "planner",
+     "type": "agent"
+    },
+    {
+     "name": "reviewer",
+     "type": "agent"
+    },
+    {
+     "name": "what",
+     "rest": true
+    }
+   ],
+   "steps": [
+    {
+     "kind": "ask",
+     "to": "{planner}",
+     "text": "Plan '{what}': post it to {reviewer_cap} as one short ask per point. {reviewer_cap} closes each with approved/amended; then everyone starts."
+    }
+   ]
+  },
+  {
+   "n": 10,
+   "name": "Continue",
+   "help": "everyone who is waiting moves on to the next step",
+   "args": [],
+   "steps": [
+    {
+     "kind": "ask",
+     "to": "all",
+     "text": "If you're waiting, continue to your next step now. Close this when you've started, or ask if something blocks you."
+    }
+   ]
+  },
+  {
+   "n": 11,
+   "name": "Solo mode",
+   "help": "one agent leads; the others are paused in the dispatcher (/resume all ends it)",
+   "args": [
+    {
+     "name": "lead",
+     "type": "agent"
+    }
+   ],
+   "steps": [
+    {
+     "local": "solo"
+    },
+    {
+     "kind": "ask",
+     "to": "{lead}",
+     "text": "Solo mode: you lead and may take on the others' open work; they are paused until /resume. Post what you take on."
+    }
+   ]
+  },
+  {
+   "n": 12,
+   "name": "Docs sync",
+   "help": "update docs for merged changes",
+   "args": [
+    {
+     "name": "agent",
+     "type": "agent"
+    },
+    {
+     "name": "since",
+     "default": "the last docs update",
+     "rest": true
+    }
+   ],
+   "steps": [
+    {
+     "kind": "ask",
+     "to": "{agent}",
+     "text": "Docs sync: update the docs for everything merged since {since}; one commit on your branch, then 'PR #N ready'."
+    }
+   ]
+  },
+  {
+   "n": 13,
+   "name": "Status report",
+   "help": "branch, ahead/behind, uncommitted, open PRs, claims; answered by the bus (zero tokens)",
+   "args": [],
+   "steps": [
+    {
+     "local": "status_report"
+    }
+   ]
+  },
+  {
+   "n": 14,
+   "name": "Sync all repos",
+   "help": "fetch and fast-forward; once a minute at most",
+   "args": [],
+   "steps": [
+    {
+     "local": "sync"
+    }
+   ]
+  },
+  {
+   "n": 15,
+   "name": "Close and clear",
+   "help": "close asks everyone has replied to; archive finished checklists",
+   "args": [],
+   "steps": [
+    {
+     "local": "close_clear"
+    }
+   ]
+  }
+ ]
+}
