@@ -1,0 +1,976 @@
+"""AgentBus Desktop backend bridge.
+
+Loads the live AgentBus v7 Python modules (bus, dispatch, doctor, limits) and the shared bus_actions rules
+from the configured bus directory so the desktop .exe shares 100% of AgentBus's
+protocol rules, locks, approvals, and state with zero reimplementation.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import re
+import sys
+import threading
+import types
+import hashlib
+from datetime import datetime, timezone
+from pathlib import Path
+from app_version import VERSION
+from core import updater as release_updater
+
+import agent_permissions
+import agent_setup
+from lifecycle import DispatcherController
+
+AGENTS = "ASG"
+ALL_PARTIES = "ASGR"
+
+# Look per letter; display names come from the bus (names.json).
+LOOKS = {
+    "A": {"color": "#F59E0B", "icon": "◆", "role": "Claude Code"},
+    "S": {"color": "#38BDF8", "icon": "▲", "role": "Codex"},
+    "G": {"color": "#A855F7", "icon": "●", "role": "Antigravity"},
+    "R": {"color": "#22C55E", "icon": "★", "role": "Owner"},
+    "D": {"color": "#94A3B8", "icon": "◇", "role": "System"},
+}
+
+GEMINI_SESSION = {"cli": "agy CLI", "ide": "Android Studio"}
+
+
+def resolve_bus_dir(explicit: str | None = None) -> Path:
+    """Locate the live agentbus folder. A folder named with --bus-dir or AGENTBUS_DIR must be a bus:
+    a typo there never falls back to the live one."""
+    named = explicit or os.environ.get("AGENTBUS_DIR")
+    base = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+    candidates = [Path(named)] if named else [
+        base / "agentbus",
+        base.parent / "agentbus",
+        base.parent.parent / "agentbus",
+        Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "LatchCrew" / "bus",
+    ]
+    for c in candidates:
+        if (c / "bus.py").is_file():
+            return c.resolve()
+    if named:
+        raise FileNotFoundError(f"{named} has no bus.py (from {'--bus-dir' if explicit else 'AGENTBUS_DIR'}).")
+    raise FileNotFoundError(
+        "Could not locate agentbus/ folder containing bus.py. Pass --bus-dir <path> or set AGENTBUS_DIR."
+    )
+
+
+class BusBridge:
+    """Thread-safe API exposed to the WebView2 desktop frontend."""
+
+    def __init__(self, bus_dir: str | Path, readonly: bool = False):
+        self._bus_dir = Path(bus_dir).resolve()
+        self.readonly = readonly
+        self._lock = threading.RLock()
+        self._doctor_lines: list[str] = []
+        self._doctor_running = False
+        self._doctor_ran = False
+        self._agy_text: dict[tuple, str] = {}
+        self._st = types.SimpleNamespace(topic=None, mute=set(), full=False)
+
+        # Import live bus modules from bus_dir
+        bstr = str(self._bus_dir)
+        if bstr not in sys.path:
+            sys.path.insert(0, bstr)
+        import bus, dispatch, doctor, limits
+        import bus_actions as acts   # the bus folder's copy if it has one, else the one shipped with the app
+        self._bus = bus
+        self._dispatch = dispatch
+        self._doctor = doctor
+        self._limits = limits
+        self._acts = acts
+        self._lifecycle = DispatcherController(self._bus_dir, readonly=readonly)
+        self._update_info = None
+        self._update_file = None
+        self._update = {"configured": True, "repo": "rickethyo/LatchCrew", "current_version": VERSION, "latest_version": None,
+                        "update_available": False, "phase": "idle", "progress": 0,
+                        "error": "", "release_url": "https://github.com/rickethyo/LatchCrew/releases", "notes": "",
+                        "release": None, "verified": False, "downloaded_path": "", "checked_at": ""}
+
+    # ---- helpers ----
+    def _meta(self, name: str) -> dict:
+        letter = next((x for x, n in self._bus.NAMES.items() if n == name), "D")
+        return {"letter": letter, **LOOKS[letter]}
+
+    def _parties(self) -> dict:
+        """Letter -> what the UI shows for that party."""
+        return {x: {"name": self._bus.NAMES[x], "color": LOOKS[x]["color"], "icon": LOOKS[x]["icon"]} for x in LOOKS}
+
+    @staticmethod
+    def _iso(stamp: str) -> str:
+        """'2026-12-15 02:35:20Z' -> '2026-12-15T02:35:20Z'. The UI turns UTC into Eastern time."""
+        return stamp.replace(" ", "T", 1) if stamp else ""
+
+    def _attach_receipts(self, rows: list[dict], msgs) -> list[dict]:
+        """Who read and who took each message. Empty on a core without receipts (v7)."""
+        for row in rows:
+            row.update(receipts=[], taken=[], needsTake=False)
+        if not rows or not hasattr(self._bus, "read_receipts"):
+            return rows
+        reads: dict[str, list] = {}
+        for r in self._bus.read_receipts(ids=[row["id"] for row in rows]):
+            reads.setdefault(r["id"], []).append({
+                "letter": r["letter"], "name": self._bus.NAMES.get(r["letter"], r["letter"]),
+                "session_id": r["session_id"], "session_kind": r["session_kind"],
+                "time": self._iso(r["time"]) or None, "how": r["how"],
+            })
+        taken = {x: self._bus.taken_ids(x) for x in AGENTS}
+        by_id = {m.id: m for m in msgs}
+        for row in rows:
+            m = by_id[row["id"]]
+            row["receipts"] = reads.get(m.id, [])
+            if m.kind not in ("ask", "handoff", "approve"):
+                continue
+            for x in AGENTS:
+                name = self._bus.NAMES[x]
+                if not self._bus.for_me(m, x):
+                    continue
+                answered = any(n.frm == name and m.id in self._bus.ids_in(" ".join([*n.re, *n.closes])) for n in msgs)
+                if m.id in taken[x] or answered:
+                    row["taken"].append({"letter": x, "name": name})
+                elif m.kind != "ask" and not row["isRevoked"]:
+                    row["needsTake"] = True
+        return rows
+
+    def mark_visible_read(self, ids) -> dict:
+        """the owner has seen these: the UI calls this only for cards on screen in a visible window."""
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode."}
+        with self._lock:
+            try:
+                known = {m.id for m in self._bus.load()}
+                wanted = [i for i in dict.fromkeys(ids or []) if i in known]
+                if hasattr(self._bus, "read_receipts"):
+                    self._bus.mark_read("R", wanted, how="show", session_kind="console", visible=True)
+                else:
+                    seen = self._bus.read_ids("R")
+                    self._bus.mark_read("R", [i for i in wanted if i not in seen])
+                return {"ok": True, "marked": len(wanted)}
+            except (OSError, ValueError, TypeError) as e:
+                return {"ok": False, "output": str(e)}
+
+    def _who_label(self, m) -> tuple[str, str]:
+        s = m.fields.get("session") or ""
+        if m.frm == self._bus.NAMES["G"] and s in GEMINI_SESSION:
+            return m.frm, GEMINI_SESSION[s]
+        if s in ("cli", "remote", "ide"):
+            return m.frm, s
+        return m.frm, ""
+
+    def _dispatcher_on(self) -> bool:
+        return self._lifecycle.status()["running"]
+
+    def _running_map(self) -> dict[str, bool]:
+        if not self._dispatcher_on():
+            return {x: False for x in AGENTS}
+        states = {x: False for x in AGENTS}
+        log = self._bus.rd(os.path.join(self._bus.D["state"], "dispatch.log")).splitlines()
+        for line in log:
+            msg = line[21:]
+            if msg.startswith("dispatcher up"):
+                for x in AGENTS:
+                    states[x] = False
+            else:
+                for x in AGENTS:
+                    name = self._bus.NAMES[x]
+                    if msg.startswith(f"started {name} "):
+                        states[x] = True
+                    elif msg.startswith(f"{name} exited"):
+                        states[x] = False
+        return states
+
+    def _serialize_msg(self, m, open_ask_ids: set[str], revoked: set[str]) -> dict:
+        frm, sess_tag = self._who_label(m)
+        meta = self._meta(frm)
+        raw_lines = m.text.splitlines()
+        # Separate header metadata vs body lines cleanly
+        first_line = raw_lines[1].strip() if len(raw_lines) > 1 else m.first
+        # Strip redundant leading kind prefix ("ASK: ", "FYI: ", "APPROVE: ", etc.) for clean card typography
+        subject = re.sub(r"^(ASK|FYI|APPROVE|HANDOFF|DONE):\s*", "", first_line, flags=re.I)
+
+        body_lines: list[str] = []
+        in_body = False
+        for line in raw_lines[2:]:
+            stripped = line.strip()
+            if not in_body:
+                if not stripped:
+                    in_body = True
+                    continue
+                # Skip structured header lines already shown as badges
+                if re.match(r"^(closes|approved-by|action|target|expires|session|job|source|relayed-by|scope|quote|where|branch|commit|tests):", stripped, re.I):
+                    continue
+            if stripped.startswith(("session: ", "job: ")):
+                continue
+            body_lines.append(line)
+        while body_lines and not body_lines[0].strip():
+            body_lines.pop(0)
+        while body_lines and not body_lines[-1].strip():
+            body_lines.pop()
+
+        is_open_ask = m.kind == "ask" and m.id in open_ask_ids
+        is_revoked = m.kind == "approve" and m.id in revoked
+        is_chat_approve = m.kind == "approve" and m.frm != self._bus.NAMES["R"]
+
+        return {
+            "id": m.id,
+            "frm": frm,
+            "letter": meta["letter"],
+            "color": meta["color"],
+            "icon": meta["icon"],
+            "session": sess_tag,
+            "to": list(m.to),
+            "topic": m.topic if m.topic and m.topic != "-" else "",
+            "kind": m.kind,
+            "when": self._iso(m.when),
+            "timeShort": m.when[11:19] if len(m.when) >= 19 else m.when,
+            "dateShort": m.when[5:16] if len(m.when) >= 16 else m.when,
+            "re": list(m.re),
+            "closes": list(m.closes),
+            "waiting": [self._bus.NAMES.get(w, w) for w in getattr(m, "waiting", ())],
+            "waitingLetters": list(getattr(m, "waiting", ())),
+            "subject": subject,
+            "body": "\n".join(body_lines),
+            "isOpenAsk": is_open_ask,
+            "isRevoked": is_revoked,
+            "isChatApprove": is_chat_approve,
+            "job": m.fields.get("job", ""),
+            "action": m.fields.get("action", ""),
+            "target": m.fields.get("target", ""),
+            "expires": m.fields.get("expires", ""),
+        }
+
+    def _serialize_agents(self, msgs, now: datetime, running: dict[str, bool]) -> list[dict]:
+        out = []
+        for x in ALL_PARTIES:
+            name = self._bus.NAMES[x]
+            meta = self._meta(name)
+            seen = self._bus.rd(os.path.join(self._bus.D["state"], f"{x}.seen")).strip()
+            st_raw = self._bus.rd(os.path.join(self._bus.D["state"], f"{x}.status")).strip()
+            offline_flag = os.path.exists(os.path.join(self._bus.D["state"], f"{x}.offline"))
+            is_running = x != "R" and running.get(x, False)
+
+            mins = None
+            if seen:
+                try:
+                    mins = max(0, int((now - self._bus.parse_t(seen)).total_seconds() // 60))
+                except Exception:
+                    mins = None
+
+            state = "offline"
+            state_label = "OFFLINE"
+            if is_running:
+                state, state_label = "running", "RUNNING"
+            elif seen and not offline_flag:
+                if mins is not None and mins < 5:
+                    state, state_label = "live", f"LIVE · {mins}m"
+                else:
+                    state, state_label = "idle", f"SEEN {mins}m" if mins is not None else "SEEN"
+
+            session = self._bus.last_session(x, msgs) if x != "R" else ""
+            fin = self._bus.finished(x) if x != "R" else ""
+            pause = self._bus.pause_of(x) if x != "R" else None
+            blocked = self._bus.rd(os.path.join(self._bus.D["state"], f"{x}.blocked")).strip() if x != "R" else ""
+
+            alert = ""
+            alert_kind = ""
+            if pause:
+                pkind = pause.get("kind")
+                if pkind == "limit":
+                    state, state_label = "limited", f"LIMITED {self._limits.local(pause.get('until'))}"
+                    alert, alert_kind = f"Usage limit until {self._limits.local(pause.get('until'))}", "warn"
+                elif pkind == "solo":
+                    state, state_label = "paused", "PAUSED (SOLO)"
+                    alert, alert_kind = "Paused in solo mode", "warn"
+                else:
+                    state, state_label = "auth", "SIGNED OUT"
+                    alert, alert_kind = f"Signed out — sign in, then /resume {name.lower()}", "error"
+            elif blocked:
+                state, state_label = "blocked", "BLOCKED"
+                alert, alert_kind = blocked[:120], "error"
+            elif fin and not is_running and state == "offline":
+                state, state_label = "finished", "DONE"
+
+            status_text = ""
+            if "|" in st_raw and not pause:
+                status_text = re.sub(r"^\[\w+\]\s*", "", st_raw.split("|", 1)[1].strip())
+
+            out.append({
+                "letter": x,
+                "name": name,
+                "role": meta["role"],
+                "color": meta["color"],
+                "icon": meta["icon"],
+                "running": is_running,
+                "state": state,
+                "stateLabel": state_label,
+                "session": session or "",
+                "finishedAt": self._iso(fin[:20]) if fin else "",
+                "status": status_text,
+                "alert": alert,
+                "alertKind": alert_kind,
+                "minsAgo": mins,
+            })
+        return out
+
+    def _serialize_needs(self, msgs) -> list[dict]:
+        out = []
+        for m in self._bus.open_asks(msgs):
+            if "R" in m.waiting:
+                is_app = bool(re.search(r"\bapprov", m.first, re.I))
+                meta = self._meta(m.frm)
+                out.append({
+                    "key": f"msg:{m.id}",
+                    "severity": "warn",
+                    "badge": "APPROVAL" if is_app else "ASK",
+                    "id": m.id,
+                    "frm": m.frm,
+                    "icon": meta["icon"],
+                    "color": meta["color"],
+                    "text": re.sub(r"^ASK:\s*", "", m.first, flags=re.I),
+                    "hint": f"Reply @{m.frm.lower()} or /close {m.id}",
+                })
+            elif m.frm == "Dispatcher":
+                out.append({
+                    "key": f"msg:{m.id}",
+                    "severity": "info",
+                    "badge": "ALIGN",
+                    "id": m.id,
+                    "frm": "Dispatcher",
+                    "icon": "◇",
+                    "color": "#94A3B8",
+                    "text": f"{', '.join(m.to)}: {re.sub(r'^ASK:\s*', '', m.first, flags=re.I)}",
+                    "hint": f"/close {m.id}",
+                })
+        for x in AGENTS:
+            name = self._bus.NAMES[x]
+            meta = self._meta(name)
+            p = self._bus.pause_of(x)
+            if p:
+                kind = p.get("kind")
+                txt = {
+                    "limit": f"Limited until {self._limits.local(p.get('until'))}",
+                    "solo": "Paused (solo mode)",
+                }.get(kind, "Signed out — sign in required")
+                out.append({
+                    "key": f"agent:{x}",
+                    "severity": "error" if kind == "auth" else "warn",
+                    "badge": "AUTH" if kind == "auth" else "PAUSED",
+                    "id": x,
+                    "frm": name,
+                    "icon": meta["icon"],
+                    "color": meta["color"],
+                    "text": f"{name}: {txt}",
+                    "hint": f"/resume {name.lower()}",
+                })
+            blocked = self._bus.rd(os.path.join(self._bus.D["state"], f"{x}.blocked")).strip()
+            if blocked:
+                out.append({
+                    "key": f"agent:{x}",
+                    "severity": "error",
+                    "badge": "BLOCKED",
+                    "id": x,
+                    "frm": name,
+                    "icon": meta["icon"],
+                    "color": meta["color"],
+                    "text": f"{name} not started: {blocked[:100]}",
+                    "hint": "Inspect & fix checkout",
+                })
+        for n, l in enumerate(self._doctor_lines):
+            if l.startswith(("FAIL", "warn")) and not self._bus.acked(l):
+                is_fail = l.startswith("FAIL")
+                out.append({
+                    "key": f"doc:{n}",
+                    "severity": "error" if is_fail else "warn",
+                    "badge": "FAIL" if is_fail else "WARN",
+                    "id": f"doc-{n}",
+                    "frm": "Doctor",
+                    "icon": "◇",
+                    "color": "#F87171" if is_fail else "#FBBF24",
+                    "text": l[5:].strip(),
+                    "hint": "Fix & /doctor" if is_fail else "/ack to dismiss",
+                })
+        return out
+
+    def _parse_run_lines(self, letter: str, limit: int = 120) -> list[dict]:
+        p = os.path.join(self._bus.D["state"], f"{letter}.run.log")
+        if not os.path.exists(p):
+            return []
+        try:
+            with open(p, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                size = f.tell()
+                f.seek(max(0, size - 80_000))
+                data = f.read()
+            if size > 80_000:
+                nl = data.find(b"\n")
+                if nl >= 0:
+                    data = data[nl + 1:]
+            raw_lines = data.decode("utf-8", "replace").splitlines()[-limit:]
+        except OSError:
+            return []
+
+        items: list[dict] = []
+        agy_buf: dict[tuple, str] = {}
+        for line in raw_lines:
+            s = line.rstrip("\r\n")
+            if not s:
+                continue
+            if not s.startswith("{"):
+                if s.startswith("===== "):
+                    items.append({"kind": "banner", "text": s})
+                else:
+                    items.append({"kind": "text", "text": s})
+                continue
+            try:
+                ev = json.loads(s)
+            except ValueError:
+                items.append({"kind": "text", "text": s})
+                continue
+            if not isinstance(ev, dict) or not ("type" in ev or "event" in ev):
+                items.append({"kind": "text", "text": s})
+                continue
+
+            parts: list[tuple[str, str]] = []
+            if "event" in ev:
+                if ev["event"] == "result":
+                    r = ev.get("result") or {}
+                    parts.append(("finished", f"finished: {r.get('status', '')} {r.get('num_turns', '')} turns"))
+                else:
+                    u = ev.get("step_update") or {}
+                    info, done = u.get("tool_info") or {}, u.get("state") == "DONE"
+                    if u.get("step_type") == "tool":
+                        if not done:
+                            args = info.get("parameters") or {}
+                            parts.append(("tool", f"{u.get('tool_name')}: {' '.join(str(v) for v in args.values())[:160]}"))
+                        else:
+                            out = str(info.get("output") or info.get("error") or "").strip().splitlines()
+                            parts.append(("result", out[-1][:160] if out else "(ok)"))
+                    else:
+                        key = (u.get("conversation_id"), u.get("step_index"))
+                        txt = agy_buf.pop(key, "") + (u.get("text_delta") or "")
+                        if not done:
+                            if txt:
+                                agy_buf[key] = txt
+                        elif txt.strip():
+                            parts.append(("text", txt.strip()))
+
+            msg = ev.get("message") if isinstance(ev.get("message"), dict) else {}
+            for c in msg.get("content", []) if isinstance(msg.get("content"), list) else []:
+                if c.get("type") == "text" and c.get("text", "").strip():
+                    parts.append(("text", c["text"].strip()))
+                elif c.get("type") == "tool_use":
+                    inp = c.get("input", {})
+                    arg = inp.get("command") or inp.get("file_path") or inp.get("pattern") or ""
+                    parts.append(("tool", f"{c.get('name')}: {str(arg)[:160]}"))
+                elif c.get("type") == "tool_result":
+                    out = c.get("content")
+                    out = out if isinstance(out, str) else json.dumps(out)[:200]
+                    parts.append(("result", out.strip().splitlines()[0][:160] if out.strip() else "(ok)"))
+
+            for k in ("text", "content", "delta"):
+                if isinstance(ev.get(k), str) and ev[k].strip():
+                    parts.append(("text", ev[k].strip()))
+
+            if ev.get("type") == "result":
+                cost = f", ${ev['total_cost_usd']:.3f}" if ev.get("total_cost_usd") else ""
+                parts.append(("finished", f"finished: {ev.get('subtype', '')} {ev.get('num_turns', '')} turns{cost}"))
+
+            for kind, val in parts:
+                items.append({"kind": kind, "text": val})
+        return items[-80:]
+
+    def _conversations(self, serialized, msgs, open_ids, revoked):
+        """Related explicit replies share one root; grouping never closes a question."""
+        by_id = {m.id: m for m in msgs}
+        parent = {m.id: m.id for m in msgs}
+        order = {m.id: n for n, m in enumerate(msgs)}
+        def find(mid):
+            while parent[mid] != mid:
+                parent[mid] = parent[parent[mid]]
+                mid = parent[mid]
+            return mid
+        for m in msgs:
+            for linked in self._bus.links(m):
+                if linked not in parent: continue
+                a, b = find(m.id), find(linked)
+                if a != b:
+                    older, newer = sorted((a, b), key=lambda mid: order[mid])
+                    parent[newer] = older
+        groups = {}
+        for row in serialized:
+            root = find(row["id"])
+            row["thread_id"] = root
+            groups.setdefault(root, []).append(row)
+        result = []
+        for root, rows in groups.items():
+            root_row = next((row for row in rows if row["id"] == root), None)
+            if root_row is None:
+                root_row = self._attach_receipts([self._serialize_msg(by_id[root], open_ids, revoked)], msgs)[0]
+                root_row["thread_id"] = root
+            result.append({"id": root, "root": root_row, "messages": rows,
+                "reply_count": sum(find(m.id) == root and m.id != root for m in msgs),
+                "open_count": sum(find(mid) == root for mid in open_ids),
+                "latest_when": rows[-1]["when"]})
+        return result
+
+    # ---- Public JS-callable API ----
+    def get_snapshot(self, limit: int = 80) -> dict:
+        """Complete live state snapshot for the desktop UI."""
+        with self._lock:
+            now = datetime.now(timezone.utc)
+            msgs = self._bus.load()
+            open_asks = self._bus.open_asks(msgs)
+            open_ids = {m.id for m in open_asks}
+            revoked = self._bus.revoked_ids(msgs)
+            running = self._running_map()
+
+            # Polling marks nothing read: see mark_visible_read.
+            try:
+                hidden = set(json.loads(self._bus.rd(str(self._bus_dir / "state" / "feed-hidden.json"), "[]")))
+            except (ValueError, TypeError): hidden = set()
+            feed = [m for m in msgs if m.id not in hidden or m.id in open_ids]
+            serialized_msgs = self._attach_receipts([self._serialize_msg(m, open_ids, revoked) for m in feed[-limit:]], msgs)
+            threads = self._conversations(serialized_msgs, msgs, open_ids, revoked)
+            topics = sorted({m["topic"] for m in serialized_msgs if m["topic"]})
+            agents = self._serialize_agents(msgs, now, running)
+            needs = self._serialize_needs(msgs)
+
+            other_asks = []
+            for m in open_asks:
+                if "R" not in m.waiting and m.frm != "Dispatcher":
+                    meta = self._meta(m.frm)
+                    other_asks.append({
+                        "key": f"msg:{m.id}",
+                        "id": m.id,
+                        "frm": m.frm,
+                        "icon": meta["icon"],
+                        "color": meta["color"],
+                        "waiting": [self._bus.NAMES.get(w, w) for w in m.waiting],
+                        "text": re.sub(r"^ASK:\s*", "", m.first, flags=re.I),
+                        "when": self._iso(m.when),
+                    })
+
+            checklists = []
+            try:
+                for k in self._bus.all_tasks(msgs, include_done=False):
+                    checklists.append({
+                        "key": f"list:{k.slug}",
+                        "slug": k.slug,
+                        "members": [
+                            {"name": self._bus.NAMES[w], "done": w in k.done}
+                            for w in k.who
+                        ],
+                    })
+            except Exception:
+                pass
+
+            claims = []
+            for cl in self._bus.claim_list():
+                claims.append({
+                    "slug": cl.slug,
+                    "owner": cl.owner,
+                    "repo": getattr(cl, "repo", ""),
+                    "paths": list(cl.paths),
+                })
+
+            tasks = []
+            try:
+                for t in self._bus.load_tasks():
+                    tasks.append({
+                        "n": t["n"],
+                        "name": t["name"],
+                        "help": t.get("help", ""),
+                        "usage": self._bus.task_usage(t),
+                    })
+            except Exception:
+                pass
+
+            disp_on = self._dispatcher_on()
+            disp_paused = os.path.exists(os.path.join(self._bus.D["state"], "dispatch.paused"))
+            disp_warn = self._bus.rd(self._dispatch.WARN).strip()
+
+            return {
+                "busDir": str(self._bus_dir),
+                "readonly": self.readonly,
+                "updater": dict(self._update),
+                "dispatcher": {
+                    "running": disp_on,
+                    "paused": disp_paused,
+                    "warn": disp_warn,
+                },
+                "agents": agents,
+                "parties": self._parties(),
+                "needs": needs,
+                "openAsks": other_asks,
+                "checklists": checklists,
+                "claims": claims,
+                "tasks": tasks,
+                "topics": topics,
+                "messages": serialized_msgs,
+                "threads": threads,
+                "totalMessages": len(msgs),
+                "runs": {x: self._parse_run_lines(x) for x in AGENTS},
+                "doctor": {
+                    "running": self._doctor_running,
+                    "ran": self._doctor_ran,
+                    "lines": list(self._doctor_lines),
+                },
+            }
+
+    def _update_worker(self, phase, action):
+        if self.readonly: return {"ok": False, "output": "Read-only preview mode."}
+        with self._lock:
+            if self._update["phase"] in ("checking", "downloading", "installing"):
+                return {"ok": False, "output": "An update operation is already running."}
+            self._update.update(phase=phase, error="", progress=0)
+        def run():
+            try: action()
+            except Exception as error:
+                with self._lock: self._update.update(phase="error", error=str(error))
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "phase": phase}
+
+    def check_updates(self):
+        def check():
+            info = release_updater.check_for_update(VERSION, repo="rickethyo/LatchCrew")
+            with self._lock:
+                self._update_info, self._update_file = info, None
+                self._update.update(phase="available" if info else "up_to_date", update_available=bool(info),
+                    latest_version=info.version if info else VERSION,
+                    release_url=info.page_url if info else "https://github.com/rickethyo/LatchCrew/releases",
+                    notes=info.notes if info else "", progress=0, verified=False, downloaded_path="",
+                    checked_at=datetime.now(timezone.utc).isoformat(),
+                    release={"version": info.version, "tag": info.tag, "notes": info.notes, "page_url": info.page_url,
+                             "asset_name": info.asset_name, "asset_url": info.asset_url, "size": info.size,
+                             "sha256": info.sha256} if info else None)
+        return self._update_worker("checking", check)
+
+    def download_update(self):
+        with self._lock:
+            info = self._update_info
+        if info is None: return {"ok": False, "output": "Check for an available update first."}
+        def download():
+            def progress(done, total):
+                with self._lock: self._update["progress"] = round(done * 100 / total, 1) if total > 0 else 0
+            path = release_updater.download_verified(info, self._bus_dir / "state" / "updates", progress=progress)
+            with self._lock:
+                self._update_file = path
+                self._update.update(phase="downloaded", progress=100, verified=True, downloaded_path=str(path))
+        return self._update_worker("downloading", download)
+
+    def install_update(self, confirmed=False):
+        if confirmed is not True: return {"ok": False, "output": "Install requires your explicit confirmation."}
+        with self._lock:
+            path, info = self._update_file, self._update_info
+        if not path or not info: return {"ok": False, "output": "Download and verify the installer first."}
+        def install():
+            # Recheck at the point of execution; do not trust an earlier download receipt.
+            if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != info.sha256:
+                raise release_updater.UpdateError("Installer changed after download; download it again.")
+            release_updater.install_update(path, confirmed=True)
+            with self._lock: self._update.update(phase="installer_started")
+        return self._update_worker("installing", install)
+
+    def reply_in_thread(self, root_id, letter, kind, text, close_ids=None):
+        if self.readonly: return {"ok": False, "output": "Read-only preview mode."}
+        with self._lock:
+            try:
+                if letter not in AGENTS or kind not in ("ask", "fyi"):
+                    raise ValueError("Choose a valid agent and message kind.")
+                msgs = self._bus.load()
+                if root_id not in {m.id for m in msgs}: raise ValueError("Conversation no longer exists.")
+                closes = list(dict.fromkeys(close_ids or []))
+                with contextlib.redirect_stdout(io.StringIO()):
+                    mid = self._bus.post("R", letter, kind, text,
+                        re_=" ".join(dict.fromkeys([root_id, *closes])), closes=" ".join(closes) or None)
+                return {"ok": True, "id": mid, "output": "Reply sent in conversation."}
+            except (ValueError, SystemExit, OSError) as error:
+                return {"ok": False, "output": str(error)}
+
+    def get_detail(self, key: str) -> dict:
+        """Full thread history, dispatcher lines, who must act, and quick action buttons."""
+        with self._lock:
+            msgs = self._bus.load()
+            open_ids = {m.id for m in self._bus.open_asks(msgs)}
+            revoked = self._bus.revoked_ids(msgs)
+            kind, _, val = key.partition(":")
+
+            if kind == "msg":
+                m = next((x for x in msgs if x.id == val), None)
+                if not m:
+                    return {"title": val, "history": [], "who": "nobody", "why": "Message not found", "buttons": [], "dispatchLog": []}
+                hist_msgs = self._bus.history(val, msgs)
+                hist = self._attach_receipts([self._serialize_msg(x, open_ids, revoked) for x in hist_msgs], msgs)
+                ids = [x.id for x in hist_msgs]
+                dlines = self._bus.log_lines(ids)
+                who, why, btns = self._bus.needs(m, msgs)
+                return {
+                    "key": key,
+                    "title": f"{m.id} · {m.frm} → {', '.join(m.to)}",
+                    "subtitle": f"{m.kind.upper()} · topic: {m.topic or '-'}",
+                    "history": hist,
+                    "who": who,
+                    "why": why,
+                    "buttons": [{"label": lbl, "cmd": cmd} for lbl, cmd in btns],
+                    "dispatchLog": dlines,
+                }
+
+            if kind == "doc":
+                idx = int(val) if val.isdigit() else -1
+                l = self._doctor_lines[idx] if 0 <= idx < len(self._doctor_lines) else "?"
+                is_warn = l.startswith("warn")
+                why = (
+                    "A known warning can be acknowledged so it leaves Needs you (doctor still prints it)."
+                    if is_warn
+                    else "A FAIL blocks reliable bus operation; fix the cause and re-run /doctor."
+                )
+                btns = (
+                    [
+                        {"label": "Acknowledge warning", "cmd": "/ack " + re.sub(r"\s+", " ", l[5:]).strip()[:60]},
+                        {"label": "Recheck Doctor", "cmd": "/doctor"},
+                    ]
+                    if is_warn
+                    else [{"label": "Recheck Doctor", "cmd": "/doctor"}]
+                )
+                return {
+                    "key": key,
+                    "title": "Doctor Check",
+                    "subtitle": "WARN" if is_warn else "FAIL",
+                    "history": [],
+                    "rawText": l,
+                    "who": self._bus.NAMES["R"],
+                    "why": why,
+                    "buttons": btns,
+                    "dispatchLog": [],
+                }
+
+            if kind == "agent":
+                name = self._bus.NAMES.get(val, val)
+                dlines = [
+                    l for l in self._bus.rd(os.path.join(self._bus.D["state"], "dispatch.log")).splitlines()
+                    if name in l
+                ][-20:]
+                return {
+                    "key": key,
+                    "title": f"Agent · {name}",
+                    "subtitle": "Dispatcher status & recent log",
+                    "history": [],
+                    "who": self._bus.NAMES["R"],
+                    "why": "Paused, signed out, or blocked; resume once resolved.",
+                    "buttons": [{"label": f"Resume {name}", "cmd": f"/resume {name.lower()}"}],
+                    "dispatchLog": dlines,
+                }
+
+            if kind == "list":
+                k = next((t for t in self._bus.all_tasks(msgs, include_done=True) if t.slug == val), None)
+                hist = self._attach_receipts([self._serialize_msg(m, open_ids, revoked) for m in msgs if m.topic == val][-20:], msgs)
+                who = ", ".join(self._bus.NAMES[w] for w in k.who if w not in k.done) if k else "?"
+                btns = [{"label": "Close open asks", "cmd": "/close " + " ".join(m.id for m in k.open)}] if k and k.open else []
+                return {
+                    "key": key,
+                    "title": f"Checklist · {val}",
+                    "subtitle": f"Waiting on: {who or 'nobody'}",
+                    "history": hist,
+                    "who": who or "nobody",
+                    "why": "Each assigned agent marks done when their part finishes.",
+                    "buttons": btns,
+                    "dispatchLog": [],
+                }
+
+            return {"key": key, "title": key, "history": [], "who": "?", "why": "", "buttons": [], "dispatchLog": []}
+
+    def check_reply_needed(self, line: str) -> dict:
+        """C4 helper: inspect a typed line before sending; if replying to an agent with open asks
+        waiting on the owner, return those asks so the UI opens the explicit Reply-to-Ask picker."""
+        parsed = self._acts.parse_reply_line(line.strip())
+        if not parsed:
+            return {"needsPicker": False}
+        letter, kind, text = parsed
+        with self._lock:
+            asks = self._acts.asks_waiting_on_owner(letter, self._bus.load())
+        if not asks:
+            return {"needsPicker": False}
+        name = self._bus.NAMES[letter]
+        meta = self._meta(name)
+        return {
+            "needsPicker": True,
+            "letter": letter,
+            "agentName": name,
+            "color": meta["color"],
+            "icon": meta["icon"],
+            "kind": kind,
+            "text": text,
+            "asks": [
+                {
+                    "id": m.id,
+                    "subject": re.sub(r"^ASK:\s*", "", m.first, flags=re.I),
+                    "when": m.when[5:16] + "Z",
+                }
+                for m in asks
+            ],
+        }
+
+    def send_explicit_reply(self, letter: str, kind: str, text: str, close_ids: list[str]) -> dict:
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode: posting disabled."}
+        with self._lock:
+            try:
+                mid = self._acts.send_reply(letter, kind, text, close_ids)
+                extra = f"closed {', '.join(close_ids)}" if close_ids else "closed nothing"
+                return {"ok": True, "id": mid, "output": f"Posted {mid} ({extra})"}
+            except BaseException as e:
+                return {"ok": False, "output": str(e)}
+
+    def approval_context(self, letter: str | None = None) -> dict:
+        """Return agents, actions, expiry choices, and matching approval ask per agent."""
+        with self._lock:
+            msgs = self._bus.load()
+            matching = {}
+            for x in AGENTS:
+                ask = self._acts.approval_ask(x, msgs)
+                if ask:
+                    m = next(m for m in msgs if m.id == ask)
+                    matching[x] = {"id": m.id, "subject": re.sub(r"^ASK:\s*", "", m.first, flags=re.I)}
+            return {
+                "agents": [{"letter": x, "name": self._bus.NAMES[x], "icon": LOOKS[x]["icon"]} for x in AGENTS],
+                "actions": list(self._bus.ACTIONS),
+                "expiry": [{"label": lbl, "hours": h} for lbl, h in self._acts.EXPIRY],
+                "matchingAsk": matching,
+                "defaultAgent": letter or "",
+            }
+
+    def send_approval(self, letter: str, action: str, target: str, hours: int = 24, answers: str | None = None) -> dict:
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode: approvals disabled."}
+        with self._lock:
+            try:
+                mid = self._acts.send_approval(letter, action, target, int(hours), answers or None)
+                extra_msg = f"expires in {hours}h" + (f"; closed {answers}" if answers else "")
+                return {"ok": True, "id": mid, "output": f"Approved {mid} ({extra_msg})"}
+            except BaseException as e:
+                return {"ok": False, "output": str(e)}
+
+    def run_command(self, line: str) -> dict:
+        """Run any AgentBus console command through bus.run_line (supports chains ; and &&)."""
+        line = (line or "").strip()
+        if not line:
+            return {"ok": True, "output": ""}
+        if line == "/doctor":
+            self.start_doctor()
+            return {"ok": True, "output": "Running doctor checks in background…"}
+        if self.readonly:
+            return {"ok": False, "output": f"Read-only preview mode: skipped '{line}'"}
+
+        with self._lock:
+            typed = self._acts.parse_typed_approval(line)
+            if typed:
+                letter, action, target = typed
+                bad = self._acts.approval_problem_text(letter, action, target)
+                if bad:   # never post a vague approval; the UI can open the form for this agent
+                    return {"ok": False, "openApprove": letter or "", "output": f"{bad}. Use the Approve button or type /approve @codex merge PR 351"}
+                return self.send_approval(letter, action, target, self._acts.DEFAULT_EXPIRY_H,
+                                          self._acts.approval_ask(letter, self._bus.load()))
+
+        buf = io.StringIO()
+        with self._lock:
+            try:
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                    succeeded = self._bus.run_line(line, self._st, out=print)
+            except SystemExit as e:
+                if e.code == "quit":
+                    return {"ok": True, "quit": True, "output": "Closing…"}
+                return {"ok": False, "output": str(e.code)}
+            except Exception as e:
+                return {"ok": False, "output": f"Error: {e}"}
+        out = buf.getvalue().strip()
+        # Strip ANSI escapes for clean desktop toast/output display
+        out = re.sub(r"\x1b\[[0-9;]*m", "", out)
+        return {"ok": bool(succeeded), "output": out or ("Done." if succeeded else "Command failed.")}
+
+    # ---- agent permissions (changeable at any time; the dispatcher rereads agents.json) ----
+    def get_agent_permissions(self) -> dict:
+        try:
+            state = agent_setup.read_config(self._bus_dir)
+            agents = []
+            for x, a in state["config"].get("agents", {}).items():
+                who = agent_permissions.provider(a.get("cmd"))
+                level = agent_permissions.level_of(a.get("cmd"))
+                agents.append({
+                    "letter": x, "name": self._bus.NAMES.get(x, x), "provider": who or "",
+                    "enabled": a.get("enabled", True), "level": level, "levelLabel": agent_permissions.LABELS[level],
+                    "command": " ".join(a.get("cmd") or []),
+                    "options": [{"level": v, "label": agent_permissions.LABELS[v], "note": agent_permissions.note(v, who)}
+                                for v in agent_permissions.LEVELS] if who else [],
+                })
+            return {"ok": True, "readonly": self.readonly, "agents": agents}
+        except (OSError, ValueError, AttributeError, TypeError) as e:
+            return {"ok": False, "output": f"Could not read agents.json: {e}", "agents": []}
+
+    def set_agent_permission(self, letter: str, level: str, confirm_full: bool = False) -> dict:
+        if level == "full" and confirm_full is not True:
+            return {"ok": False, "needsConfirm": True, "output": agent_permissions.NOTES["full"]}
+
+        def change(agent):
+            agent["cmd"] = agent_permissions.bus_access(agent_permissions.set_level(agent.get("cmd"), level), self._bus_dir)
+            return f"{agent_permissions.LABELS[level]} from its next run."
+
+        return self._change_agent(letter, change)
+
+    def set_agent_enabled(self, letter: str, enabled: bool) -> dict:
+        def change(agent):
+            agent["enabled"] = enabled is True
+            return "added." if enabled is True else "removed (its settings are kept)."
+
+        return self._change_agent(letter, change)
+
+    def _change_agent(self, letter, change) -> dict:
+        """Change one agent in agents.json and leave everything else as it is (backup and checks: agent_setup)."""
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode."}
+        with self._lock:
+            try:
+                state = agent_setup.read_config(self._bus_dir)
+                agent = state["config"].get("agents", {}).get(letter)
+                if agent is None:
+                    return {"ok": False, "output": f"No agent {letter} is configured. Add it in Setup."}
+                done = change(agent)
+                result = agent_setup.save_config(self._bus_dir, state["config"], True, state["sha256"])
+                if not result["ok"]:
+                    return {"ok": False, "output": "Not saved: " + "; ".join(result["problems"])}
+                return {"ok": True, "output": f"{self._bus.NAMES.get(letter, letter)}: {done}"}
+            except (OSError, ValueError, AttributeError, TypeError) as e:
+                return {"ok": False, "output": str(e)}
+
+    def start_doctor(self) -> dict:
+        if self._doctor_running:
+            return {"started": False}
+        self._doctor_running = True
+
+        def _work():
+            try:
+                lines, _ = self._doctor.run()
+            except Exception as e:
+                lines = [f"FAIL doctor stopped: {e!r}"]
+            with self._lock:
+                self._doctor_lines = lines
+                self._doctor_running = False
+                self._doctor_ran = True
+
+        threading.Thread(target=_work, daemon=True).start()
+        return {"started": True}
+
+    def toggle_dispatcher_pause(self) -> dict:
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode."}
+        with self._lock:
+            return self._lifecycle.toggle_pause()
+
+    def launch_dispatcher(self) -> dict:
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode."}
+        return self._lifecycle.start()

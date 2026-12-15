@@ -1,0 +1,577 @@
+/* AgentBus v7 console stylesheet — "AgentBus Slate" (Owner: Gemini, V7-SPEC section 3).
+ * Verified WCAG 2.1 AA/AAA palette (all text >= 5.9:1, primary >= 13.7:1).
+ * Calm 3-step dark slate elevation (#0E1117 canvas -> #161B22 surface -> #1F2630 panel),
+ * hairline inactive borders (#2D3748), crisp blue focus rings (#60A5FA), and semantic alerts.
+ * Matches all shipped IDs/classes in busui.py + busui_actions.py and pre-stages v7 card/filter rules.
+ */
+
+Screen {
+    background: #0E1117;
+    color: #F0F4F8;
+}
+
+/* ---- Main workspace ---- */
+#top {
+    height: 1fr;
+    padding: 0 1;
+}
+
+#msgs {
+    width: 3fr;
+    border: round #2D3748;
+    border-title-color: #94A3B8;
+    border-title-style: bold;
+    scrollbar-size-vertical: 1;
+}
+
+RichLog#msgs {
+    background: #161B22;
+    color: #E2E8F0;
+    padding: 0 1;
+}
+
+VerticalScroll#msgs {
+    background: #0E1117;
+    padding: 1 1 0 1;
+}
+
+#msgs:focus,
+#msgs:focus-within {
+    border: round #60A5FA;
+    border-title-color: #60A5FA;
+}
+
+#side {
+    width: 2fr;
+    margin-left: 1;
+}
+
+#agents {
+    height: auto;
+    background: #161B22;
+    color: #E2E8F0;
+    border: round #2D3748;
+    border-title-color: #94A3B8;
+    border-title-style: bold;
+    padding: 0 1;
+    margin-bottom: 1;
+}
+
+#runs {
+    height: 1fr;
+    background: #161B22;
+    border: round #2D3748;
+    border-title-color: #94A3B8;
+    border-title-style: bold;
+}
+
+#runs:focus-within {
+    border: round #60A5FA;
+    border-title-color: #60A5FA;
+}
+
+#runs Tabs {
+    background: #1F2630;
+}
+
+#runs Tab {
+    color: #94A3B8;
+    padding: 0 2;
+}
+
+#runs Tab.-active {
+    color: #F0F4F8;
+    background: #161B22;
+    text-style: bold;
+}
+
+#runs Underline > .underline--bar {
+    color: #60A5FA;
+    background: #2D3748;
+}
+
+#runs ContentSwitcher {
+    height: 1fr;
+    background: #161B22;
+}
+
+#runs TabPane {
+    padding: 0 1;
+    height: 1fr;
+}
+
+RichLog {
+    background: #161B22;
+    color: #E2E8F0;
+    scrollbar-size-vertical: 1;
+}
+
+/* ---- Bottom triage strip (Needs you · Open asks · Checklists & claims) ---- */
+#strip {
+    height: auto;
+    max-height: 10;
+    padding: 0 1;
+}
+
+#needs {
+    width: 2fr;
+    height: auto;
+    max-height: 10;
+    background: #161B22;
+    color: #F0F4F8;
+    border: round #B45309;
+    border-title-color: #FBBF24;
+    border-title-style: bold;
+    margin-right: 1;
+    scrollbar-size-vertical: 1;
+}
+
+#needs.has-alert {
+    background: #1E1C16;
+    border: round #F59E0B;
+    border-title-color: #FBBF24;
+}
+
+#needs.has-error {
+    background: #211518;
+    border: round #F87171;
+    border-title-color: #FCA5A5;
+}
+
+#needs.is-clear {
+    background: #161B22;
+    border: round #2D3748;
+    border-title-color: #94A3B8;
+}
+
+#open {
+    width: 1fr;
+    height: auto;
+    max-height: 10;
+    background: #161B22;
+    color: #E2E8F0;
+    border: round #2D3748;
+    border-title-color: #94A3B8;
+    border-title-style: bold;
+    margin-right: 1;
+    scrollbar-size-vertical: 1;
+}
+
+#lists {
+    width: 1fr;
+    height: auto;
+    max-height: 10;
+    background: #161B22;
+    color: #E2E8F0;
+    border: round #2D3748;
+    border-title-color: #94A3B8;
+    border-title-style: bold;
+    scrollbar-size-vertical: 1;
+}
+
+#tasks {
+    height: 7;
+    background: #161B22;
+    color: #E2E8F0;
+    border: round #2D3748;
+    border-title-color: #94A3B8;
+    border-title-style: bold;
+    margin: 0 1;
+    scrollbar-size-vertical: 1;
+}
+
+#needs:focus,
+#open:focus,
+#lists:focus,
+#tasks:focus {
+    border: round #60A5FA;
+    border-title-color: #60A5FA;
+}
+
+OptionList {
+    scrollbar-size-vertical: 1;
+}
+
+OptionList > .option-list--option {
+    padding: 0 1;
+}
+
+OptionList > .option-list--option-highlighted {
+    background: #283240;
+    color: #F0F4F8;
+}
+
+OptionList > .option-list--option-disabled {
+    color: #94A3B8;
+}
+
+/* ---- Command input & Footer ---- */
+#cmd {
+    dock: bottom;
+    height: 3;
+    background: #1F2630;
+    color: #F0F4F8;
+    border: round #3B4758;
+    margin: 0 1;
+    padding: 0 1;
+}
+
+#cmd:focus {
+    border: round #60A5FA;
+    background: #1B2330;
+}
+
+Input > .input--placeholder {
+    color: #94A3B8;
+}
+
+Footer {
+    background: #1F2630;
+    color: #94A3B8;
+}
+
+Footer > .footer--key {
+    background: #283240;
+    color: #F0F4F8;
+    text-style: bold;
+}
+
+Footer > .footer--description {
+    color: #C9D4E0;
+}
+
+Footer > .footer--highlight {
+    background: #1E3A5F;
+    color: #F0F4F8;
+}
+
+Footer > .footer--highlight-key {
+    background: #60A5FA;
+    color: #0E1117;
+    text-style: bold;
+}
+
+/* ---- Detail / Thread modal (Detail) ---- */
+Detail {
+    align: center middle;
+    background: #07090D 75%;
+}
+
+#box {
+    width: 88%;
+    max-width: 132;
+    height: 88%;
+    border: thick #60A5FA;
+    background: #161B22;
+    color: #F0F4F8;
+    padding: 1 2;
+}
+
+#hist {
+    height: 1fr;
+    background: #0E1117;
+    color: #E2E8F0;
+    border: round #2D3748;
+    border-title-color: #94A3B8;
+    border-title-style: bold;
+    padding: 0 1;
+    margin: 1 0;
+}
+
+#hist:focus,
+#hist:focus-within {
+    border: round #60A5FA;
+    border-title-color: #60A5FA;
+}
+
+#need {
+    height: auto;
+    background: #1E1C16;
+    color: #F0F4F8;
+    border: round #F59E0B;
+    border-left: thick #F59E0B;
+    border-title-color: #FBBF24;
+    border-title-style: bold;
+    padding: 0 2;
+    margin-bottom: 1;
+}
+
+#btns {
+    height: auto;
+    margin-top: 1;
+}
+
+#btns Button {
+    margin: 0 1 0 0;
+    min-width: 12;
+    background: #1F2630;
+    color: #F0F4F8;
+    border: none;
+}
+
+#btns Button:hover {
+    background: #283240;
+}
+
+#btns Button:focus {
+    background: #1E3A5F;
+    color: #F0F4F8;
+    text-style: bold;
+}
+
+/* ---- v7 dialogs: ReplyPicker & ApproveForm (busui_actions.py) ---- */
+ReplyPicker,
+ApproveForm {
+    align: center middle;
+    background: #07090D 75%;
+}
+
+.dialog {
+    width: 86;
+    max-width: 94%;
+    height: auto;
+    max-height: 90%;
+    border: thick #60A5FA;
+    background: #161B22;
+    color: #F0F4F8;
+    padding: 1 2;
+}
+
+.dialog-title {
+    color: #F0F4F8;
+    text-style: bold;
+    border-bottom: solid #2D3748;
+    padding-bottom: 1;
+    margin-bottom: 1;
+}
+
+.dialog-quote {
+    background: #1F2630;
+    color: #F0F4F8;
+    border-left: thick #60A5FA;
+    padding: 0 2;
+    margin-bottom: 1;
+}
+
+.dialog-help {
+    color: #94A3B8;
+    margin-bottom: 1;
+}
+
+.dialog-error {
+    color: #FCA5A5;
+    text-style: bold;
+    height: auto;
+    margin-bottom: 1;
+}
+
+#ap-answers {
+    color: #A7F3D0;
+    height: auto;
+    margin-bottom: 1;
+}
+
+.dialog Select,
+.dialog Input {
+    margin-bottom: 1;
+}
+
+.dialog Input {
+    background: #1F2630;
+    color: #F0F4F8;
+    border: round #3B4758;
+}
+
+.dialog Input:focus {
+    border: round #60A5FA;
+    background: #1B2330;
+}
+
+SelectCurrent {
+    background: #1F2630;
+    color: #F0F4F8;
+    border: round #3B4758;
+}
+
+Select:focus > SelectCurrent {
+    border: round #60A5FA;
+}
+
+SelectOverlay {
+    background: #1F2630;
+    border: round #60A5FA;
+}
+
+#reply-asks {
+    height: auto;
+    max-height: 12;
+    background: #0E1117;
+    color: #F0F4F8;
+    border: round #2D3748;
+    margin-bottom: 1;
+}
+
+#reply-asks:focus {
+    border: round #60A5FA;
+}
+
+.dialog-buttons {
+    height: auto;
+    margin-top: 1;
+}
+
+.dialog-buttons Button {
+    margin-right: 1;
+    min-width: 14;
+    background: #1F2630;
+    color: #F0F4F8;
+    border: none;
+}
+
+.dialog-buttons Button:hover {
+    background: #283240;
+}
+
+/* Explicit WCAG AAA contrast for semantic button variants (dark ink on luminous fill) */
+.dialog-buttons Button.-primary,
+#btns Button.-primary {
+    background: #60A5FA;
+    color: #0E1117;
+    text-style: bold;
+}
+
+.dialog-buttons Button.-primary:hover,
+#btns Button.-primary:hover {
+    background: #93C5FD;
+    color: #0E1117;
+}
+
+.dialog-buttons Button.-success,
+#btns Button.-success {
+    background: #4ADE80;
+    color: #0E1117;
+    text-style: bold;
+}
+
+.dialog-buttons Button.-success:hover,
+#btns Button.-success:hover {
+    background: #86EFAC;
+    color: #0E1117;
+}
+
+.dialog-buttons Button.-warning,
+#btns Button.-warning {
+    background: #FBBF24;
+    color: #0E1117;
+    text-style: bold;
+}
+
+.dialog-buttons Button.-error,
+#btns Button.-error {
+    background: #B91C1C;
+    color: #FEF2F2;
+    text-style: bold;
+}
+
+/* ---- Pre-staged v7 MessageCard & Toolbar rules (wired in a later next behaviour pass) ---- */
+.msg-card {
+    background: #161B22;
+    color: #F0F4F8;
+    padding: 0 2;
+    margin: 0 0 1 0;
+    border-left: thick #475569;
+    height: auto;
+}
+
+.msg-card:hover {
+    background: #1C232D;
+}
+
+.msg-card:focus {
+    background: #1F2937;
+    border-left: thick #60A5FA;
+}
+
+.msg-card.from-claude      { border-left: thick #F59E0B; }
+.msg-card.from-codex      { border-left: thick #38BDF8; }
+.msg-card.from-gemini     { border-left: thick #C084FC; }
+.msg-card.from-owner      { border-left: thick #4ADE80; }
+.msg-card.from-dispatcher { border-left: thick #64748B; }
+
+.msg-card.kind-open-ask {
+    background: #1E1C16;
+    border-left: thick #FBBF24;
+}
+
+.msg-card.kind-open-ask:hover {
+    background: #262218;
+}
+
+.msg-card.is-revoked {
+    background: #231619;
+    border-left: thick #DC2626;
+}
+
+#filterbar {
+    height: 3;
+    background: #161B22;
+    border: round #2D3748;
+    padding: 0 1;
+    margin: 0 1 1 1;
+    align-vertical: middle;
+}
+
+#filterbar:focus-within {
+    border: round #60A5FA;
+}
+
+#search {
+    width: 1fr;
+    height: 1;
+    border: none;
+    background: transparent;
+    color: #F0F4F8;
+    padding: 0 1;
+}
+
+.filter-pill {
+    width: auto;
+    min-width: 5;
+    height: 1;
+    border: none;
+    background: #1F2630;
+    color: #C9D4E0;
+    padding: 0 1;
+    margin-left: 1;
+}
+
+.filter-pill:hover {
+    background: #283240;
+    color: #F0F4F8;
+}
+
+.filter-pill.-active {
+    background: #1E3A5F;
+    color: #93C5FD;
+}
+
+#actionbar {
+    height: 1;
+    background: #0E1117;
+    padding: 0 1;
+}
+
+.act-btn {
+    height: 1;
+    min-width: 10;
+    border: none;
+    background: #1F2630;
+    color: #C9D4E0;
+    padding: 0 1;
+    margin-right: 1;
+}
+
+.act-btn:hover {
+    background: #283240;
+    color: #F0F4F8;
+}

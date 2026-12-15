@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""AgentBus health checks: `bus.py doctor`, /doctor, and dispatch.py before it starts an agent. Changes nothing."""
+import json, os, re, shutil, subprocess, sys
+from datetime import datetime, timezone
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bus, align
+
+CFG = os.path.join(bus.ROOT, "agents.json")
+
+def load_config(path=CFG):
+    """(config, None) or (None, what's wrong)."""
+    try:
+        with open(path, encoding="utf-8-sig") as f: cfg = json.load(f)
+    except (OSError, ValueError) as e: return None, str(e)
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("agents"), dict) or not cfg["agents"]: return None, 'no "agents" section'
+    for k in ("poll_seconds", "debounce_seconds", "live_minutes", "align_minutes", "retry_seconds", "approval_hours", "owner_reply_wait_seconds"):
+        if k in cfg and not num(cfg[k]): return None, f"{k} must be a number"
+    if cfg.get("approval_hours", 24) <= 0: return None, "approval_hours must be positive"
+    wait = cfg.get("owner_reply_wait_seconds", 180)
+    if not 0 < wait <= 1800: return None, "owner_reply_wait_seconds must be positive and at most 1800"
+    for x, a in cfg["agents"].items():
+        if x not in ("A", "S", "G"): return None, f"unknown agent {x!r}"
+        if not isinstance(a, dict): return None, f"agent {x}: not a section"
+        roots = a.get("edit_roots", [])
+        if not isinstance(roots, list) or not all(isinstance(p, str) and os.path.isabs(p) and os.path.isdir(p) for p in roots):
+            return None, f"agent {x}: edit_roots must be existing absolute directories"
+        c = a.get("cmd")
+        if not isinstance(c, list) or not c or not all(isinstance(s, str) for s in c): return None, f"agent {x}: cmd must be a list of strings"
+        for k in ("cwd", "branch"):
+            if a.get(k) is not None and not isinstance(a[k], str): return None, f"agent {x}: {k} must be a string"
+        for k in ("max_runs_per_hour", "timeout_minutes"):
+            if k in a and not num(a[k]): return None, f"agent {x}: {k} must be a number"
+    return cfg, None
+
+def command_problem(acfg):
+    c = acfg["cmd"][0]
+    return None if shutil.which(c) or os.path.isfile(c) else f"command not found: {c}"
+
+def launch_problems(acfg):
+    """What makes it unsafe to start this agent now: command, checkout or branch. Uncommitted files are fine."""
+    out, cwd = [command_problem(acfg)], acfg.get("cwd")
+    if cwd:
+        link = align.link_problem(cwd) if acfg.get("branch") else (None if os.path.isdir(cwd) else f"folder missing: {cwd}")
+        bad = link or (align.branch_problem(cwd, acfg.get("branch")) if acfg.get("branch") else None)
+        if bad: out.append(f"checkout {cwd}: {bad}")
+    return [p for p in out if p]
+
+def run_version(acfg):
+    """Does the command actually start? A .cmd wrapper exists even when the program behind it doesn't."""
+    exe = shutil.which(acfg["cmd"][0]) or acfg["cmd"][0]
+    try:
+        p = subprocess.run([exe, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e: return str(e)
+    return None if p.returncode == 0 else ((p.stdout + p.stderr).strip().splitlines() or [f"exit {p.returncode}"])[0]
+
+TOOL_TRAILER = {"A": r"claude|anthropic", "S": r"codex|openai|chatgpt", "G": r"gemini|google|antigravity"}
+
+def foreign_commits(agents):
+    """Commits on an agent's branch (not yet in master) whose Co-Authored-By trailer names another agent's tool."""
+    out = []
+    for x, a in agents.items():
+        cwd = a.get("cwd")
+        if not cwd or align.link_problem(cwd): continue
+        ok, log = align.git(cwd, "log", "--format=%h%x1f%B%x1e", f"{align.base_ref(cwd)}..HEAD")
+        if not ok: continue
+        for rec in log.split("\x1e"):
+            sha, _, body = rec.strip().partition("\x1f")
+            for tr in re.findall(r"(?im)^co-authored-by:\s*(.+)$", body):
+                who = next((y for y, pat in TOOL_TRAILER.items() if re.search(pat, tr, re.I)), None)
+                if who and who != x:
+                    out.append(f"{a.get('branch') or bus.NAMES[x]} has commit {sha} by {bus.NAMES[who]}'s tool ({tr.strip()[:40]}): "
+                               f"agents mustn't commit in another agent's folder")
+    return out
+
+def run():
+    """(lines, healthy). Lines start with ok, warn or FAIL; only FAIL makes it unhealthy."""
+    import dispatch, limits
+    out = []
+    add = lambda level, text: out.append(f"{level:4} {text}")
+    for problem in message_problems(): add("FAIL", problem)
+    cfg, err = load_config()
+    if err: add("FAIL", f"agents.json: {err}")
+    else: add("ok", "agents.json is valid")
+    agents = (cfg or {"agents": {}})["agents"]
+    for x, a in agents.items():
+        name, cwd = bus.NAMES[x], a.get("cwd")
+        if not a.get("enabled", True): add("warn", f"{name}: turned off in agents.json")
+        probs = launch_problems(a)
+        if not command_problem(a):
+            v = run_version(a)
+            if v: probs.append(f"its command doesn't run: {v}")
+        for p in probs: add("FAIL", f"{name}: {p}")
+        if not probs:
+            n = len(align.git(cwd, "--no-optional-locks", "status", "--porcelain")[1].splitlines()) if cwd else 0
+            add("warn" if n else "ok", f"{name}: command, checkout and branch good" + (f"; {n} uncommitted item(s)" if n else ""))
+        p = bus.pause_of(x)
+        if p: add("warn", f"{name}: " + (f"usage limit until {limits.local(p.get('until'))}" if p.get("kind") == "limit"
+                                         else f"signed out; /resume {name.lower()} after signing in"))
+    pid = bus.rd(dispatch.LOCK).strip()
+    if pid.isdigit() and dispatch.alive(int(pid)): add("ok", "dispatcher running")
+    else: add("FAIL", "dispatcher not running: press Dispatcher OFF at the top to start it")
+    if os.path.exists(os.path.join(bus.D["state"], "dispatch.paused")): add("warn", "dispatcher is paused (state/dispatch.paused)")
+    warn = bus.rd(dispatch.WARN).strip()
+    if warn and not err: add("FAIL", warn)
+    now = datetime.now(timezone.utc)
+    stale = [c for c in bus.claim_list() if now - c.since > bus.STALE]
+    for c in stale: add("warn", f"stale claim {c.slug} ({c.owner}, {int((now - c.since).total_seconds() // 3600)} h old)")
+    if not stale: add("ok", "no stale claims")
+    for line in foreign_commits(agents): add("warn", line)
+    home = next((a["cwd"] for a in agents.values() if a.get("cwd") and not align.link_problem(a["cwd"])), None)
+    if home:
+        extra = align.extra_branches(cfg, home)
+        if extra: add("warn", "branches not on the authorized list: " + ", ".join(extra))
+        else: add("ok", "no unauthorized branches")
+    return out, not any(l.startswith("FAIL") for l in out)
+
+
+def message_problems():
+    """Cooperative provenance check, not a security boundary against filesystem writers."""
+    problems = []
+    if not os.path.isdir(bus.D["msgs"]): return problems
+    for name in os.listdir(bus.D["msgs"]):
+        if not name.endswith(".md"): continue
+        lines = bus.rd(os.path.join(bus.D["msgs"], name)).splitlines()
+        m = bus.HEADER.match(lines[0]) if lines else None
+        if not m: problems.append(f"message {name}: bad header"); continue
+        mid, sender = m.group(1), m.group(2).strip()
+        expected = bus.NAMES.get(name[:1])
+        if mid != name[:-3] or sender != expected:
+            problems.append(f"message {name}: header sender/id mismatch ({sender}, {mid}); possible forgery")
+    return problems

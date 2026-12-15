@@ -1,0 +1,2463 @@
+/* LatchCrew Desktop frontend controller (pywebview JS↔Python bridge). */
+(() => {
+  const state = {
+    snap: null,
+    filterAgent: "",
+    filterKind: "",
+    filterTopic: "",
+    search: "",
+    fullBodies: false,
+    activeSideTab: "runs",
+    activeRunAgent: "A",
+    wasRunning: {},
+    cmdHistory: [],
+    cmdHistIdx: -1,
+    pendingReply: null,
+    approveCtx: null,
+    pendingFullPerm: null,
+    updater: null,
+    updaterBusy: "",
+    dismissedUpdateKey: "",
+    confirmInstallOpen: false,
+    expandedThreads: new Set(),
+    collapsedThreads: new Set(),
+    activeThreadReplyId: "",
+    threadReplyDraft: { rootId: "", letter: "S", kind: "fyi", text: "", closeIds: [] },
+    lastFeedSig: "",
+    lastPartiesSig: "",
+    ackedVisibleIds: new Set(),
+    pendingVisibleIds: new Set(),
+    visibleAckTimer: null,
+    feedObserver: null,
+    toastTimer: null,
+  };
+
+  // Fallback display metadata before the first snapshot arrives; overwritten by get_snapshot().parties.
+  const PARTY_ORDER = ["A", "S", "G", "R"];
+  const AGENT_LETTERS = ["A", "S", "G"];
+  const AGENT_STYLE = {
+    A: { icon: "◆", color: "#F59E0B", name: "Claude" },
+    S: { icon: "▲", color: "#38BDF8", name: "Codex" },
+    G: { icon: "●", color: "#A855F7", name: "Gemini" },
+    R: { icon: "★", color: "#22C55E", name: "Owner" },
+    D: { icon: "◇", color: "#94A3B8", name: "Dispatcher" },
+  };
+
+  function syncPartiesFromSnapshot(snap) {
+    const src = (snap && snap.parties && typeof snap.parties === "object") ? snap.parties : null;
+    if (src) {
+      for (const letter of Object.keys(AGENT_STYLE)) {
+        const p = src[letter];
+        if (p && typeof p === "object") {
+          AGENT_STYLE[letter] = {
+            icon: p.icon || AGENT_STYLE[letter].icon,
+            color: p.color || AGENT_STYLE[letter].color,
+            name: p.name || AGENT_STYLE[letter].name,
+          };
+        }
+      }
+    } else if (snap && Array.isArray(snap.agents)) {
+      for (const a of snap.agents) {
+        if (a && a.letter && AGENT_STYLE[a.letter]) {
+          AGENT_STYLE[a.letter] = {
+            icon: a.icon || AGENT_STYLE[a.letter].icon,
+            color: a.color || AGENT_STYLE[a.letter].color,
+            name: a.name || AGENT_STYLE[a.letter].name,
+          };
+        }
+      }
+    }
+    const sig = ["A", "S", "G", "R", "D"].map((l) => {
+      const p = AGENT_STYLE[l];
+      return `${l}:${p.name}:${p.color}:${p.icon}`;
+    }).join("|");
+    if (sig !== state.lastPartiesSig) {
+      state.lastPartiesSig = sig;
+      renderPartiesChrome();
+    }
+  }
+
+  function renderPartiesChrome() {
+    const filterWrap = $("agent-filters");
+    if (filterWrap) {
+      const validNames = new Set(PARTY_ORDER.map((l) => AGENT_STYLE[l].name));
+      if (state.filterAgent && !validNames.has(state.filterAgent)) {
+        state.filterAgent = "";
+      }
+      const chips = [`<button class="chip${state.filterAgent === "" ? " active" : ""}" data-agent="">All</button>`];
+      for (const l of PARTY_ORDER) {
+        const p = AGENT_STYLE[l];
+        const active = state.filterAgent === p.name ? " active" : "";
+        chips.push(`<button class="chip${active}" data-agent="${esc(p.name)}"><span style="color:${esc(p.color)}">${esc(p.icon)}</span> ${esc(p.name)}</button>`);
+      }
+      filterWrap.innerHTML = chips.join("");
+    }
+
+    const runTabs = $("run-subtabs");
+    if (runTabs) {
+      runTabs.innerHTML = AGENT_LETTERS.map((l) => {
+        const p = AGENT_STYLE[l];
+        const active = l === state.activeRunAgent ? " active" : "";
+        return `<button class="run-pill${active}" data-run="${l}"><span style="color:${esc(p.color)}">${esc(p.icon)}</span> ${esc(p.name)}</button>`;
+      }).join("");
+    }
+
+    const quickMentions = $("quick-mentions");
+    if (quickMentions) {
+      quickMentions.innerHTML = AGENT_LETTERS.map((l) => {
+        const p = AGENT_STYLE[l];
+        const handle = `@${p.name.toLowerCase()}`;
+        return `<button class="quick-chip" data-insert="${esc(handle)} "><span style="color:${esc(p.color)}">${esc(p.icon)}</span> ${esc(handle)}</button>`;
+      }).join("");
+    }
+
+    const cmdInput = $("cmd-input");
+    if (cmdInput) {
+      const aLow = AGENT_STYLE.A.name.toLowerCase();
+      const sLow = AGENT_STYLE.S.name.toLowerCase();
+      cmdInput.placeholder = `Message all · @all wakes everyone · @${sLow} ask · !fyi @${aLow} note · /approve @${sLow} merge PR 42 · /t 6 ${sLow} both · a ; b`;
+    }
+  }
+
+  // Eastern Time (America/New_York with EST/EDT label) formatters (S187)
+  const ET_TIME = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+  const ET_TIME_SEC = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZoneName: "short",
+  });
+  const ET_DATE_TIME = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+
+  function parseUtcDate(raw) {
+    if (!raw) return null;
+    const s = String(raw).trim();
+    if (!s) return null;
+    // Canonical UTC ISO: "2026-12-15T03:00:59Z" or "2026-12-15 03:00:59Z" or "+00:00"
+    let iso = s;
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(iso)) {
+      iso = iso.replace(" ", "T");
+    }
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(iso)) {
+      iso += "Z";
+    }
+    if (/^\d{2}:\d{2}(:\d{2})?Z?$/.test(iso)) {
+      const todayUtc = new Date().toISOString().slice(0, 10);
+      iso = `${todayUtc}T${iso.replace(/Z$/, "")}${iso.length <= 6 ? ":00" : ""}Z`;
+    }
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  function formatEastern(raw, opts = {}) {
+    const d = parseUtcDate(raw);
+    if (!d) return String(raw || "");
+    if (opts.date) return ET_DATE_TIME.format(d);
+    if (opts.seconds) return ET_TIME_SEC.format(d);
+    return ET_TIME.format(d);
+  }
+
+  function formatRunLineEastern(text) {
+    return String(text || "").replace(
+      /\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b/g,
+      (m) => formatEastern(m, { seconds: true })
+    );
+  }
+
+  function partyInfo(letterOrName) {
+    if (!letterOrName) return { icon: "•", color: "#94A3B8", name: "?" };
+    if (AGENT_STYLE[letterOrName]) return AGENT_STYLE[letterOrName];
+    for (const k of Object.keys(AGENT_STYLE)) {
+      if (AGENT_STYLE[k].name.toLowerCase() === String(letterOrName).toLowerCase()) return AGENT_STYLE[k];
+    }
+    return { icon: "•", color: "#94A3B8", name: String(letterOrName) };
+  }
+
+  function renderReceiptStrip(m) {
+    const receipts = Array.isArray(m.receipts) ? m.receipts : [];
+    const taken = Array.isArray(m.taken) ? m.taken : (Array.isArray(m.takenBy) ? m.takenBy : []);
+    const needsTake = Boolean(m.needsTake || m.pendingTake);
+    if (!receipts.length && !taken.length && !needsTake) return "";
+
+    // Group latest receipt per (letter, session_kind) for crisp card scanning
+    const seenKeys = new Map();
+    for (const r of receipts) {
+      const letter = r.letter || r.who || "";
+      const sk = r.session_kind || r.sessionKind || r.how || "";
+      const key = `${letter}:${sk}`;
+      seenKeys.set(key, r);
+    }
+
+    const parts = [];
+    for (const r of seenKeys.values()) {
+      const info = partyInfo(r.letter || r.name);
+      const sk = r.session_kind || r.sessionKind || "";
+      const when = r.time ? formatEastern(r.time) : "";
+      const detail = [sk, when].filter(Boolean).join(" · ");
+      parts.push(
+        `<span class="rcpt-chip" title="${esc(`${info.name}${sk ? " (" + sk + ")" : ""}${r.how ? " via " + r.how : ""}${when ? " at " + when : ""}`)}">` +
+        `<span style="color:${info.color}">${info.icon}</span> ${esc(r.name || info.name)}` +
+        `${detail ? ` <span class="rcpt-meta">${esc(detail)}</span>` : ""}</span>`
+      );
+    }
+
+    const takenHtml = [];
+    if (taken.length) {
+      const names = taken.map((t) => {
+        const l = typeof t === "string" ? t : (t.letter || t.name);
+        const info = partyInfo(l);
+        return `${info.icon} ${info.name}`;
+      });
+      takenHtml.push(`<span class="rcpt-take-pill is-taken">✓ Taken: ${esc(names.join(", "))}</span>`);
+    } else if (needsTake) {
+      takenHtml.push(`<span class="rcpt-take-pill is-pending">⏳ Not taken yet</span>`);
+    }
+
+    return `
+      <div class="msg-receipts">
+        ${parts.length ? `<span class="rcpt-label">Read:</span>${parts.join("")}` : ""}
+        ${takenHtml.join("")}
+      </div>
+    `;
+  }
+
+  function renderReceiptDetail(m) {
+    const receipts = Array.isArray(m.receipts) ? m.receipts : [];
+    const taken = Array.isArray(m.taken) ? m.taken : (Array.isArray(m.takenBy) ? m.takenBy : []);
+    if (!receipts.length && !taken.length && !m.needsTake) return "";
+    const rows = receipts.map((r) => {
+      const info = partyInfo(r.letter || r.name);
+      const sid = r.session_id ? String(r.session_id).slice(0, 6) : "";
+      const sk = r.session_kind || r.sessionKind || "";
+      const when = r.time ? formatEastern(r.time, { date: true }) : "";
+      return `
+        <div class="rcpt-detail-row">
+          <span><strong style="color:${info.color}">${info.icon} ${esc(r.name || info.name)}</strong></span>
+          <span class="rcpt-meta">${esc([sk, sid].filter(Boolean).join(" · "))}</span>
+          <span class="rcpt-meta">${esc(r.how || "read")}</span>
+          <span class="rcpt-meta">${esc(when)}</span>
+        </div>
+      `;
+    });
+    const takenLine = taken.length
+      ? `<div class="rcpt-detail-take ok">✓ Taken by ${esc(taken.map((t) => partyInfo(typeof t === "string" ? t : (t.letter || t.name)).name).join(", "))}</div>`
+      : (m.needsTake ? `<div class="rcpt-detail-take warn">⏳ Actionable message not yet taken</div>` : "");
+    return `
+      <div class="rcpt-detail-box">
+        <div class="rcpt-detail-title">Read &amp; Take Receipts</div>
+        ${rows.length ? rows.join("") : `<div class="rcpt-meta">No read receipts recorded yet.</div>`}
+        ${takenLine}
+      </div>
+    `;
+  }
+
+  function flushVisibleReads() {
+    if (document.hidden || !state.snap || state.snap.readonly) return;
+    const ids = Array.from(state.pendingVisibleIds).filter((id) => !state.ackedVisibleIds.has(id));
+    state.pendingVisibleIds.clear();
+    if (!ids.length) return;
+    const bridge = api();
+    const fn = bridge && (bridge.mark_visible_read || bridge.ack_visible_reads);
+    if (!fn) return;
+    ids.forEach((id) => state.ackedVisibleIds.add(id));
+    Promise.resolve(fn(ids)).catch(() => {
+      ids.forEach((id) => state.ackedVisibleIds.delete(id));
+    });
+  }
+
+  function scheduleVisibleReadAck(id) {
+    if (!id || state.ackedVisibleIds.has(id) || document.hidden) return;
+    state.pendingVisibleIds.add(id);
+    clearTimeout(state.visibleAckTimer);
+    state.visibleAckTimer = setTimeout(flushVisibleReads, 250);
+  }
+
+  function observeVisibleFeedCards() {
+    const feed = $("message-feed");
+    if (!feed) return;
+    if (state.feedObserver) state.feedObserver.disconnect();
+    if (typeof IntersectionObserver === "undefined") return;
+    state.feedObserver = new IntersectionObserver((entries) => {
+      if (document.hidden || !state.snap || state.snap.readonly) return;
+      for (const entry of entries) {
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.35) {
+          scheduleVisibleReadAck(entry.target.dataset.msgId);
+        }
+      }
+    }, { root: feed, threshold: 0.35 });
+    feed.querySelectorAll(".msg-card[data-msg-id]").forEach((card) => state.feedObserver.observe(card));
+  }
+
+  const $ = (id) => document.getElementById(id);
+
+  function esc(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function showToast(msg, isError = false) {
+    if (!msg) return;
+    const el = $("toast");
+    el.textContent = msg;
+    el.className = "toast" + (isError ? " error" : "");
+    el.hidden = false;
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => { el.hidden = true; }, 4200);
+  }
+
+  function api() {
+    return window.pywebview && window.pywebview.api;
+  }
+
+  // ---- Renderers ----
+  function formatVersion(v) {
+    if (v == null) return "—";
+    const s = String(v).trim();
+    if (!s) return "—";
+    return /^v/i.test(s) ? s : `v${s}`;
+  }
+
+  function formatBytes(n) {
+    const num = Number(n);
+    if (!Number.isFinite(num) || num <= 0) return "";
+    const units = ["B", "KB", "MB", "GB"];
+    let val = num;
+    let idx = 0;
+    while (val >= 1024 && idx < units.length - 1) {
+      val /= 1024;
+      idx += 1;
+    }
+    return `${val >= 10 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
+  }
+
+  function getUpdaterApi() {
+    const b = api();
+    if (!b) return { check: null, download: null, install: null, status: null };
+    return {
+      status: typeof b.get_update_status === "function" ? b.get_update_status.bind(b) : null,
+      check: typeof b.check_updates === "function"
+        ? b.check_updates.bind(b)
+        : (typeof b.check_for_update === "function" ? b.check_for_update.bind(b) : null),
+      download: typeof b.download_update === "function" ? b.download_update.bind(b) : null,
+      install: typeof b.install_update === "function" ? b.install_update.bind(b) : null,
+    };
+  }
+
+  function repoFromUrl(url) {
+    const m = /^https:\/\/github\.com\/([\w-][\w.-]*\/[\w-][\w.-]*)(?:\/|$)/i.exec(String(url || "").trim());
+    return m ? m[1] : "";
+  }
+
+  function normalizeUpdater(snap, rawOverride = null) {
+    const raw = rawOverride || window.__STATIC_UPDATER__ || (snap && snap.updater) || null;
+    const readonly = Boolean(snap && snap.readonly);
+    const hasRaw = Boolean(raw && typeof raw === "object");
+
+    const topReleaseUrl = hasRaw ? String(raw.releaseUrl ?? raw.release_url ?? "").trim() : "";
+    const topNotes = hasRaw ? String(raw.notes ?? "") : "";
+    const repo = hasRaw
+      ? String(raw.repo || "").trim() || repoFromUrl(topReleaseUrl)
+      : "";
+    const configured = hasRaw
+      ? (typeof raw.configured === "boolean" ? raw.configured : Boolean(repo || topReleaseUrl))
+      : false;
+
+    const currentVersion = String(
+      (hasRaw && (raw.currentVersion ?? raw.current_version))
+      || (snap && (snap.version ?? snap.appVersion ?? snap.app_version))
+      || ""
+    ).trim();
+
+    const relSrc = hasRaw && (raw.release || raw.info) && typeof (raw.release || raw.info) === "object"
+      ? (raw.release || raw.info)
+      : null;
+
+    const latestVersion = String(
+      (hasRaw && (raw.latestVersion ?? raw.latest_version))
+      || (relSrc && relSrc.version)
+      || ""
+    ).trim();
+    const updateAvailable = Boolean(hasRaw && (raw.updateAvailable ?? raw.update_available ?? false));
+    const downloadedPath = String((hasRaw && (raw.downloadedPath ?? raw.downloaded_path)) || "").trim();
+    const error = String((hasRaw && raw.error) || "").trim();
+    const checkedAt = String((hasRaw && (raw.checkedAt ?? raw.checked_at)) || "").trim();
+
+    const hasExplicitShaField = Boolean(relSrc && Object.prototype.hasOwnProperty.call(relSrc, "sha256"));
+    const explicitShaValue = hasExplicitShaField ? String(relSrc.sha256 || "").trim() : "";
+
+    const release = relSrc ? {
+      version: String(relSrc.version || latestVersion || "").trim(),
+      tag: String(relSrc.tag || "").trim(),
+      notes: String(relSrc.notes ?? topNotes ?? ""),
+      pageUrl: String(relSrc.pageUrl || relSrc.page_url || topReleaseUrl || "").trim(),
+      assetName: String(relSrc.assetName || relSrc.asset_name || "").trim(),
+      assetUrl: String(relSrc.assetUrl || relSrc.asset_url || "").trim(),
+      size: Number(relSrc.size) || 0,
+      sha256: explicitShaValue,
+      shaMissing: hasExplicitShaField && !explicitShaValue,
+      checksumUrl: String(relSrc.checksumUrl || relSrc.checksum_url || "").trim(),
+    } : ((updateAvailable || topNotes || (latestVersion && latestVersion !== currentVersion)) ? {
+      version: latestVersion,
+      tag: latestVersion ? formatVersion(latestVersion) : "",
+      notes: topNotes,
+      pageUrl: topReleaseUrl,
+      assetName: "",
+      assetUrl: "",
+      size: 0,
+      sha256: "",
+      shaMissing: false,
+      checksumUrl: "",
+    } : null);
+
+    const rawPhase = String((hasRaw && (raw.phase || raw.status)) || "").trim().toLowerCase();
+    const phaseAlias = {
+      current: "up_to_date",
+      up_to_date: "up_to_date",
+      ready: "downloaded",
+      downloaded: "downloaded",
+      installer_started: "installer_started",
+      unconfigured: "unconfigured",
+      idle: "idle",
+      checking: "checking",
+      available: "available",
+      downloading: "downloading",
+      verifying: "verifying",
+      installing: "installing",
+      error: "error",
+    };
+    let phase = "unconfigured";
+    if (!configured) {
+      phase = "unconfigured";
+    } else if (state.updaterBusy) {
+      phase = state.updaterBusy;
+    } else if (phaseAlias[rawPhase]) {
+      phase = phaseAlias[rawPhase];
+    } else if (error) {
+      phase = "error";
+    } else if (downloadedPath) {
+      phase = "downloaded";
+    } else if (updateAvailable) {
+      phase = "available";
+    } else if (checkedAt) {
+      phase = "up_to_date";
+    } else {
+      phase = "idle";
+    }
+
+    const verified = hasRaw && typeof raw.verified === "boolean"
+      ? raw.verified
+      : (phase === "downloaded" || phase === "installer_started");
+
+    let done = 0;
+    let total = 0;
+    let percent = null;
+    if (hasRaw) {
+      const p = raw.progress;
+      if (typeof p === "number" && Number.isFinite(p)) {
+        percent = Math.max(0, Math.min(100, Math.round(p)));
+      } else if (p && typeof p === "object") {
+        done = Number(p.done ?? p.bytesDone ?? p.bytes_done ?? 0) || 0;
+        total = Number(p.total ?? p.bytesTotal ?? p.bytes_total ?? (release ? release.size : 0)) || 0;
+        if (typeof p.percent === "number" && Number.isFinite(p.percent)) {
+          percent = Math.max(0, Math.min(100, Math.round(p.percent)));
+        } else if (total > 0) {
+          percent = Math.max(0, Math.min(100, Math.round((done / total) * 100)));
+        }
+      } else if (raw.bytesDone != null || raw.bytes_done != null) {
+        done = Number(raw.bytesDone ?? raw.bytes_done ?? 0) || 0;
+        total = Number(raw.bytesTotal ?? raw.bytes_total ?? (release ? release.size : 0)) || 0;
+        if (total > 0) percent = Math.max(0, Math.min(100, Math.round((done / total) * 100)));
+      }
+    }
+
+    let disabledReason = "";
+    if (!configured) {
+      const customReason = hasRaw ? String(raw.reason || raw.disabledReason || raw.disabled_reason || "").trim() : "";
+      disabledReason = customReason || (
+        !hasRaw
+          ? "Automatic updates are disabled until the updater backend and GitHub Releases repository are configured."
+          : "Automatic updates are disabled until a GitHub Releases repository is configured."
+      );
+    } else if (readonly) {
+      disabledReason = "Read-only preview mode — checking, downloading, and installing updates are disabled.";
+    }
+
+    return {
+      configured,
+      readonly,
+      repo,
+      releaseUrl: topReleaseUrl || (repo ? `https://github.com/${repo}/releases` : ""),
+      currentVersion,
+      latestVersion,
+      updateAvailable,
+      phase,
+      progress: { done, total, percent },
+      checkedAt,
+      error,
+      downloadedPath,
+      verified,
+      disabledReason,
+      release,
+    };
+  }
+
+  function renderUpdater(snap, rawOverride = null) {
+    const u = normalizeUpdater(snap, rawOverride);
+    state.updater = u;
+    const caps = getUpdaterApi();
+    const isStatic = Boolean(window.__STATIC_SNAPSHOT__);
+    const shaBlocked = Boolean(u.release && u.release.shaMissing);
+
+    // 1. Topbar button state
+    const topBtn = $("btn-updates");
+    if (topBtn) {
+      topBtn.classList.remove("has-update", "is-busy", "is-ready", "has-error");
+      if (u.phase === "checking") {
+        topBtn.classList.add("is-busy");
+        topBtn.textContent = "↻ Checking…";
+        topBtn.title = "Checking GitHub Releases for updates…";
+      } else if (u.phase === "downloading" || u.phase === "verifying") {
+        topBtn.classList.add("is-busy");
+        topBtn.textContent = u.phase === "verifying"
+          ? "↓ Verifying…"
+          : (u.progress.percent != null ? `↓ ${u.progress.percent}%` : "↓ Downloading…");
+        topBtn.title = "Update download in progress — click for details";
+      } else if (u.phase === "installing") {
+        topBtn.classList.add("is-busy");
+        topBtn.textContent = "⬆ Installing…";
+        topBtn.title = "Launching interactive installer";
+      } else if (u.phase === "installer_started") {
+        topBtn.classList.add("is-ready");
+        topBtn.textContent = "✓ Installer Open";
+        topBtn.title = "Interactive installer launched — follow installer prompts to complete upgrade";
+      } else if (u.phase === "downloaded" && u.verified) {
+        topBtn.classList.add("is-ready");
+        topBtn.textContent = `⬆ Install ${formatVersion(u.latestVersion)}`;
+        topBtn.title = `LatchCrew ${formatVersion(u.latestVersion)} verified and ready to install`;
+      } else if (u.phase === "available" || (u.updateAvailable && u.phase !== "error")) {
+        topBtn.classList.add("has-update");
+        topBtn.textContent = `↑ ${formatVersion(u.latestVersion)}`;
+        topBtn.title = `Update available: LatchCrew ${formatVersion(u.latestVersion)} (click to review)`;
+      } else if (u.phase === "error" || u.error) {
+        topBtn.classList.add("has-error");
+        topBtn.textContent = "⚠ Updates";
+        topBtn.title = `Update error: ${u.error}`;
+      } else if (!u.configured) {
+        topBtn.textContent = "↑ Updates";
+        topBtn.title = u.disabledReason;
+      } else {
+        topBtn.textContent = "↑ Updates";
+        topBtn.title = `Check for LatchCrew updates (${u.repo || u.releaseUrl}) (/update)`;
+      }
+    }
+
+    // 2. Non-intrusive In-App Notice Banner
+    const banner = $("update-banner");
+    if (banner) {
+      banner.classList.remove("is-ready", "is-error");
+      const pill = $("upd-banner-pill");
+      const txt = $("upd-banner-text");
+      const progWrap = $("upd-banner-progress");
+      const progFill = $("upd-banner-progress-fill");
+      const progPct = $("upd-banner-progress-pct");
+      const actBtn = $("btn-upd-banner-action");
+      const dismissBtn = $("btn-upd-banner-dismiss");
+
+      let showBanner = false;
+      let noticeKey = "";
+      if (u.configured) {
+        if (u.phase === "downloading" || u.phase === "verifying" || u.phase === "installing") {
+          showBanner = true;
+          pill.textContent = u.phase === "verifying" ? "VERIFYING" : (u.phase === "installing" ? "INSTALLING" : "DOWNLOADING");
+          const sizeCopy = u.progress.total > 0
+            ? ` (${formatBytes(u.progress.done)} / ${formatBytes(u.progress.total)})`
+            : "";
+          txt.textContent = u.phase === "verifying"
+            ? `Verifying SHA-256 checksum for LatchCrew ${formatVersion(u.latestVersion)}…`
+            : (u.phase === "installing"
+              ? `Launching interactive installer for LatchCrew ${formatVersion(u.latestVersion)}…`
+              : `Downloading LatchCrew ${formatVersion(u.latestVersion)}${sizeCopy}`);
+          progWrap.hidden = false;
+          if (u.progress.percent != null && u.phase === "downloading") {
+            progFill.classList.remove("indeterminate");
+            progFill.style.width = `${u.progress.percent}%`;
+            progPct.textContent = `${u.progress.percent}%`;
+          } else {
+            progFill.classList.add("indeterminate");
+            progFill.style.width = "";
+            progPct.textContent = "";
+          }
+          actBtn.hidden = true;
+          dismissBtn.hidden = true;
+        } else if (u.phase === "installer_started") {
+          noticeKey = `started:${u.latestVersion}`;
+          showBanner = state.dismissedUpdateKey !== noticeKey;
+          banner.classList.add("is-ready");
+          pill.textContent = "INSTALLER LAUNCHED";
+          txt.textContent = `Interactive installer launched for LatchCrew ${formatVersion(u.latestVersion)} — close LatchCrew if prompted so files can update, then restart.`;
+          progWrap.hidden = true;
+          actBtn.hidden = true;
+          dismissBtn.hidden = false;
+        } else if (u.phase === "downloaded" && u.verified) {
+          noticeKey = `downloaded:${u.latestVersion}`;
+          showBanner = state.dismissedUpdateKey !== noticeKey;
+          banner.classList.add("is-ready");
+          pill.textContent = "READY TO INSTALL";
+          txt.textContent = `LatchCrew ${formatVersion(u.latestVersion)} downloaded & SHA-256 verified — ready to install.`;
+          progWrap.hidden = true;
+          actBtn.hidden = false;
+          actBtn.className = "btn btn-success btn-xs";
+          actBtn.textContent = "Review & Install…";
+          actBtn.dataset.bannerAction = "install";
+          actBtn.disabled = u.readonly || (!isStatic && !caps.install);
+          actBtn.title = u.readonly
+            ? "Disabled in read-only mode"
+            : (!isStatic && !caps.install ? "Install bridge method not connected yet" : "Open confirmation to launch interactive installer");
+          dismissBtn.hidden = false;
+        } else if (u.phase === "error" || u.error) {
+          noticeKey = `error:${u.error}`;
+          showBanner = state.dismissedUpdateKey !== noticeKey;
+          banner.classList.add("is-error");
+          pill.textContent = "UPDATE ERROR";
+          txt.textContent = u.error || "Update check failed.";
+          progWrap.hidden = true;
+          actBtn.hidden = false;
+          actBtn.className = "btn btn-ghost btn-xs";
+          actBtn.textContent = "↻ Retry Check";
+          actBtn.dataset.bannerAction = "check";
+          actBtn.disabled = u.readonly || (!isStatic && !caps.check);
+          actBtn.title = "Retry checking for updates";
+          dismissBtn.hidden = false;
+        } else if (u.phase === "available" || u.updateAvailable) {
+          noticeKey = `available:${u.latestVersion}`;
+          showBanner = state.dismissedUpdateKey !== noticeKey;
+          pill.textContent = "UPDATE AVAILABLE";
+          const curTxt = u.currentVersion ? ` (current ${formatVersion(u.currentVersion)})` : "";
+          const shaWarn = shaBlocked ? " · missing SHA-256 checksum" : "";
+          txt.textContent = `LatchCrew ${formatVersion(u.latestVersion)} is available${curTxt}${shaWarn}`;
+          progWrap.hidden = true;
+          actBtn.hidden = false;
+          actBtn.className = "btn btn-primary btn-xs";
+          actBtn.textContent = "↓ Download";
+          actBtn.dataset.bannerAction = "download";
+          actBtn.disabled = u.readonly || shaBlocked || (!isStatic && !caps.download);
+          actBtn.title = u.readonly
+            ? "Disabled in read-only mode"
+            : (shaBlocked
+              ? "Release publishes no SHA-256 checksum; download blocked for safety"
+              : (!isStatic && !caps.download ? "Download bridge method not connected yet" : "Download and verify update installer"));
+          dismissBtn.hidden = false;
+        }
+      }
+      banner.dataset.noticeKey = noticeKey;
+      banner.hidden = !showBanner;
+    }
+
+    // 3. Updates Modal Content
+    const sub = $("upd-modal-sub");
+    if (sub) {
+      sub.textContent = u.configured
+        ? `GitHub Releases · ${u.repo || u.releaseUrl}`
+        : "GitHub Releases · Update source not configured";
+    }
+
+    const disBanner = $("upd-disabled-banner");
+    if (disBanner) {
+      if (u.disabledReason) {
+        disBanner.hidden = false;
+        $("upd-disabled-head").textContent = !u.configured ? "Updates Not Configured" : "Read-Only Preview Mode";
+        $("upd-disabled-text").textContent = u.disabledReason;
+      } else {
+        disBanner.hidden = true;
+      }
+    }
+
+    const curEl = $("upd-current-ver");
+    if (curEl) curEl.textContent = u.currentVersion ? formatVersion(u.currentVersion) : "v8";
+
+    const latEl = $("upd-latest-ver");
+    if (latEl) {
+      latEl.textContent = u.latestVersion
+        ? formatVersion(u.latestVersion)
+        : (u.phase === "up_to_date" && u.currentVersion ? formatVersion(u.currentVersion) : "—");
+    }
+
+    const pillEl = $("upd-status-pill");
+    if (pillEl) {
+      const statusMap = {
+        unconfigured: { text: "Unconfigured", cls: "is-warn" },
+        idle: { text: "Not checked", cls: "" },
+        checking: { text: "Checking…", cls: "is-busy" },
+        up_to_date: { text: "✓ Up to Date", cls: "is-ok" },
+        available: { text: "Update Available", cls: "is-available" },
+        downloading: { text: "Downloading…", cls: "is-busy" },
+        verifying: { text: "Verifying SHA-256…", cls: "is-busy" },
+        downloaded: { text: u.verified ? "✓ Verified & Ready" : "Downloaded (Unverified)", cls: u.verified ? "is-ok" : "is-warn" },
+        installing: { text: "Launching Installer…", cls: "is-busy" },
+        installer_started: { text: "✓ Installer Launched", cls: "is-ok" },
+        error: { text: "Error", cls: "is-error" },
+      };
+      const meta = statusMap[u.phase] || statusMap.idle;
+      pillEl.textContent = meta.text;
+      pillEl.className = "upd-status-pill" + (meta.cls ? " " + meta.cls : "");
+    }
+
+    const srcMeta = $("upd-source-meta");
+    if (srcMeta) {
+      srcMeta.textContent = u.releaseUrl
+        ? `Source: ${u.releaseUrl}`
+        : "Source: GitHub Releases (not configured)";
+    }
+    const chkMeta = $("upd-checked-meta");
+    if (chkMeta) {
+      chkMeta.textContent = u.phase === "installer_started"
+        ? "Installer launched — close LatchCrew if prompted, then restart."
+        : (u.checkedAt
+          ? `Last checked: ${formatEastern(u.checkedAt, { date: true })}`
+          : (u.phase === "up_to_date" || u.phase === "available" || u.phase === "downloaded"
+            ? "Status: Checked this session"
+            : "Last checked: Never"));
+    }
+
+    // Progress bar in modal
+    const progBox = $("upd-progress-box");
+    if (progBox) {
+      const isBusyPhase = u.phase === "checking" || u.phase === "downloading" || u.phase === "verifying" || u.phase === "installing";
+      progBox.hidden = !isBusyPhase;
+      if (isBusyPhase) {
+        const lbl = $("upd-progress-label");
+        const pctEl = $("upd-progress-pct");
+        const track = $("upd-progress-track");
+        const fill = $("upd-progress-fill");
+        const asset = (u.release && u.release.assetName) ? u.release.assetName : "installer";
+        if (u.phase === "checking") {
+          lbl.textContent = `Checking ${u.repo || "GitHub"} releases…`;
+          pctEl.textContent = "";
+          fill.classList.add("indeterminate");
+          fill.style.width = "";
+          track.setAttribute("aria-valuenow", "0");
+        } else if (u.phase === "verifying") {
+          lbl.textContent = `Verifying SHA-256 checksum for ${asset}…`;
+          pctEl.textContent = "100%";
+          fill.classList.add("indeterminate");
+          fill.style.width = "";
+          track.setAttribute("aria-valuenow", "100");
+        } else if (u.phase === "installing") {
+          lbl.textContent = `Launching interactive installer (${asset})…`;
+          pctEl.textContent = "";
+          fill.classList.add("indeterminate");
+          fill.style.width = "";
+          track.setAttribute("aria-valuenow", "100");
+        } else {
+          const bytesTxt = u.progress.total > 0
+            ? `${formatBytes(u.progress.done)} / ${formatBytes(u.progress.total)}`
+            : (u.progress.done > 0 ? formatBytes(u.progress.done) : "");
+          lbl.textContent = `Downloading ${asset}…`;
+          if (u.progress.percent != null) {
+            fill.classList.remove("indeterminate");
+            fill.style.width = `${u.progress.percent}%`;
+            pctEl.textContent = bytesTxt ? `${u.progress.percent}% · ${bytesTxt}` : `${u.progress.percent}%`;
+            track.setAttribute("aria-valuenow", String(u.progress.percent));
+          } else {
+            fill.classList.add("indeterminate");
+            fill.style.width = "";
+            pctEl.textContent = bytesTxt || "Working…";
+            track.setAttribute("aria-valuenow", "0");
+          }
+        }
+      }
+    }
+
+    // Error banner in modal
+    const errBox = $("upd-error-banner");
+    if (errBox) {
+      if (u.error) {
+        errBox.hidden = false;
+        $("upd-error-text").textContent = u.error;
+      } else {
+        errBox.hidden = true;
+      }
+    }
+
+    // Release details box
+    const relBox = $("upd-release-box");
+    if (relBox) {
+      const showRelease = Boolean(
+        u.release && (
+          u.updateAvailable
+          || u.phase === "available"
+          || u.phase === "downloading"
+          || u.phase === "verifying"
+          || u.phase === "downloaded"
+          || u.phase === "installing"
+          || u.phase === "installer_started"
+        )
+      );
+      if (showRelease) {
+        relBox.hidden = false;
+        $("upd-release-title").textContent = `Release ${u.release.tag || formatVersion(u.release.version)}`;
+        const shaEl = $("upd-sha-pill");
+        if (u.release.shaMissing) {
+          shaEl.className = "upd-sha-pill is-missing";
+          shaEl.textContent = "⚠ No SHA-256 checksum";
+          shaEl.title = "Release publishes no SHA-256 checksum; automatic download is blocked for safety.";
+        } else if (u.release.sha256) {
+          shaEl.className = "upd-sha-pill is-ok";
+          shaEl.textContent = `✓ SHA-256 ${u.release.sha256.slice(0, 10)}…`;
+          shaEl.title = `SHA-256: ${u.release.sha256}`;
+        } else {
+          shaEl.className = "upd-sha-pill is-ok";
+          shaEl.textContent = (u.phase === "downloaded" || u.phase === "installer_started")
+            ? "✓ SHA-256 verified"
+            : "✓ SHA-256 verified on download";
+          shaEl.title = "Installer integrity is verified with SHA-256 before installation.";
+        }
+        const parts = [];
+        if (u.release.assetName) parts.push(`Installer: ${u.release.assetName}`);
+        if (u.release.size > 0) parts.push(`Size: ${formatBytes(u.release.size)}`);
+        const assetRow = $("upd-asset-row");
+        assetRow.textContent = parts.join(" · ");
+        assetRow.hidden = !parts.length;
+        $("upd-notes").textContent = u.release.notes.trim() || "No release notes provided for this version.";
+        const linkEl = $("upd-release-link");
+        if (u.release.pageUrl && /^https:\/\/github\.com\//i.test(u.release.pageUrl)) {
+          linkEl.hidden = false;
+          linkEl.textContent = `Release page: ${u.release.pageUrl}`;
+        } else {
+          linkEl.hidden = true;
+        }
+      } else {
+        relBox.hidden = true;
+      }
+    }
+
+    // Explicit interactive install confirmation panel (no silent install!)
+    const canInstallReady = u.configured && !u.readonly && u.phase === "downloaded" && u.verified;
+    if (!canInstallReady) {
+      state.confirmInstallOpen = false;
+    }
+    const confBox = $("upd-install-confirm");
+    if (confBox) {
+      confBox.hidden = !state.confirmInstallOpen;
+      if (state.confirmInstallOpen) {
+        const asset = (u.release && u.release.assetName) || "the verified installer";
+        $("upd-confirm-text").textContent =
+          `Launch ${asset} to install LatchCrew ${formatVersion(u.latestVersion)}? ` +
+          `The interactive Windows installer will open (never silent), and LatchCrew may close so files can be updated.`;
+      }
+    }
+
+    // Footer explicit action buttons
+    const busy = u.phase === "checking" || u.phase === "downloading" || u.phase === "verifying" || u.phase === "installing";
+
+    const btnCheck = $("btn-upd-check");
+    if (btnCheck) {
+      btnCheck.textContent = u.phase === "checking" ? "↻ Checking…" : "↻ Check for Updates";
+      const checkBlocked = !u.configured || u.readonly || busy || (!isStatic && !caps.check);
+      btnCheck.disabled = checkBlocked;
+      btnCheck.title = !u.configured
+        ? u.disabledReason
+        : (u.readonly
+          ? "Disabled in read-only mode"
+          : (!isStatic && !caps.check ? "Update check bridge method not connected yet" : "Check GitHub Releases for a newer version"));
+    }
+
+    const btnDl = $("btn-upd-download");
+    if (btnDl) {
+      const showDl = u.configured && (u.phase === "available" || (u.updateAvailable && u.phase !== "downloaded" && u.phase !== "installing" && u.phase !== "installer_started"));
+      btnDl.hidden = !showDl;
+      btnDl.textContent = u.phase === "downloading" ? "↓ Downloading…" : "↓ Download Update";
+      const dlBlocked = !showDl || u.readonly || busy || shaBlocked || (!isStatic && !caps.download);
+      btnDl.disabled = dlBlocked;
+      btnDl.title = shaBlocked
+        ? "Release publishes no SHA-256 checksum; automatic download is blocked for safety."
+        : (u.readonly
+          ? "Disabled in read-only mode"
+          : (!isStatic && !caps.download ? "Download bridge method not connected yet" : "Download and verify SHA-256 checksum"));
+    }
+
+    const btnInst = $("btn-upd-install");
+    if (btnInst) {
+      const showInst = u.configured && (u.phase === "downloaded" || u.phase === "installing");
+      btnInst.hidden = !showInst;
+      btnInst.textContent = u.phase === "installing" ? "⬆ Launching…" : "⬆ Install Update…";
+      const instBlocked = !canInstallReady || busy || (!isStatic && !caps.install);
+      btnInst.disabled = instBlocked;
+      btnInst.title = !u.verified
+        ? "Installer has not passed SHA-256 verification."
+        : (u.readonly
+          ? "Disabled in read-only mode"
+          : (!isStatic && !caps.install ? "Install bridge method not connected yet" : "Confirm and launch interactive installer (no silent install)"));
+    }
+  }
+
+  async function openUpdateModal(openConfirm = false) {
+    state.confirmInstallOpen = false;
+    const caps = getUpdaterApi();
+    let fresh = null;
+    if (caps.status) {
+      try {
+        const res = await caps.status();
+        if (res && typeof res === "object") {
+          fresh = res.updater || res;
+        }
+      } catch (err) {
+        console.error("get_update_status error:", err);
+      }
+    }
+    renderUpdater(state.snap, fresh);
+    if (openConfirm && state.updater && state.updater.configured && !state.updater.readonly && state.updater.phase === "downloaded" && state.updater.verified) {
+      state.confirmInstallOpen = true;
+      renderUpdater(state.snap, fresh);
+    }
+    $("update-modal").hidden = false;
+  }
+
+  async function runUpdateCheck() {
+    const u = state.updater || normalizeUpdater(state.snap);
+    if (!u.configured || u.readonly || state.updaterBusy) return;
+    const caps = getUpdaterApi();
+    if (!caps.check) {
+      showToast("Updater check bridge method is not connected yet.", true);
+      return;
+    }
+    state.updaterBusy = "checking";
+    state.dismissedUpdateKey = "";
+    state.confirmInstallOpen = false;
+    renderUpdater(state.snap);
+    try {
+      const res = await caps.check();
+      state.updaterBusy = "";
+      if (res && res.updater) {
+        if (state.snap) state.snap.updater = res.updater;
+        renderUpdater(state.snap, res.updater);
+      }
+      if (res && res.output) {
+        showToast(res.output, !res.ok);
+      } else if (res && !res.ok) {
+        showToast("Update check failed.", true);
+      } else if (res && res.ok) {
+        showToast("Checking GitHub Releases for updates…", false);
+      }
+      refresh(false);
+      setTimeout(() => refresh(false), 350);
+    } catch (err) {
+      state.updaterBusy = "";
+      showToast(String(err && err.message ? err.message : err) || "Update check failed.", true);
+      renderUpdater(state.snap);
+    }
+  }
+
+  async function runUpdateDownload() {
+    const u = state.updater || normalizeUpdater(state.snap);
+    if (!u.configured || u.readonly || state.updaterBusy) return;
+    if (u.release && u.release.shaMissing) {
+      showToast("Release publishes no SHA-256 checksum; download blocked for safety.", true);
+      return;
+    }
+    const caps = getUpdaterApi();
+    if (!caps.download) {
+      showToast("Updater download bridge method is not connected yet.", true);
+      return;
+    }
+    state.updaterBusy = "downloading";
+    state.dismissedUpdateKey = "";
+    state.confirmInstallOpen = false;
+    renderUpdater(state.snap);
+    try {
+      const res = await caps.download();
+      state.updaterBusy = "";
+      if (res && res.updater) {
+        if (state.snap) state.snap.updater = res.updater;
+        renderUpdater(state.snap, res.updater);
+      }
+      if (res && res.output) {
+        showToast(res.output, !res.ok);
+      } else if (res && !res.ok) {
+        showToast("Update download failed.", true);
+      } else if (res && res.ok) {
+        showToast("Downloading and verifying update installer…", false);
+      }
+      refresh(false);
+      setTimeout(() => refresh(false), 350);
+    } catch (err) {
+      state.updaterBusy = "";
+      showToast(String(err && err.message ? err.message : err) || "Update download failed.", true);
+      renderUpdater(state.snap);
+    }
+  }
+
+  async function confirmAndInstallUpdate() {
+    const u = state.updater || normalizeUpdater(state.snap);
+    if (!u.configured || u.readonly || state.updaterBusy) return;
+    if (u.phase !== "downloaded" || !u.verified) {
+      showToast("Verified installer is not ready yet.", true);
+      return;
+    }
+    const caps = getUpdaterApi();
+    if (!caps.install) {
+      showToast("Updater install bridge method is not connected yet.", true);
+      return;
+    }
+    state.confirmInstallOpen = false;
+    state.updaterBusy = "installing";
+    renderUpdater(state.snap);
+    try {
+      // Explicit interactive confirmation only (confirmed=true; bridge enforces silent=false).
+      const res = await caps.install(true);
+      state.updaterBusy = "";
+      if (res && res.needsConfirm) {
+        state.confirmInstallOpen = true;
+        renderUpdater(state.snap);
+        showToast(res.output || "Please confirm interactive installer launch.", false);
+        return;
+      }
+      if (res && res.updater) {
+        if (state.snap) state.snap.updater = res.updater;
+        renderUpdater(state.snap, res.updater);
+      }
+      if (res && res.output) {
+        showToast(res.output, !res.ok);
+      } else if (res && !res.ok) {
+        showToast("Could not launch installer.", true);
+      } else if (res && res.ok) {
+        showToast("Launching interactive installer…", false);
+      }
+      refresh(false);
+      setTimeout(() => refresh(false), 350);
+    } catch (err) {
+      state.updaterBusy = "";
+      showToast(String(err && err.message ? err.message : err) || "Could not launch installer.", true);
+      renderUpdater(state.snap);
+    }
+  }
+
+  function renderTopbar(snap) {
+    $("bus-path").textContent = snap.busDir;
+    const chip = $("mode-chip");
+    const updVer = (snap && snap.updater && (snap.updater.currentVersion || snap.updater.current_version))
+      || (snap && (snap.version || snap.appVersion || snap.app_version))
+      || "";
+    const verLabel = updVer ? formatVersion(updVer) : "v8";
+    chip.textContent = snap.readonly ? `${verLabel} · Read-Only` : `${verLabel} · Live`;
+    chip.className = "version-chip" + (snap.readonly ? " readonly" : "");
+
+    const runningAgents = snap.agents.filter((a) => a.running);
+    const runPill = $("stat-running");
+    if (runningAgents.length) {
+      runPill.hidden = false;
+      $("stat-running-text").textContent = `${runningAgents.length} Running (${runningAgents.map((a) => a.name).join(", ")})`;
+    } else {
+      runPill.hidden = true;
+    }
+
+    const totalOpenAsks = snap.messages.filter((m) => m.isOpenAsk).length;
+    const asksPill = $("stat-asks");
+    asksPill.textContent = `${totalOpenAsks} Open Ask${totalOpenAsks === 1 ? "" : "s"}`;
+    asksPill.className = "stat-pill stat-asks" + (totalOpenAsks ? " has-items" : "");
+
+    const needsPill = $("stat-needs");
+    const hasErr = snap.needs.some((n) => n.severity === "error");
+    if (!snap.needs.length) {
+      needsPill.textContent = "✓ All Clear";
+      needsPill.className = "stat-pill stat-needs is-clear";
+    } else {
+      needsPill.textContent = `${snap.needs.length} Needs You`;
+      needsPill.className = "stat-pill stat-needs " + (hasErr ? "has-error" : "has-warn");
+    }
+
+    const dot = $("disp-dot");
+    const lbl = $("disp-label");
+    if (snap.dispatcher.paused) {
+      dot.className = "disp-dot paused";
+      lbl.textContent = "Dispatcher Paused";
+    } else if (snap.dispatcher.running) {
+      dot.className = "disp-dot on";
+      lbl.textContent = "Dispatcher ON";
+    } else {
+      dot.className = "disp-dot off";
+      lbl.textContent = "Dispatcher OFF";
+    }
+
+    const warnBanner = $("disp-warn-banner");
+    if (snap.dispatcher.warn) {
+      warnBanner.hidden = false;
+      warnBanner.textContent = snap.dispatcher.warn.slice(0, 60);
+    } else {
+      warnBanner.hidden = true;
+    }
+  }
+
+  function renderAgents(snap) {
+    const grid = $("agent-grid");
+    grid.innerHTML = snap.agents.map((a) => {
+      const cls = [
+        "agent-seat",
+        a.running ? "is-running" : "",
+        a.alertKind === "error" ? "is-error" : "",
+      ].filter(Boolean).join(" ");
+      const status = a.alert || a.status || (a.minsAgo != null ? `Seen ${a.minsAgo}m ago` : a.role);
+      const sess = a.session ? `<span class="sess-tag ${a.session === "remote" ? "remote" : ""}">${esc(a.session)}</span>` : "";
+      let stateLabel = a.stateLabel;
+      if (a.state === "finished" && (a.finishedAtUtc || a.finishedAt)) {
+        stateLabel = `DONE ${formatEastern(a.finishedAtUtc || a.finishedAt)}`;
+      }
+      return `
+        <div class="${cls}" style="--seat-color:${a.color}" data-seat="${a.letter}" title="${esc(status)}">
+          <div class="seat-top">
+            <span class="seat-name" style="color:${a.color}">
+              <span>${a.icon}</span><span>${esc(a.name)}</span>
+            </span>
+            <span class="state-pill ${a.state}">${esc(stateLabel)}</span>
+          </div>
+          <div class="seat-status">${esc(status)}</div>
+          <div class="seat-foot">
+            <span>${esc(a.role)}</span>
+            <span>${sess}</span>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    grid.querySelectorAll(".agent-seat").forEach((el) => {
+      el.addEventListener("click", () => {
+        const letter = el.dataset.seat;
+        if ("ASG".includes(letter)) {
+          state.activeSideTab = "runs";
+          state.activeRunAgent = letter;
+          syncSideTabs();
+          renderRuns(state.snap);
+        }
+      });
+    });
+  }
+
+  function renderNeeds(snap) {
+    const card = $("needs-card");
+    const badge = $("needs-badge");
+    const list = $("needs-list");
+    badge.textContent = String(snap.needs.length);
+
+    const hasErr = snap.needs.some((n) => n.severity === "error");
+    card.className = "panel-block needs-card" + (snap.needs.length ? (hasErr ? " has-error" : " has-warn") : "");
+
+    if (!snap.needs.length) {
+      list.innerHTML = `<div class="empty-state ok">✓ All clear — nothing needs your attention.</div>`;
+      return;
+    }
+
+    list.innerHTML = snap.needs.map((n) => `
+      <div class="needs-item" data-key="${esc(n.key)}">
+        <span class="needs-badge ${n.severity}">${esc(n.badge)}</span>
+        <div class="needs-copy">
+          <div class="needs-text">
+            <span style="color:${n.color};font-weight:700">${n.icon} ${esc(n.frm)}</span>
+            <span style="color:#94A3B8;font-family:var(--font-mono);font-size:11px"> ${esc(n.id)}</span> · ${esc(n.text)}
+          </div>
+          <div class="needs-hint">${esc(n.hint)}</div>
+        </div>
+      </div>
+    `).join("");
+
+    list.querySelectorAll(".needs-item").forEach((el) => {
+      el.addEventListener("click", () => openDetail(el.dataset.key));
+    });
+  }
+
+  function renderTopicSelect(snap) {
+    const sel = $("topic-filter");
+    const current = state.filterTopic;
+    const options = [`<option value="">All topics</option>`]
+      .concat(snap.topics.map((t) => `<option value="${esc(t)}"${t === current ? " selected" : ""}>topic: ${esc(t)}</option>`));
+    sel.innerHTML = options.join("");
+  }
+
+  function kindPillHtml(m) {
+    if (m.kind === "ask") {
+      return m.isOpenAsk
+        ? `<span class="kind-pill ask">ASK</span>`
+        : `<span class="kind-pill ask-done">ASK ✓</span>`;
+    }
+    if (m.kind === "approve") {
+      if (m.isRevoked) return `<span class="kind-pill revoked">REVOKED</span>`;
+      if (m.isChatApprove) return `<span class="kind-pill chat-app">APPROVED · CHAT</span>`;
+      return `<span class="kind-pill approve">APPROVED</span>`;
+    }
+    if (m.kind === "handoff") return `<span class="kind-pill handoff">HANDOFF</span>`;
+    if (m.kind === "done") return `<span class="kind-pill done">DONE</span>`;
+    return `<span class="kind-pill fyi">FYI</span>`;
+  }
+
+  function messageMatchesFilter(m, q) {
+    if (state.filterAgent && m.frm !== state.filterAgent) return false;
+    if (state.filterTopic && m.topic !== state.filterTopic) return false;
+    if (state.filterKind === "open-ask" && !m.isOpenAsk) return false;
+    else if (state.filterKind && state.filterKind !== "open-ask" && m.kind !== state.filterKind) return false;
+    if (q) {
+      const hay = `${m.id} ${m.frm} ${(m.to || []).join(" ")} ${m.topic} ${m.subject} ${m.body}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }
+
+  function filteredMessages(snap) {
+    const q = state.search.trim().toLowerCase();
+    return snap.messages.filter((m) => messageMatchesFilter(m, q));
+  }
+
+  function hasActiveFeedFilter() {
+    return Boolean(state.filterAgent || state.filterTopic || state.filterKind || state.search.trim());
+  }
+
+  function filteredThreads(snap) {
+    const threads = Array.isArray(snap.threads) ? snap.threads : [];
+    const q = state.search.trim().toLowerCase();
+    const activeFilter = hasActiveFeedFilter();
+    const out = [];
+    for (const t of threads) {
+      if (!t || !t.root) continue;
+      const root = t.root;
+      const allMsgs = Array.isArray(t.messages) ? t.messages : [root];
+      const replies = allMsgs.filter((m) => m.id !== root.id);
+      if (!activeFilter) {
+        out.push({ thread: t, root, replies, matchedReply: false });
+        continue;
+      }
+      const rootMatches = messageMatchesFilter(root, q);
+      const matchedReplies = replies.filter((m) => messageMatchesFilter(m, q));
+      if (rootMatches || matchedReplies.length) {
+        out.push({ thread: t, root, replies, matchedReply: matchedReplies.length > 0 });
+      }
+    }
+    return out;
+  }
+
+  function isThreadExpanded(threadId, openCount, matchedReply) {
+    if (state.activeThreadReplyId === threadId) return true;
+    if (state.expandedThreads.has(threadId)) return true;
+    if (state.collapsedThreads.has(threadId)) return false;
+    return openCount > 0 || matchedReply;
+  }
+
+  function defaultThreadReplyTarget(root, replies) {
+    const all = [root, ...replies];
+    for (let i = all.length - 1; i >= 0; i--) {
+      const m = all[i];
+      if (m.isOpenAsk && AGENT_LETTERS.includes(m.letter)) {
+        return { letter: m.letter, kind: "ask" };
+      }
+    }
+    for (let i = all.length - 1; i >= 0; i--) {
+      const m = all[i];
+      if (AGENT_LETTERS.includes(m.letter)) {
+        return { letter: m.letter, kind: "fyi" };
+      }
+    }
+    return { letter: "S", kind: "fyi" };
+  }
+
+  function renderMessageCardHtml(m, opts = {}) {
+    const { isReply = false, threadRootId = "", threadBarHtml = "", canThreadReply = false } = opts;
+    const cls = [
+      "msg-card",
+      isReply ? "is-reply" : "",
+      m.isOpenAsk ? "is-open-ask" : "",
+      m.isRevoked ? "is-revoked" : "",
+    ].filter(Boolean).join(" ");
+    const sess = m.session ? `<span class="sess-tag ${m.session === "remote" ? "remote" : ""}">${esc(m.session)}</span>` : "";
+    const bodyHtml = m.body
+      ? `<div class="msg-body ${state.fullBodies ? "" : "clamped"}">${esc(m.body)}</div>`
+      : "";
+    const chips = [];
+    if (m.topic) chips.push(`<span class="meta-chip">#${esc(m.topic)}</span>`);
+    if (m.re && m.re.length) chips.push(`<span class="meta-chip">re ${esc(m.re.join(", "))}</span>`);
+    if (m.closes && m.closes.length) chips.push(`<span class="meta-chip">closes ${esc(m.closes.join(", "))}</span>`);
+    if (m.action && m.target) chips.push(`<span class="meta-chip">${esc(m.action)}: ${esc(m.target)}</span>`);
+    if (m.isOpenAsk && m.waiting && m.waiting.length) chips.push(`<span class="meta-chip waiting">waiting: ${esc(m.waiting.join(", "))}</span>`);
+
+    const ownerName = AGENT_STYLE.R ? AGENT_STYLE.R.name : "";
+    const replyTargetLetter = AGENT_LETTERS.includes(m.letter) ? m.letter : "";
+    let replyBtn = "";
+    if (canThreadReply && threadRootId) {
+      replyBtn = `<button type="button" class="mini-btn" data-thread-reply="${esc(threadRootId)}" data-reply-letter="${esc(replyTargetLetter)}">↩ Reply in thread</button>`;
+    } else if (m.isOpenAsk && m.letter !== "R" && m.frm !== ownerName) {
+      replyBtn = `<button type="button" class="mini-btn" data-reply-agent="${esc(m.frm.toLowerCase())}">↩ Reply</button>`;
+    }
+    const closeBtn = m.isOpenAsk
+      ? `<button type="button" class="mini-btn" data-close-id="${esc(m.id)}">✓ Close</button>`
+      : "";
+
+    const timeEt = formatEastern(m.when || m.timeShort, { seconds: true });
+    const timeTitle = formatEastern(m.when || m.timeShort, { date: true });
+
+    return `
+      <article class="${cls}" style="--card-accent:${m.color}" data-msg-id="${esc(m.id)}">
+        <div class="msg-head">
+          <span class="msg-id">${esc(m.id)}</span>
+          <span class="msg-sender" style="color:${m.color}">${m.icon} ${esc(m.frm)}</span>
+          ${sess}
+          <span class="msg-arrow">→</span>
+          <span class="msg-to">${esc((m.to || []).join(", "))}</span>
+          <div class="msg-head-right">
+            ${kindPillHtml(m)}
+            <span class="msg-time" title="${esc(timeTitle)}">${esc(timeEt)}</span>
+          </div>
+        </div>
+        <div class="msg-subject">${esc(m.subject)}</div>
+        ${bodyHtml}
+        ${renderReceiptStrip(m)}
+        <div class="msg-foot">
+          ${chips.join("")}
+          <div class="card-quick-actions">
+            ${replyBtn}
+            ${closeBtn}
+            <button type="button" class="mini-btn" data-thread-id="${esc(threadRootId || m.id)}">Thread</button>
+          </div>
+        </div>
+        ${threadBarHtml}
+      </article>
+    `;
+  }
+
+  function renderThreadReplyBoxHtml(root, replies) {
+    const rootId = root.id;
+    const draft = state.threadReplyDraft && state.threadReplyDraft.rootId === rootId
+      ? state.threadReplyDraft
+      : { rootId, ...defaultThreadReplyTarget(root, replies), text: "", closeIds: [] };
+    const checkedSet = new Set(draft.closeIds || []);
+    const openAsksInThread = [root, ...replies].filter((m) => m.isOpenAsk);
+    const agentOpts = AGENT_LETTERS.map((l) => {
+      const p = AGENT_STYLE[l] || { icon: "•", name: l };
+      return `<option value="${l}"${l === draft.letter ? " selected" : ""}>${p.icon} ${esc(p.name)}</option>`;
+    }).join("");
+    // C4: never pre-tick any ask; only explicitly checked asks close.
+    const closesHtml = openAsksInThread.length
+      ? `
+        <div class="thread-reply-closes">
+          <div class="thread-reply-closes-label">Close open asks with this reply (optional — unchecked stays open):</div>
+          ${openAsksInThread.map((a) => `
+            <label class="thread-close-opt">
+              <input type="checkbox" class="thread-close-chk" value="${esc(a.id)}"${checkedSet.has(a.id) ? " checked" : ""} />
+              <span><strong style="font-family:var(--font-mono)">${esc(a.id)}</strong> (${esc(a.frm)}): ${esc(a.subject)}</span>
+            </label>
+          `).join("")}
+        </div>
+      `
+      : "";
+
+    return `
+      <div class="thread-reply-box" data-reply-box-for="${esc(rootId)}">
+        <div class="thread-reply-head">
+          <span class="thread-reply-title">↩ Reply in thread ${esc(rootId)}</span>
+          <select class="select-compact thread-reply-agent" aria-label="Reply recipient">
+            ${agentOpts}
+          </select>
+          <select class="select-compact thread-reply-kind" aria-label="Reply kind">
+            <option value="ask"${draft.kind === "ask" ? " selected" : ""}>ASK (needs response)</option>
+            <option value="fyi"${draft.kind === "fyi" ? " selected" : ""}>FYI (no action needed)</option>
+          </select>
+        </div>
+        ${closesHtml}
+        <form class="thread-reply-form" data-reply-form-for="${esc(rootId)}">
+          <input type="text" class="thread-reply-input" placeholder="Reply linked to ${esc(rootId)}…" value="${esc(draft.text)}" autocomplete="off" />
+          <button type="submit" class="btn btn-primary btn-xs">Send ↵</button>
+          <button type="button" class="btn btn-ghost btn-xs thread-reply-cancel">Cancel</button>
+        </form>
+      </div>
+    `;
+  }
+
+  function openThreadReply(rootId, preferredLetter = "") {
+    if (!state.snap || state.snap.readonly) {
+      showToast("Read-only preview mode: replying disabled.", true);
+      return;
+    }
+    const threads = Array.isArray(state.snap.threads) ? state.snap.threads : [];
+    const t = threads.find((x) => x && x.id === rootId);
+    const root = t ? t.root : null;
+    const replies = t && Array.isArray(t.messages) ? t.messages.filter((m) => m.id !== rootId) : [];
+    const def = root ? defaultThreadReplyTarget(root, replies) : { letter: "S", kind: "fyi" };
+    const chosenLetter = AGENT_LETTERS.includes(preferredLetter) ? preferredLetter : def.letter;
+    state.activeThreadReplyId = rootId;
+    state.expandedThreads.add(rootId);
+    state.collapsedThreads.delete(rootId);
+    state.threadReplyDraft = {
+      rootId,
+      letter: chosenLetter,
+      kind: def.kind,
+      text: "",
+      closeIds: [],
+    };
+    renderFeed(state.snap, true);
+    const box = document.querySelector(`.thread-reply-box[data-reply-box-for="${rootId}"] .thread-reply-input`);
+    if (box) box.focus();
+  }
+
+  function renderFeed(snap, force = false) {
+    const useThreads = Array.isArray(snap.threads) && snap.threads.length > 0;
+    const canThreadReply = !snap.readonly && (Boolean(window.__STATIC_SNAPSHOT__) || Boolean(api() && typeof api().reply_in_thread === "function"));
+    const feed = $("message-feed");
+
+    if (useThreads) {
+      const tList = filteredThreads(snap);
+      const visibleMsgCount = tList.reduce((acc, item) => acc + 1 + item.replies.length, 0);
+      const expandedSig = Array.from(state.expandedThreads).sort().join(",");
+      const collapsedSig = Array.from(state.collapsedThreads).sort().join(",");
+      const msgSig = (m) => `${m.id}:${m.isOpenAsk}:${m.isRevoked}:${(m.receipts || []).length}:${(m.taken || m.takenBy || []).length}`;
+      const sig = `T|${tList.map(({ thread, root, replies }) =>
+        `${thread.id}:${thread.reply_count}:${thread.open_count}:${msgSig(root)}:${replies.map(msgSig).join(".")}`
+      ).join("|")}|E:${expandedSig}|C:${collapsedSig}|R:${state.activeThreadReplyId}|F:${state.fullBodies}`;
+
+      $("feed-count").textContent = `Showing ${tList.length} conversation${tList.length === 1 ? "" : "s"} (${visibleMsgCount} of ${snap.totalMessages} messages)`;
+      if (!force && sig === state.lastFeedSig) return;
+      state.lastFeedSig = sig;
+
+      const wasAtBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
+      if (!tList.length) {
+        feed.innerHTML = `<div class="empty-state" style="padding:24px">No conversations match the current filter.</div>`;
+        return;
+      }
+
+      feed.innerHTML = tList.map(({ thread, root, replies, matchedReply }) => {
+        const totalReplies = Math.max(Number(thread.reply_count) || 0, replies.length);
+        const openCount = Number(thread.open_count) || 0;
+        const expanded = isThreadExpanded(thread.id, openCount, matchedReply);
+        const hasReplies = totalReplies > 0;
+
+        let threadBarHtml = "";
+        if (hasReplies) {
+          const arrow = expanded ? "▾" : "▸";
+          const replyLbl = `${totalReplies} repl${totalReplies === 1 ? "y" : "ies"}`;
+          const openPill = openCount > 0 ? `<span class="thread-open-pill">${openCount} open</span>` : "";
+          const lastWhen = thread.latest_when ? `<span class="thread-latest-meta">Last reply ${esc(formatEastern(thread.latest_when))}</span>` : "";
+          threadBarHtml = `
+            <div class="thread-bar">
+              <button type="button" class="thread-toggle-btn" data-toggle-thread="${esc(thread.id)}" aria-expanded="${expanded ? "true" : "false"}">
+                ${arrow} ${esc(replyLbl)}
+              </button>
+              ${openPill}
+              ${lastWhen}
+            </div>
+          `;
+        }
+
+        const rootHtml = renderMessageCardHtml(root, {
+          isReply: false,
+          threadRootId: thread.id,
+          threadBarHtml,
+          canThreadReply,
+        });
+
+        let repliesHtml = "";
+        if (hasReplies) {
+          const moreCount = totalReplies - replies.length;
+          const moreBtn = moreCount > 0
+            ? `<button type="button" class="thread-more-btn" data-thread-id="${esc(thread.id)}">View full history (${totalReplies} total replies, ${moreCount} earlier)…</button>`
+            : "";
+          const replyCards = replies.map((r) => renderMessageCardHtml(r, {
+            isReply: true,
+            threadRootId: thread.id,
+            canThreadReply,
+          })).join("");
+          repliesHtml = `
+            <div class="thread-replies" data-replies-for="${esc(thread.id)}"${expanded ? "" : " hidden"}>
+              ${moreBtn}
+              ${replyCards}
+            </div>
+          `;
+        }
+
+        const inlineReplyHtml = (canThreadReply && state.activeThreadReplyId === thread.id)
+          ? renderThreadReplyBoxHtml(root, replies)
+          : "";
+
+        return `
+          <section class="thread-group" data-thread-id="${esc(thread.id)}">
+            ${rootHtml}
+            ${repliesHtml}
+            ${inlineReplyHtml}
+          </section>
+        `;
+      }).join("");
+
+      wireFeedCardHandlers(feed);
+      wireThreadHandlers(feed);
+      if (wasAtBottom || !feed.scrollTop) {
+        feed.scrollTop = feed.scrollHeight;
+      }
+      observeVisibleFeedCards();
+      return;
+    }
+
+    const list = filteredMessages(snap);
+    const sig = `${list.map((m) => `${m.id}:${m.isOpenAsk}:${m.isRevoked}:${(m.receipts || []).length}:${(m.taken || m.takenBy || []).length}`).join(",")}|${state.fullBodies}`;
+    $("feed-count").textContent = `Showing ${list.length} of ${snap.totalMessages} messages`;
+    if (!force && sig === state.lastFeedSig) return;
+    state.lastFeedSig = sig;
+
+    const wasAtBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
+
+    if (!list.length) {
+      feed.innerHTML = `<div class="empty-state" style="padding:24px">No messages match the current filter.</div>`;
+      return;
+    }
+
+    feed.innerHTML = list.map((m) => renderMessageCardHtml(m, { isReply: false, canThreadReply: false })).join("");
+
+    wireFeedCardHandlers(feed);
+
+    if (wasAtBottom || !feed.scrollTop) {
+      feed.scrollTop = feed.scrollHeight;
+    }
+    observeVisibleFeedCards();
+  }
+
+  function wireFeedCardHandlers(feed) {
+    feed.querySelectorAll(".msg-card").forEach((card) => {
+      card.addEventListener("click", (ev) => {
+        if (ev.target.closest("button, input, select, label, form")) return;
+        openDetail(`msg:${card.dataset.msgId}`);
+      });
+    });
+
+    feed.querySelectorAll("button[data-thread-id]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openDetail(`msg:${btn.dataset.threadId}`);
+      });
+    });
+
+    feed.querySelectorAll("[data-reply-agent]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const inp = $("cmd-input");
+        inp.value = `@${btn.dataset.replyAgent} `;
+        inp.focus();
+      });
+    });
+
+    feed.querySelectorAll("[data-close-id]").forEach((btn) => {
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const res = await api().run_command(`/close ${btn.dataset.closeId}`);
+        showToast(res.output, !res.ok);
+        refresh(true);
+      });
+    });
+  }
+
+  function wireThreadHandlers(feed) {
+    feed.querySelectorAll("[data-toggle-thread]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const tid = btn.dataset.toggleThread;
+        const isNowOpen = btn.getAttribute("aria-expanded") === "true";
+        if (isNowOpen) {
+          state.expandedThreads.delete(tid);
+          state.collapsedThreads.add(tid);
+          if (state.activeThreadReplyId === tid) state.activeThreadReplyId = "";
+        } else {
+          state.collapsedThreads.delete(tid);
+          state.expandedThreads.add(tid);
+        }
+        if (state.snap) renderFeed(state.snap, true);
+      });
+    });
+
+    feed.querySelectorAll("[data-thread-reply]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openThreadReply(btn.dataset.threadReply, btn.dataset.replyLetter || "");
+      });
+    });
+
+    feed.querySelectorAll(".thread-reply-box").forEach((box) => {
+      const rootId = box.dataset.replyBoxFor;
+      const agentSel = box.querySelector(".thread-reply-agent");
+      const kindSel = box.querySelector(".thread-reply-kind");
+      const inputEl = box.querySelector(".thread-reply-input");
+      const cancelBtn = box.querySelector(".thread-reply-cancel");
+      const form = box.querySelector(".thread-reply-form");
+
+      const syncDraft = () => {
+        const checked = Array.from(box.querySelectorAll(".thread-close-chk"))
+          .filter((c) => c.checked)
+          .map((c) => c.value);
+        state.threadReplyDraft = {
+          rootId,
+          letter: agentSel ? agentSel.value : "S",
+          kind: kindSel ? kindSel.value : "fyi",
+          text: inputEl ? inputEl.value : "",
+          closeIds: checked,
+        };
+      };
+
+      if (agentSel) agentSel.addEventListener("change", syncDraft);
+      if (kindSel) kindSel.addEventListener("change", syncDraft);
+      if (inputEl) inputEl.addEventListener("input", syncDraft);
+      box.querySelectorAll(".thread-close-chk").forEach((c) => c.addEventListener("change", syncDraft));
+
+      if (cancelBtn) {
+        cancelBtn.addEventListener("click", () => {
+          state.activeThreadReplyId = "";
+          state.threadReplyDraft = { rootId: "", letter: "S", kind: "fyi", text: "", closeIds: [] };
+          if (state.snap) renderFeed(state.snap, true);
+        });
+      }
+
+      if (form) {
+        form.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          syncDraft();
+          const d = state.threadReplyDraft;
+          const text = (d.text || "").trim();
+          if (!text) {
+            showToast("Please enter a reply message.", true);
+            return;
+          }
+          const bridge = api();
+          if (!bridge || typeof bridge.reply_in_thread !== "function") {
+            showToast("Thread reply API is unavailable.", true);
+            return;
+          }
+          const res = await bridge.reply_in_thread(rootId, d.letter, d.kind, text, d.closeIds);
+          showToast((res && res.output) || (res && res.ok ? "Reply sent in conversation." : "Failed to send reply."), !(res && res.ok));
+          if (res && res.ok) {
+            state.activeThreadReplyId = "";
+            state.threadReplyDraft = { rootId: "", letter: "S", kind: "fyi", text: "", closeIds: [] };
+            state.expandedThreads.add(rootId);
+            state.collapsedThreads.delete(rootId);
+            refresh(true);
+          }
+        });
+      }
+    });
+  }
+
+  function renderRuns(snap) {
+    if (!snap) return;
+    document.querySelectorAll(".run-pill").forEach((btn) => {
+      const x = btn.dataset.run;
+      const ag = snap.agents.find((a) => a.letter === x);
+      const st = AGENT_STYLE[x] || { icon: "", color: "#94A3B8", name: x };
+      const runningDot = ag && ag.running ? " ●" : "";
+      btn.classList.toggle("active", x === state.activeRunAgent);
+      btn.innerHTML = `<span style="color:${esc((ag && ag.color) || st.color)}">${esc((ag && ag.icon) || st.icon)}</span> ${esc((ag && ag.name) || st.name)}${runningDot}`;
+    });
+
+    const log = $("run-log");
+    const lines = snap.runs[state.activeRunAgent] || [];
+    if (!lines.length) {
+      log.innerHTML = `<div class="empty-state">No headless run log for this agent yet.</div>`;
+      return;
+    }
+    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 50;
+    log.innerHTML = lines.map((l) => `<div class="run-line ${esc(l.kind)}">${esc(formatRunLineEastern(l.text))}</div>`).join("");
+    if (atBottom) log.scrollTop = log.scrollHeight;
+  }
+
+  function renderSideLists(snap) {
+    $("tab-asks-count").textContent = String(snap.openAsks.length);
+    const asksEl = $("asks-list");
+    if (!snap.openAsks.length) {
+      asksEl.innerHTML = `<div class="empty-state">No open inter-agent asks.</div>`;
+    } else {
+      asksEl.innerHTML = snap.openAsks.map((a) => `
+        <div class="list-row" data-key="${esc(a.key)}">
+          <div style="display:flex;justify-content:space-between;margin-bottom:3px">
+            <span style="color:${a.color};font-weight:700">${a.icon} ${esc(a.id)} ${esc(a.frm)} → ${esc(a.waiting.join(", "))}</span>
+            <span style="color:var(--text-muted);font-family:var(--font-mono);font-size:11px">${esc(formatEastern(a.whenIso || a.when))}</span>
+          </div>
+          <div style="color:var(--text-body);font-size:12.5px">${esc(a.text)}</div>
+        </div>
+      `).join("");
+      asksEl.querySelectorAll(".list-row").forEach((el) => {
+        el.addEventListener("click", () => openDetail(el.dataset.key));
+      });
+    }
+
+    const listsEl = $("lists-list");
+    const items = [];
+    for (const c of snap.checklists) {
+      const members = c.members.map((m) =>
+        `<span style="color:${m.done ? "#4ADE80" : "#CBD5E1"}">${esc(m.name)} ${m.done ? "✓" : "…"}</span>`
+      ).join(" · ");
+      items.push(`
+        <div class="list-row" data-key="${esc(c.key)}">
+          <div style="font-weight:700;color:#F1F5F9;margin-bottom:3px">Checklist: ${esc(c.slug)}</div>
+          <div style="font-size:12px">${members}</div>
+        </div>
+      `);
+    }
+    for (const cl of snap.claims) {
+      items.push(`
+        <div class="list-row static">
+          <div style="font-weight:700;color:#38BDF8;font-size:12px">Claim: ${esc(cl.slug)} <span style="color:#94A3B8;font-weight:500">(${esc(cl.owner)}${cl.repo ? " · " + esc(cl.repo) : ""})</span></div>
+          <div style="font-family:var(--font-mono);font-size:11px;color:#CBD5E1;margin-top:2px">${esc(cl.paths.join(", "))}</div>
+        </div>
+      `);
+    }
+    listsEl.innerHTML = items.length ? items.join("") : `<div class="empty-state">No open checklists or active claims.</div>`;
+    listsEl.querySelectorAll(".list-row[data-key]").forEach((el) => {
+      el.addEventListener("click", () => openDetail(el.dataset.key));
+    });
+
+    const tasksEl = $("tasks-list");
+    tasksEl.innerHTML = snap.tasks.map((t) => `
+      <div class="list-row" data-task-n="${t.n}">
+        <div class="task-row">
+          <span class="task-num">${String(t.n).padStart(2, "0")}</span>
+          <span class="task-name">${esc(t.name)}</span>
+          <span style="margin-left:auto;font-family:var(--font-mono);font-size:10.5px;color:#94A3B8">${esc(t.usage)}</span>
+        </div>
+        <div class="task-help">${esc(t.help)}</div>
+      </div>
+    `).join("");
+    tasksEl.querySelectorAll("[data-task-n]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const inp = $("cmd-input");
+        inp.value = `/t ${el.dataset.taskN} `;
+        inp.focus();
+      });
+    });
+  }
+
+  function syncSideTabs() {
+    document.querySelectorAll(".seg-tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tab === state.activeSideTab);
+    });
+    ["runs", "asks", "lists", "tasks"].forEach((t) => {
+      $(`tab-${t}`).hidden = t !== state.activeSideTab;
+    });
+  }
+
+  // ---- Modals ----
+  async function openDetail(key) {
+    const d = await api().get_detail(key);
+    $("detail-title").textContent = d.title || key;
+    $("detail-sub").textContent = d.subtitle || "";
+
+    const histEl = $("detail-history");
+    if (d.history && d.history.length) {
+      histEl.innerHTML = d.history.map((m) => `
+        <div class="msg-card" style="--card-accent:${m.color};cursor:default">
+          <div class="msg-head">
+            <span class="msg-id">${esc(m.id)}</span>
+            <span class="msg-sender" style="color:${m.color}">${m.icon} ${esc(m.frm)}</span>
+            <span class="msg-arrow">→</span>
+            <span class="msg-to">${esc(m.to.join(", "))}</span>
+            <div class="msg-head-right">${kindPillHtml(m)}<span class="msg-time">${esc(formatEastern(m.when || m.dateShort, { date: true }))}</span></div>
+          </div>
+          <div class="msg-subject">${esc(m.subject)}</div>
+          ${m.body ? `<div class="msg-body">${esc(m.body)}</div>` : ""}
+          ${renderReceiptDetail(m)}
+        </div>
+      `).join("");
+    } else if (d.rawText) {
+      histEl.innerHTML = `<div class="reply-quote">${esc(d.rawText)}</div>`;
+    } else {
+      histEl.innerHTML = `<div class="empty-state">No message history for this item.</div>`;
+    }
+
+    $("detail-need").innerHTML = `<strong>Who must act:</strong> ${esc(d.who)}<br><span style="color:#CBD5E1">${esc(d.why)}</span>`;
+
+    const dlog = $("detail-dlog");
+    if (d.dispatchLog && d.dispatchLog.length) {
+      dlog.hidden = false;
+      dlog.textContent = "Dispatcher log\n" + d.dispatchLog.join("\n");
+    } else {
+      dlog.hidden = true;
+    }
+
+    const btns = $("detail-buttons");
+    btns.innerHTML = (d.buttons || []).map((b, i) =>
+      `<button class="btn ${i === 0 ? "btn-primary" : "btn-ghost"}" data-fill-cmd="${esc(b.cmd)}">${esc(b.label)}</button>`
+    ).join("") + `<button class="btn btn-ghost" data-close="detail-modal">Close (Esc)</button>`;
+
+    btns.querySelectorAll("[data-fill-cmd]").forEach((b) => {
+      b.addEventListener("click", () => {
+        $("detail-modal").hidden = true;
+        const inp = $("cmd-input");
+        inp.value = b.dataset.fillCmd;
+        inp.focus();
+      });
+    });
+    btns.querySelectorAll("[data-close]").forEach((b) => {
+      b.addEventListener("click", () => { $("detail-modal").hidden = true; });
+    });
+
+    $("detail-modal").hidden = false;
+  }
+
+  function openReplyPicker(info) {
+    state.pendingReply = info;
+    $("reply-title").innerHTML = `Reply to <span style="color:${info.color}">${info.icon} ${esc(info.agentName)}</span> (${info.kind.toUpperCase()})`;
+    $("reply-quote").textContent = info.text;
+    // C4: never pre-tick any ask; the owner explicitly checks which asks this reply closes.
+    $("reply-asks-list").innerHTML = info.asks.map((a) => `
+      <label class="reply-ask-row">
+        <input type="checkbox" value="${esc(a.id)}" />
+        <div>
+          <div><strong style="font-family:var(--font-mono);color:var(--warn-gold)">${esc(a.id)}</strong> <span style="color:var(--text-muted);font-size:11px">${esc(formatEastern(a.whenIso || a.when))}</span></div>
+          <div style="color:var(--text-primary);margin-top:2px">${esc(a.subject)}</div>
+        </div>
+      </label>
+    `).join("");
+    $("reply-modal").hidden = false;
+  }
+
+  async function openApproveModal(defaultAgent = "") {
+    const ctx = await api().approval_context(defaultAgent || null);
+    state.approveCtx = ctx;
+    $("ap-agent").innerHTML = `<option value="">Pick one agent…</option>` +
+      ctx.agents.map((a) => `<option value="${a.letter}"${a.letter === ctx.defaultAgent ? " selected" : ""}>${a.icon} ${esc(a.name)}</option>`).join("");
+    $("ap-action").innerHTML = `<option value="">Pick action…</option>` +
+      ctx.actions.map((a) => `<option value="${esc(a)}">${esc(a)}</option>`).join("");
+    $("ap-expiry").innerHTML = ctx.expiry.map((e) => `<option value="${e.hours}"${e.hours === 24 ? " selected" : ""}>${esc(e.label)}</option>`).join("");
+    $("ap-target").value = "";
+    $("ap-error").hidden = true;
+    updateApprovePreview();
+    $("approve-modal").hidden = false;
+    ($("ap-agent").value ? $("ap-action") : $("ap-agent")).focus();
+  }
+
+  function updateApprovePreview() {
+    const letter = $("ap-agent").value;
+    const action = $("ap-action").value || "<action>";
+    const target = $("ap-target").value.trim() || "<target>";
+    const hours = $("ap-expiry").value || "24";
+    const agentObj = state.approveCtx && state.approveCtx.agents.find((a) => a.letter === letter);
+    const who = agentObj ? `@${agentObj.name.toLowerCase()}` : "@<agent>";
+    $("ap-preview").textContent = `/approve ${who} ${action} ${target}   (expires in ${hours}h, single-use)`;
+
+    const match = state.approveCtx && letter ? state.approveCtx.matchingAsk[letter] : null;
+    const note = $("ap-answers-note");
+    if (match) {
+      note.hidden = false;
+      note.textContent = `Also answers and closes ${match.id}: ${match.subject}`;
+    } else {
+      note.hidden = true;
+    }
+  }
+
+  // ---- Agents & Permissions Panel (A97 / R80) ----
+  async function openAgentsModal() {
+    state.pendingFullPerm = null;
+    $("ag-perm-confirm").hidden = true;
+    let data = window.__STATIC_PERMS__ || null;
+    if (!data) {
+      if (!api() || !api().get_agent_permissions) {
+        showToast("Agents permissions API unavailable.", true);
+        return;
+      }
+      data = await api().get_agent_permissions();
+    }
+    if (!data || !data.ok) {
+      showToast((data && data.output) || "Could not load agent permissions.", true);
+      return;
+    }
+    renderAgentsPerms(data);
+    $("agents-modal").hidden = false;
+  }
+
+  function renderAgentsPerms(data) {
+    const readonly = Boolean(data.readonly);
+    $("ag-perm-readonly").hidden = !readonly;
+    const list = $("ag-perm-list");
+    const agents = Array.isArray(data.agents) ? data.agents : [];
+    if (!agents.length) {
+      list.innerHTML = `<div class="empty-state">No agents configured in agents.json yet. Run LatchCrew Setup to add agents.</div>`;
+      return;
+    }
+
+    list.innerHTML = agents.map((ag) => {
+      const st = AGENT_STYLE[ag.letter] || { icon: "•", color: "#7C5CFF" };
+      const opts = Array.isArray(ag.options) ? ag.options : [];
+      const lvlClass = ag.level === "full" ? "level-full" : (ag.level === "edit" ? "level-edit" : (ag.level === "read" ? "level-read" : ""));
+      const disAttr = readonly ? "disabled" : "";
+      const optionsHtml = opts.length
+        ? `<div class="perm-options-grid">
+            ${opts.map((opt) => {
+              const active = ag.level === opt.level;
+              const optClass = opt.level === "full" ? " opt-full" : "";
+              return `
+                <button type="button" class="perm-opt-btn${active ? " active" : ""}${optClass}"
+                  data-perm-agent="${esc(ag.letter)}" data-perm-level="${esc(opt.level)}"
+                  ${disAttr} aria-pressed="${active ? "true" : "false"}">
+                  <span class="perm-opt-label">
+                    <span>${esc(opt.label)}</span>
+                    ${active ? "<span>✓</span>" : ""}
+                  </span>
+                  <span class="perm-opt-note">${esc(opt.note)}</span>
+                </button>
+              `;
+            }).join("")}
+          </div>`
+        : `<div class="perm-custom-note">Custom program — permissions must be set in its command by hand (read-only):</div>
+           <div class="perm-cmd-box">${esc(ag.command || "(no command)")}</div>`;
+
+      return `
+        <article class="perm-agent-card${ag.enabled ? "" : " is-disabled"}" style="--agent-accent:${st.color}">
+          <div class="perm-agent-head">
+            <div class="perm-agent-id">
+              <span style="color:${st.color};font-size:15px">${st.icon}</span>
+              <span class="perm-agent-name">${esc(ag.name)} <span style="color:var(--text-muted);font-family:var(--font-mono);font-size:12px">(${esc(ag.letter)})</span></span>
+              <span class="perm-level-pill ${lvlClass}">${esc(ag.levelLabel || ag.level)}</span>
+            </div>
+            <label class="perm-toggle">
+              <input type="checkbox" class="perm-enable-chk" data-enable-agent="${esc(ag.letter)}" ${ag.enabled ? "checked" : ""} ${disAttr} />
+              <span>${ag.enabled ? "Enabled" : "Removed / Disabled"}</span>
+            </label>
+          </div>
+          ${optionsHtml}
+          ${opts.length ? `<div class="perm-cmd-box">${esc(ag.command || "")}</div>` : ""}
+        </article>
+      `;
+    }).join("");
+
+    if (readonly) return;
+
+    list.querySelectorAll(".perm-enable-chk").forEach((chk) => {
+      chk.addEventListener("change", async () => {
+        const letter = chk.dataset.enableAgent;
+        const enabled = chk.checked;
+        const res = await api().set_agent_enabled(letter, enabled);
+        showToast((res && res.output) || (enabled ? "Agent enabled." : "Agent disabled."), !(res && res.ok));
+        await openAgentsModal();
+        refresh(false);
+      });
+    });
+
+    list.querySelectorAll(".perm-opt-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const letter = btn.dataset.permAgent;
+        const level = btn.dataset.permLevel;
+        const res = await api().set_agent_permission(letter, level, false);
+        if (res && res.needsConfirm) {
+          state.pendingFullPerm = { letter, level };
+          $("ag-perm-confirm-text").textContent = res.output || "No permission prompts and no sandbox: it can run any command on this computer.";
+          $("ag-perm-confirm").hidden = false;
+          $("ag-perm-confirm").scrollIntoView({ behavior: "smooth", block: "nearest" });
+          return;
+        }
+        state.pendingFullPerm = null;
+        $("ag-perm-confirm").hidden = true;
+        showToast((res && res.output) || "Permission updated.", !(res && res.ok));
+        await openAgentsModal();
+        refresh(false);
+      });
+    });
+  }
+
+  // ---- Refresh Loop ----
+  async function refresh(forceFeed = false) {
+    if (!api()) return;
+    try {
+      const snap = await api().get_snapshot(100);
+      // Auto-switch Live Runs tab when an agent starts running
+      for (const a of snap.agents) {
+        if ("ASG".includes(a.letter)) {
+          if (a.running && !state.wasRunning[a.letter]) {
+            state.activeSideTab = "runs";
+            state.activeRunAgent = a.letter;
+            syncSideTabs();
+          }
+          state.wasRunning[a.letter] = a.running;
+        }
+      }
+      state.snap = snap;
+      syncPartiesFromSnapshot(snap);
+      renderTopbar(snap);
+      renderUpdater(snap);
+      renderAgents(snap);
+      renderNeeds(snap);
+      renderTopicSelect(snap);
+      renderFeed(snap, forceFeed);
+      renderRuns(snap);
+      renderSideLists(snap);
+    } catch (err) {
+      console.error("refresh error:", err);
+    }
+  }
+
+  // ---- Event Wiring ----
+  function wireEvents() {
+    $("search-input").addEventListener("input", (e) => {
+      state.search = e.target.value;
+      $("search-clear").hidden = !state.search;
+      if (state.snap) renderFeed(state.snap, true);
+    });
+    $("search-clear").addEventListener("click", () => {
+      state.search = "";
+      $("search-input").value = "";
+      $("search-clear").hidden = true;
+      if (state.snap) renderFeed(state.snap, true);
+    });
+
+    $("agent-filters").addEventListener("click", (ev) => {
+      const btn = ev.target.closest(".chip[data-agent]");
+      if (!btn) return;
+      state.filterAgent = btn.dataset.agent;
+      $("agent-filters").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c === btn));
+      if (state.snap) renderFeed(state.snap, true);
+    });
+
+    $("kind-filter").addEventListener("change", (e) => {
+      state.filterKind = e.target.value;
+      if (state.snap) renderFeed(state.snap, true);
+    });
+
+    $("topic-filter").addEventListener("change", (e) => {
+      state.filterTopic = e.target.value;
+      if (state.snap) renderFeed(state.snap, true);
+    });
+
+    $("btn-full-bodies").addEventListener("click", () => {
+      state.fullBodies = !state.fullBodies;
+      $("btn-full-bodies").classList.toggle("active", state.fullBodies);
+      if (state.snap) renderFeed(state.snap, true);
+    });
+
+    $("side-tabs").querySelectorAll(".seg-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.activeSideTab = btn.dataset.tab;
+        syncSideTabs();
+      });
+    });
+
+    $("run-subtabs").addEventListener("click", (ev) => {
+      const btn = ev.target.closest(".run-pill[data-run]");
+      if (!btn) return;
+      state.activeRunAgent = btn.dataset.run;
+      renderRuns(state.snap);
+    });
+
+    document.querySelector(".quick-bar").addEventListener("click", (ev) => {
+      const btn = ev.target.closest(".quick-chip[data-insert]");
+      if (!btn) return;
+      const inp = $("cmd-input");
+      inp.value = btn.dataset.insert;
+      inp.focus();
+    });
+
+    $("btn-doctor").addEventListener("click", async () => {
+      const res = await api().run_command("/doctor");
+      showToast(res.output, !res.ok);
+      setTimeout(() => refresh(), 1500);
+    });
+
+    $("btn-sync").addEventListener("click", async () => {
+      const res = await api().run_command("/sync");
+      showToast(res.output, !res.ok);
+    });
+
+    const btnUpdates = $("btn-updates");
+    if (btnUpdates) btnUpdates.addEventListener("click", () => openUpdateModal(false));
+
+    const btnUpdBannerDetails = $("btn-upd-banner-details");
+    if (btnUpdBannerDetails) btnUpdBannerDetails.addEventListener("click", () => openUpdateModal(false));
+
+    const btnUpdBannerAction = $("btn-upd-banner-action");
+    if (btnUpdBannerAction) {
+      btnUpdBannerAction.addEventListener("click", () => {
+        const act = btnUpdBannerAction.dataset.bannerAction;
+        if (act === "download") runUpdateDownload();
+        else if (act === "install") openUpdateModal(true);
+        else if (act === "check") runUpdateCheck();
+      });
+    }
+
+    const btnUpdBannerDismiss = $("btn-upd-banner-dismiss");
+    if (btnUpdBannerDismiss) {
+      btnUpdBannerDismiss.addEventListener("click", () => {
+        const banner = $("update-banner");
+        if (banner && banner.dataset.noticeKey) {
+          state.dismissedUpdateKey = banner.dataset.noticeKey;
+        }
+        if (banner) banner.hidden = true;
+      });
+    }
+
+    const btnUpdCheck = $("btn-upd-check");
+    if (btnUpdCheck) btnUpdCheck.addEventListener("click", () => runUpdateCheck());
+
+    const btnUpdDownload = $("btn-upd-download");
+    if (btnUpdDownload) btnUpdDownload.addEventListener("click", () => runUpdateDownload());
+
+    const btnUpdInstall = $("btn-upd-install");
+    if (btnUpdInstall) {
+      btnUpdInstall.addEventListener("click", () => {
+        const u = state.updater || normalizeUpdater(state.snap);
+        if (!u.configured || u.readonly || u.phase !== "downloaded" || !u.verified) return;
+        state.confirmInstallOpen = true;
+        renderUpdater(state.snap);
+        const box = $("upd-install-confirm");
+        if (box && typeof box.scrollIntoView === "function") {
+          box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      });
+    }
+
+    const btnUpdConfirmCancel = $("btn-upd-confirm-cancel");
+    if (btnUpdConfirmCancel) {
+      btnUpdConfirmCancel.addEventListener("click", () => {
+        state.confirmInstallOpen = false;
+        renderUpdater(state.snap);
+      });
+    }
+
+    const btnUpdConfirmYes = $("btn-upd-confirm-yes");
+    if (btnUpdConfirmYes) btnUpdConfirmYes.addEventListener("click", () => confirmAndInstallUpdate());
+
+    $("btn-agents-top").addEventListener("click", () => openAgentsModal());
+    $("btn-agents-manage").addEventListener("click", () => openAgentsModal());
+
+    $("btn-perm-confirm-cancel").addEventListener("click", () => {
+      state.pendingFullPerm = null;
+      $("ag-perm-confirm").hidden = true;
+    });
+    $("btn-perm-confirm-yes").addEventListener("click", async () => {
+      const pending = state.pendingFullPerm;
+      if (!pending) return;
+      state.pendingFullPerm = null;
+      $("ag-perm-confirm").hidden = true;
+      const res = await api().set_agent_permission(pending.letter, pending.level, true);
+      showToast((res && res.output) || "Full access enabled.", !(res && res.ok));
+      await openAgentsModal();
+      refresh(false);
+    });
+
+    $("btn-tasks-top").addEventListener("click", () => {
+      state.activeSideTab = "tasks";
+      syncSideTabs();
+    });
+
+    $("btn-approve").addEventListener("click", () => openApproveModal());
+
+    $("btn-dispatcher").addEventListener("click", async () => {
+      if (!state.snap) return;
+      const res = state.snap.dispatcher.running
+        ? await api().toggle_dispatcher_pause()
+        : await api().launch_dispatcher();
+      showToast(res.output, !res.ok);
+      setTimeout(() => refresh(), 800);
+    });
+
+    // Composer submission + history
+    const cmdInput = $("cmd-input");
+    cmdInput.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowUp" && state.cmdHistory.length) {
+        e.preventDefault();
+        state.cmdHistIdx = Math.min(state.cmdHistory.length - 1, state.cmdHistIdx + 1);
+        cmdInput.value = state.cmdHistory[state.cmdHistory.length - 1 - state.cmdHistIdx];
+      } else if (e.key === "ArrowDown" && state.cmdHistIdx >= 0) {
+        e.preventDefault();
+        state.cmdHistIdx -= 1;
+        cmdInput.value = state.cmdHistIdx < 0 ? "" : state.cmdHistory[state.cmdHistory.length - 1 - state.cmdHistIdx];
+      }
+    });
+
+    function resetFilters() {
+      state.search = "";
+      state.filterAgent = "";
+      state.filterKind = "";
+      state.filterTopic = "";
+      $("search-input").value = "";
+      $("search-clear").hidden = true;
+      $("agent-filters").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.agent === ""));
+      $("kind-filter").value = "";
+      $("topic-filter").value = "";
+    }
+
+    function handleLocalSlashCommand(line) {
+      const low = line.toLowerCase();
+      if (low === "/approve") {
+        openApproveModal();
+        return true;
+      }
+      if (low === "/agents") {
+        openAgentsModal();
+        return true;
+      }
+      if (low === "/update" || low === "/updates") {
+        openUpdateModal(false);
+        return true;
+      }
+      if (low.startsWith("/thread ")) {
+        openDetail(`msg:${line.slice(8).trim().toUpperCase()}`);
+        return true;
+      }
+      if (low === "/full") {
+        $("btn-full-bodies").click();
+        showToast(`Full message bodies: ${state.fullBodies ? "ON" : "OFF"}`, false);
+        return true;
+      }
+      if (low === "/clear") {
+        resetFilters();
+        const rl = $("run-log");
+        if (rl) rl.innerHTML = `<div class="empty-state">Cleared — waiting for next run output.</div>`;
+        if (state.snap) renderFeed(state.snap, true);
+        showToast("Cleared filters and run view.", false);
+        return true;
+      }
+      if (low === "/find" || low.startsWith("/find ")) {
+        const q = line.slice(5).trim();
+        state.search = q;
+        $("search-input").value = q;
+        $("search-clear").hidden = !q;
+        if (state.snap) renderFeed(state.snap, true);
+        showToast(q ? `Filter search: "${q}"` : "Search filter cleared.", false);
+        return true;
+      }
+      if (low === "/filter" || low.startsWith("/filter ")) {
+        const arg = line.slice(7).trim();
+        const argLow = arg.toLowerCase();
+        if (!arg || argLow === "off" || argLow === "clear" || argLow === "all") {
+          resetFilters();
+          if (state.snap) renderFeed(state.snap, true);
+          showToast("Feed filters cleared.", false);
+          return true;
+        }
+        const agentMap = {};
+        for (const l of PARTY_ORDER) {
+          const nm = AGENT_STYLE[l] && AGENT_STYLE[l].name;
+          if (nm) {
+            agentMap[l.toLowerCase()] = nm;
+            agentMap[nm.toLowerCase()] = nm;
+          }
+        }
+        const kindMap = { ask: "ask", asks: "ask", open: "open-ask", "open-ask": "open-ask", approve: "approve", approvals: "approve", handoff: "handoff", done: "done", fyi: "fyi" };
+        if (agentMap[argLow]) {
+          state.filterAgent = agentMap[argLow];
+          $("agent-filters").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.agent === state.filterAgent));
+          if (state.snap) renderFeed(state.snap, true);
+          showToast(`Filtered by agent: ${state.filterAgent}`, false);
+          return true;
+        }
+        if (kindMap[argLow]) {
+          state.filterKind = kindMap[argLow];
+          $("kind-filter").value = state.filterKind;
+          if (state.snap) renderFeed(state.snap, true);
+          showToast(`Filtered by kind: ${state.filterKind}`, false);
+          return true;
+        }
+        const topicClean = arg.replace(/^#/, "");
+        const hasTopic = state.snap && state.snap.topics && state.snap.topics.includes(topicClean);
+        if (hasTopic) {
+          state.filterTopic = topicClean;
+          $("topic-filter").value = topicClean;
+          renderFeed(state.snap, true);
+          showToast(`Filtered by topic: #${topicClean}`, false);
+        } else {
+          state.search = arg;
+          $("search-input").value = arg;
+          $("search-clear").hidden = false;
+          if (state.snap) renderFeed(state.snap, true);
+          showToast(`Filtered feed for: "${arg}"`, false);
+        }
+        return true;
+      }
+      return false;
+    }
+
+    $("composer-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const line = cmdInput.value.trim();
+      if (!line) return;
+      state.cmdHistory.push(line);
+      state.cmdHistIdx = -1;
+
+      if (handleLocalSlashCommand(line)) {
+        cmdInput.value = "";
+        return;
+      }
+
+      // Check C4 explicit reply picker before sending
+      const chk = await api().check_reply_needed(line);
+      if (chk && chk.needsPicker) {
+        cmdInput.value = "";
+        openReplyPicker(chk);
+        return;
+      }
+
+      cmdInput.value = "";
+      const res = await api().run_command(line);
+      if (res && typeof res.openApprove === "string") {
+        if (res.output) showToast(res.output, false);
+        openApproveModal(res.openApprove);
+        return;
+      }
+      if (res && res.output) showToast(res.output, !res.ok);
+      refresh(true);
+    });
+
+    // Reply Picker Modal buttons
+    $("btn-reply-close").addEventListener("click", async () => {
+      const p = state.pendingReply;
+      if (!p) return;
+      const ids = Array.from($("reply-asks-list").querySelectorAll("input:checked")).map((i) => i.value);
+      $("reply-modal").hidden = true;
+      const res = await api().send_explicit_reply(p.letter, p.kind, p.text, ids);
+      showToast(res.output, !res.ok);
+      refresh(true);
+    });
+    $("btn-reply-none").addEventListener("click", async () => {
+      const p = state.pendingReply;
+      if (!p) return;
+      $("reply-modal").hidden = true;
+      const res = await api().send_explicit_reply(p.letter, p.kind, p.text, []);
+      showToast(res.output, !res.ok);
+      refresh(true);
+    });
+
+    // Approve Modal fields & submit
+    ["ap-agent", "ap-action", "ap-expiry", "ap-target"].forEach((id) => {
+      $(id).addEventListener("input", updateApprovePreview);
+      $(id).addEventListener("change", updateApprovePreview);
+    });
+    $("btn-ap-submit").addEventListener("click", async () => {
+      const letter = $("ap-agent").value;
+      const action = $("ap-action").value;
+      const target = $("ap-target").value.trim();
+      const hours = parseInt($("ap-expiry").value, 10) || 24;
+      const match = state.approveCtx && letter ? state.approveCtx.matchingAsk[letter] : null;
+      const errEl = $("ap-error");
+      if (!letter || !action || !target) {
+        errEl.textContent = "Please choose one agent, one action, and enter a target.";
+        errEl.hidden = false;
+        return;
+      }
+      const res = await api().send_approval(letter, action, target, hours, match ? match.id : null);
+      if (!res.ok) {
+        errEl.textContent = res.output;
+        errEl.hidden = false;
+        return;
+      }
+      $("approve-modal").hidden = true;
+      showToast(res.output, false);
+      refresh(true);
+    });
+
+    // Close modal buttons & backdrop clicks
+    document.querySelectorAll("[data-close]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (btn.dataset.close === "update-modal") state.confirmInstallOpen = false;
+        $(btn.dataset.close).hidden = true;
+      });
+    });
+    document.querySelectorAll(".modal-backdrop").forEach((bd) => {
+      bd.addEventListener("click", (e) => {
+        if (e.target === bd) {
+          if (bd.id === "update-modal") state.confirmInstallOpen = false;
+          bd.hidden = true;
+        }
+      });
+    });
+
+    // Keyboard shortcuts
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        state.confirmInstallOpen = false;
+        document.querySelectorAll(".modal-backdrop").forEach((m) => { m.hidden = true; });
+        return;
+      }
+      if (e.ctrlKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        $("search-input").focus();
+        $("search-input").select();
+      } else if (e.key === "F2") {
+        e.preventDefault();
+        openApproveModal();
+      } else if (e.ctrlKey && e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        state.activeSideTab = "tasks";
+        syncSideTabs();
+      } else if (e.ctrlKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        $("btn-full-bodies").click();
+      }
+    });
+    // Theme switcher (Obsidian default + Windows XP Luna)
+    const themeSel = $("theme-select");
+    if (themeSel) {
+      themeSel.addEventListener("change", () => {
+        applyTheme(themeSel.value, true);
+      });
+    }
+    // Refresh & acknowledge visible reads when window becomes visible again (never mark read while minimized)
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && !window.__STATIC_SNAPSHOT__) {
+        refresh(false);
+        observeVisibleFeedCards();
+        flushVisibleReads();
+      }
+    });
+  }
+
+  function applyTheme(theme, notify) {
+    const valid = theme === "xp" ? "xp" : "obsidian";
+    document.documentElement.dataset.theme = valid;
+    const sel = $("theme-select");
+    if (sel && sel.value !== valid) sel.value = valid;
+    try { localStorage.setItem("latchcrew.theme", valid); } catch (_) {}
+    if (notify) {
+      showToast(valid === "xp" ? "Theme: Windows XP Luna" : "Theme: Obsidian", false);
+    }
+  }
+
+  function initTheme() {
+    let saved = "obsidian";
+    if (window.__STATIC_THEME__) {
+      saved = window.__STATIC_THEME__;
+    } else {
+      try { saved = localStorage.getItem("latchcrew.theme") || localStorage.getItem("agentbus.theme") || "obsidian"; } catch (_) {}
+    }
+    applyTheme(saved, false);
+  }
+
+  function boot() {
+    initTheme();
+    renderPartiesChrome();
+    wireEvents();
+    refresh(true);
+    setInterval(() => {
+      if (!document.hidden) refresh(false);
+    }, 1400);
+  }
+
+  // Supports both live pywebview AND static preview mode (when window.__STATIC_SNAPSHOT__ is injected)
+  if (window.__STATIC_SNAPSHOT__) {
+    initTheme();
+    wireEvents();
+    state.snap = window.__STATIC_SNAPSHOT__;
+    syncPartiesFromSnapshot(state.snap);
+    renderTopbar(state.snap);
+    renderUpdater(state.snap);
+    renderAgents(state.snap);
+    renderNeeds(state.snap);
+    renderTopicSelect(state.snap);
+    renderFeed(state.snap, true);
+    renderRuns(state.snap);
+    renderSideLists(state.snap);
+  } else if (window.pywebview) {
+    boot();
+  } else {
+    window.addEventListener("pywebviewready", boot);
+  }
+})();

@@ -1,0 +1,1382 @@
+#!/usr/bin/env python3
+"""AgentBus v7. Python 3 stdlib only. See PROTOCOL.md and V7-SPEC.md.
+Every file is written by exactly one party, so nothing is ever lost to a concurrent save."""
+import argparse, contextlib, fnmatch, json, ntpath, os, re, shutil, subprocess, sys, time, types, uuid
+from datetime import datetime, timezone, timedelta
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+D = {k: os.path.join(ROOT, k) for k in ("msgs", "claims", "state", "tasks")}
+sys.path.append(ROOT)
+import party_names
+NAMES = party_names.load(ROOT)
+OWNER = NAMES["R"]
+TOOLS = {"A": "Claude Code", "S": "Codex", "G": "Antigravity", "R": "the human", "D": "the dispatcher"}
+LETTER = {v.lower(): k for k, v in NAMES.items()}
+KINDS = ("ask", "fyi", "handoff", "done", "approve")
+LEGACY = {"open": "ask", "info": "fyi"}
+HEADER = re.compile(r"^### (\w+) \| (.+?) > (.+?) \| re: (.*?) \| (.*?) \| (\w+) \| (.+)$")
+ID = re.compile(r"^([A-Z])(\d+)$")
+STALE = timedelta(hours=2)
+ACTIONS = ("install", "merge", "push")
+CHATS = ("Codex chat", "Claude Code", "Antigravity", "Claude project")
+CARD_END = "<!-- end of agent card -->"
+FIELDS = ("closes", "approved-by", "action", "branch", "commit", "tests", "task", "job",
+          "source", "relayed-by", "scope", "quote", "where", "revokes", "session", "target", "expires")
+SYNC = os.path.join(ROOT, "sync.cmd")   # Sync All Repos, then align
+CFG = os.path.join(ROOT, "agents.json")
+TASKS_JSON = os.path.join(ROOT, "tasks.json")
+ARCHIVE = "_archive"                     # finished checklists are moved here by task 15
+
+# v6 message rules
+HEAD_MAX = {"ask": 200}                  # first line; everything else 160
+HEAD_DEFAULT = 160
+BODY_MAX = 15                            # lines
+EXIT_UNREAD, EXIT_TIMEOUT, EXIT_GIVE_UP = 3, 4, 5
+WAIT_TOTAL_MIN = 30
+SYNC_COOLDOWN = 60
+FILLER = set("""noted note notes notice notices ok okay seen saw ack acked acknowledged acknowledge thanks thank you no
+action actions needed need nothing to do for me from read got it will roger fine sure received the a an and all of on
+sync is here this that my any required yes""".split())
+
+def now(): return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
+def parse_t(s):
+    for f in ("%Y-%m-%d %H:%M:%SZ", "%Y-%m-%d %H:%MZ"):
+        try: return datetime.strptime(s.strip(), f).replace(tzinfo=timezone.utc)
+        except ValueError: pass
+    return datetime.now(timezone.utc)
+def ids_in(t): return [x for x in re.split(r"[,\s]+", t or "") if x and x != "-"]
+def patiently(action):
+    """Windows refuses to open, replace or delete a file while another process is doing so: try again."""
+    for _ in range(100):
+        try: return action()
+        except PermissionError: time.sleep(0.02)
+    return action()
+def rd(p, default=""):
+    def read():
+        with open(p, encoding="utf-8") as f: return f.read()
+    try: return patiently(read)
+    except FileNotFoundError: return default
+def wr(p, text, exclusive=False):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    if exclusive:
+        with open(p, "x", encoding="utf-8") as f: f.write(text)
+    else:
+        tmp = f"{p}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f: f.write(text)
+        patiently(lambda: os.replace(tmp, p))
+def L(x):
+    x = x.strip().lstrip("@")
+    if x.upper() in NAMES: return x.upper()
+    if x.lower() in LETTER: return LETTER[x.lower()]
+    sys.exit(f"unknown party {x!r}; use {', '.join(NAMES)}")
+
+# ---------- identity (v6): a letter belongs to a folder ----------
+REMOTE = False   # set when an agent identifies itself with --as from outside every agent folder
+
+def worktrees():
+    """{letter: folder} from agents.json."""
+    try:
+        with open(CFG, encoding="utf-8-sig") as f: cfg = json.load(f)
+        return {x: a["cwd"] for x, a in cfg.get("agents", {}).items() if isinstance(a, dict) and a.get("cwd")}
+    except (OSError, ValueError, AttributeError): return {}
+def norm(p): return os.path.normcase(os.path.abspath(p)).rstrip("\\/")
+def folder_letter(path=None):
+    p, best = norm(path or os.getcwd()), None
+    for x, cwd in worktrees().items():
+        c = norm(cwd)
+        if (p == c or p.startswith(c + os.sep)) and (not best or len(c) > len(best[1])): best = (x, c)
+    return best[0] if best else None
+def real_letter():
+    """(letter, how) of whoever is running this command, or (None, None) outside every agent folder."""
+    e = os.environ.get("AGENTBUS_AGENT", "").strip().upper()
+    if e in ("A", "S", "G"): return e, "AGENTBUS_AGENT (headless run)"
+    x = folder_letter()
+    return (x, f"folder {os.getcwd()}") if x else (None, None)
+def where_from(real, how):
+    return f"a headless run for {NAMES[real]}" if how and how.startswith("AGENTBUS") else os.getcwd()
+
+def identify(x, as_=None):
+    """Check that the caller may use letter x. Agents may only use their own letter; R and D only from outside them."""
+    global REMOTE
+    real, how = real_letter()
+    if x not in "ASG":
+        if real: sys.exit(f"you are {NAMES[real]} ({real}), running in {where_from(real, how)}; "
+                          f"agents can't post as {NAMES[x]}")
+        return x
+    if as_ is not None and L(as_) != x: sys.exit(f"--as {L(as_)} doesn't match letter {x}")
+    if real and real != x:
+        sys.exit(f"you are running in {where_from(real, how)}, which belongs to {NAMES[real]} ({real}). "
+                 f"Use {real}, not {x}. Check with: bus.py whoami")
+    if not real:
+        if as_ is None:
+            sys.exit(f"{os.getcwd()} belongs to no agent. Run from your own folder, or, if you really are {NAMES[x]} "
+                     f"working from elsewhere (e.g. the Claude project chat), add --as {x}. Check with: bus.py whoami")
+        REMOTE = True
+    return x
+
+def me(a, attr="who"):
+    """The caller's letter for commands where the letter is optional (check, wait, whoami, install-check)."""
+    given = getattr(a, attr, None)
+    if given: return identify(L(given), getattr(a, "as_", None))
+    real, _ = real_letter()
+    if real: return identify(real, getattr(a, "as_", None))
+    if getattr(a, "as_", None): return identify(L(a.as_), a.as_)
+    sys.exit(f"{os.getcwd()} belongs to no agent: give your letter (and --as <letter> from outside your folder)")
+
+def session():
+    """cli = headless run (dispatch.py sets this); remote = an agent using --as from outside its folder; ide = otherwise."""
+    declared = os.environ.get("AGENTBUS_SESSION", "").strip().lower()
+    if declared in ("cli", "remote", "ide"): return declared
+    return "remote" if REMOTE else "ide"
+
+def set_status(letter, text, kind=None):
+    wr(os.path.join(D["state"], f"{letter}.status"), f"{now()} | {f'[{kind}] ' if kind else ''}{text}\n")
+    wr(os.path.join(D["state"], f"{letter}.posted"), str(time.time()))
+def touch(letter):  # presence: last time this party used the bus
+    wr(os.path.join(D["state"], f"{letter}.seen"), now() + "\n")
+    try: os.remove(os.path.join(D["state"], f"{letter}.offline"))
+    except FileNotFoundError: pass
+def working(letter):  # real work clears the finished mark
+    try: os.remove(os.path.join(D["state"], f"{letter}.finished"))
+    except FileNotFoundError: pass
+def finish(letter, why):
+    wr(os.path.join(D["state"], f"{letter}.finished"), f"{now()} | {why}\n")
+def finished(letter):
+    s = rd(os.path.join(D["state"], f"{letter}.finished")).strip()
+    return s or None
+
+# ---------- messages ----------
+def load():
+    out = []
+    for f in sorted(os.listdir(D["msgs"])) if os.path.isdir(D["msgs"]) else []:
+        if not f.endswith(".md"): continue
+        text = rd(os.path.join(D["msgs"], f)); lines = text.splitlines()
+        m = HEADER.match(lines[0]) if lines else None
+        if not m: print(f"warning: {f}: bad header", file=sys.stderr); continue
+        mid, frm, to, re_, topic, kind, when = m.groups()
+        kind = LEGACY.get(kind, kind)
+        fields = {}
+        for ln in lines[1:]:
+            if not ln.strip(): break
+            k, sep, v = ln.partition(":")
+            if sep and k.strip().lower() in FIELDS:
+                fields[k.strip().lower()] = v.strip()
+        out.append(types.SimpleNamespace(id=mid, frm=frm.strip(), to=[t.strip() for t in to.split(",")],
+            re=ids_in(re_), topic=topic.strip(), kind=kind, when=when.strip(), t=parse_t(when),
+            closes=ids_in(fields.get("closes")), fields=fields, text=text,
+            mtime=os.path.getmtime(os.path.join(D["msgs"], f)),
+            first=lines[1] if len(lines) > 1 else ""))
+    out.sort(key=lambda m: (m.t, m.mtime, m.id))
+    return out
+
+def addressees(m):
+    """Letters an ask waits on: the named parties, or every agent but the sender for 'all'."""
+    if "all" in [t.lower() for t in m.to]: return [x for x in "ASG" if NAMES[x] != m.frm]
+    return [LETTER[n.lower()] for n in m.to if n.lower() in LETTER]
+
+def open_asks(msgs):
+    """Asks still open, each with m.waiting = letters that haven't closed it. An ask to several agents
+    stays open for each one until it closes it; the sender or the owner closing it closes it for everyone."""
+    closers = {}
+    for m in msgs:
+        for c in m.closes: closers.setdefault(c, set()).add(m.frm)
+    out = []
+    for m in msgs:
+        if m.kind != "ask": continue
+        by = closers.get(m.id, set())
+        if OWNER in by or m.frm in by: continue
+        m.waiting = [x for x in addressees(m) if NAMES[x] not in by]
+        if m.waiting: out.append(m)
+    return out
+
+# ---------- Needs you (v6.1): what each item needs, its history, acknowledged doctor warnings ----------
+def acks():
+    """Doctor warnings the owner acknowledged (/ack <text>): one match text per line of state/doctor.ack."""
+    return [l.strip() for l in rd(os.path.join(D["state"], "doctor.ack")).splitlines() if l.strip()]
+def acked(line): return any(a.lower() in line.lower() for a in acks())
+
+def asks_to_owner(x, msgs):
+    """Open asks agent x sent to the owner: a message from the owner to x answers (and closes) them."""
+    return [m.id for m in open_asks(msgs) if "R" in m.waiting and m.frm == NAMES[x]]
+
+def links(m):
+    return set(m.re) | set(m.closes) | set(ids_in(m.fields.get("approved-by"))) | set(ids_in(m.fields.get("revokes")))
+
+def history(i, msgs):
+    """Every message tied to i, oldest first: what it replies to (upward), what replies to, closes or cites it
+    (downward), repeated a few hops, plus the other messages of the same task run (job)."""
+    by = {m.id: m for m in msgs}
+    if i not in by: return []
+    got = {i}
+    for _ in range(4):
+        more = set()
+        for m in msgs:
+            ln = links(m) & by.keys()
+            if m.id in got: more |= ln
+            elif ln & got: more.add(m.id)
+        if more <= got: break
+        got |= more
+        if len(got) > 40: break
+    job = by[i].fields.get("job")
+    if job: got |= {m.id for m in msgs if m.fields.get("job") == job and abs((m.t - by[i].t).total_seconds()) < 3600}
+    return [m for m in msgs if m.id in got]
+
+def log_lines(ids, limit=12):
+    """Dispatcher and align lines that name any of ids."""
+    pat = re.compile(r"\b(" + "|".join(map(re.escape, ids)) + r")\b") if ids else None
+    out = [l for l in rd(os.path.join(D["state"], "dispatch.log")).splitlines() if pat and pat.search(l)]
+    return out[-limit:]
+
+def needs(m, msgs):
+    """(who must act, why it is still open, [(button label, command for the input line)]) for an open item."""
+    op = {o.id: o for o in open_asks(msgs)}
+    if m.id not in op: return "nobody", "closed", []
+    w = op[m.id].waiting
+    if m.frm == "Dispatcher":
+        x = w[0] if w else "A"; n = NAMES[x].lower()
+        return (f"{NAMES[x]} (or you)", "align asks for a PR; it closes when the agent answers or you close it",
+                [("Close", f"/close {m.id}"), (f"Remind {NAMES[x]}", f"@{n} please answer {m.id}")])
+    if "R" in w:
+        x = LETTER.get(m.frm.lower()); n = m.frm.lower()
+        why = "an agent asked you; reply to this ask explicitly or close it"
+        btn = [("Reply", f"/reply {m.id} "), ("Close", f"/close {m.id}")]
+        if re.search(r"\bapprov", m.first, re.I): btn.insert(0, ("Approve", f"/approve @{n} "))
+        return f"you ({OWNER})", why, btn
+    names = ", ".join(NAMES[x] for x in w)
+    return (names, f"waiting for {names} to post with --closes {m.id}",
+            [(f"Remind {NAMES[x]}", f"@{NAMES[x].lower()} please answer {m.id}") for x in w] + [("Close", f"/close {m.id}")])
+
+def for_me(m, letter):
+    return m.frm != NAMES[letter] and (NAMES[letter] in m.to or "all" in [t.lower() for t in m.to])
+
+# ---------- approvals ----------
+def revoked_ids(msgs): return {i for m in msgs if m.frm == OWNER for i in ids_in(m.fields.get("revokes"))}
+def approval_problem(i, action, msgs, letter=None, target=None):
+    """Why approval i doesn't cover this action (for this agent), or None if it does. What counts is who posted it,
+    not its source field: only the owner's own posts cover merges and pushes; one relayed by an agent covers device installs.
+    v6: it must name the agent that cites it, and an approval whose text starts with an action covers only that action."""
+    m = next((m for m in msgs if m.id == i), None)
+    if not m or m.kind != "approve": return f"{i} is not an approval"
+    if i in revoked_ids(msgs): return f"{i} was revoked by {OWNER}"
+    if m.frm != OWNER and action != "install":
+        return f"{i} was given in chat, which covers device installs only; {action} needs {OWNER}'s /approve on the bus"
+    if letter and letter in "ASG":
+        named = NAMES[letter] in m.to if m.frm == OWNER else m.fields.get("relayed-by") == NAMES[letter]
+        if not named:
+            return (f"{i} is addressed to {', '.join(m.to)}, not {NAMES[letter]}; "
+                    f"{OWNER} must /approve @{NAMES[letter].lower()}")
+    given = m.fields.get("action")
+    if given != action: return f"{i} approves {given or 'no action'}, not {action}"
+    if not target or not m.fields.get("target"): return f"{i} requires an explicit target"
+    if canonical_target(target) != canonical_target(m.fields["target"]): return f"{i} target does not match {target}"
+    try: expires = datetime.strptime(m.fields["expires"], "%Y-%m-%d %H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (KeyError, ValueError): return f"{i} has no valid expiry"
+    if datetime.now(timezone.utc) >= expires: return f"{i} expired"
+    if os.path.exists(os.path.join(D["state"], "approval-uses", i + ".json")) or any(i in ids_in(n.fields.get("approved-by")) for n in msgs):
+        return f"{i} already used"
+    return None
+
+
+def consume_approval(i, action, target, letter):
+    """Reserve an approval before an action, atomically across cooperating callers."""
+    with file_lock("posts"):
+        problem = approval_problem(i, action, load(), letter, target)
+        if problem: sys.exit(problem)
+        wr(os.path.join(D["state"], "approval-uses", i + ".json"),
+           json.dumps({"action": action, "target": target, "letter": letter, "when": now()}), exclusive=True)
+
+
+def canonical_target(target):
+    return " ".join(target.split()).casefold()
+
+
+def approval_fields(line, extra=None):
+    """Validate a scoped approval and return its header fields for console/CLI callers."""
+    fields = dict(extra or {})
+    action, _, target = line.strip().partition(" ")
+    if action.lower() not in ACTIONS or not target.strip():
+        sys.exit("approval must start with install|merge|push and name a target (PR, commit or device scope)")
+    if canonical_target(target) in ("it", "this", "that", "all", "everything"):
+        sys.exit("approval needs a concrete target (PR, commit or device scope)")
+    if fields.get("action") and fields["action"] != action.lower(): sys.exit("approval action conflicts with text")
+    if fields.get("target") and canonical_target(fields["target"]) != canonical_target(target):
+        sys.exit("approval target conflicts with text")
+    fields.update(action=action.lower(), target=target.strip())
+    try:
+        cfg = json.loads(rd(CFG, "{}"))
+        hours = cfg.get("approval_hours", 24)
+        if isinstance(hours, bool) or not isinstance(hours, (int, float)) or hours <= 0: raise ValueError()
+        maximum = datetime.now(timezone.utc) + timedelta(hours=hours)
+        expiry = datetime.strptime(fields["expires"], "%Y-%m-%d %H:%M:%SZ").replace(tzinfo=timezone.utc) if fields.get("expires") else maximum
+        if expiry <= datetime.now(timezone.utc) or expiry > maximum: raise ValueError()
+    except (ValueError, TypeError, OverflowError): sys.exit("invalid approval expiry or approval_hours (default 24)")
+    fields["expires"] = expiry.strftime("%Y-%m-%d %H:%M:%SZ")
+    return fields
+
+
+@contextlib.contextmanager
+def file_lock(name, timeout=10, stale=120):
+    """Serialize cooperating processes. Recover old locks only after their owner has exited."""
+    path = os.path.join(D["state"], name + ".lock")
+    os.makedirs(D["state"], exist_ok=True)
+    token = uuid.uuid4().hex
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            wr(path, json.dumps({"pid": os.getpid(), "token": token}), exclusive=True)
+            break
+        except PermissionError:   # the holder is deleting it at this instant
+            if time.monotonic() >= deadline: raise
+            time.sleep(0.05)
+        except FileExistsError:
+            try:
+                with recovery_lock(path + ".reaper"):
+                    age = time.time() - os.path.getmtime(path)
+                    data = json.loads(rd(path))
+                    import dispatch
+                    if age > stale and not dispatch.alive(int(data["pid"])):
+                        os.remove(path)
+                        continue
+            except FileNotFoundError: continue
+            except (ValueError, KeyError, TypeError, BlockingIOError): pass  # incomplete/invalid locks fail closed
+            if time.monotonic() >= deadline: sys.exit(f"timed out waiting for {name} lock")
+            time.sleep(0.05)
+    try: yield
+    finally:
+        try:
+            if json.loads(rd(path)).get("token") == token: patiently(lambda: os.remove(path))
+        except FileNotFoundError: pass
+
+
+@contextlib.contextmanager
+def recovery_lock(path):
+    """Kernel-owned guard serializes stale-lock recovery; process exit releases it."""
+    with open(path, "a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+            if os.path.getsize(path) == 0: handle.write(b"0"); handle.flush()
+            handle.seek(0)
+            try: msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError: raise BlockingIOError("another process is recovering the lock")
+            try: yield
+            finally:
+                handle.seek(0); msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try: yield
+            finally: fcntl.flock(handle, fcntl.LOCK_UN)
+
+def devices_claim():
+    return next((c for c in claim_list() if c.slug == "devices"), None)
+
+# ---------- pauses (written by dispatch.py or by solo mode; deleted by them or by /resume) ----------
+def pause_of(letter):
+    try: return json.loads(rd(os.path.join(D["state"], f"{letter}.pause")) or "null")
+    except ValueError: return None
+def resume(letter):
+    """Let the dispatcher start this agent again. True if it was paused."""
+    try: os.remove(os.path.join(D["state"], f"{letter}.pause"))
+    except FileNotFoundError: return False
+    set_status(letter, f"resumed by {OWNER}")
+    return True
+
+RUN_ID = os.environ.get("AGENTBUS_RUN_ID") or uuid.uuid4().hex
+
+
+def _receipt_store():
+    from receipt_store import ReceiptStore
+    return ReceiptStore(D["state"], file_lock)
+
+
+def read_receipts(letter=None, ids=None):
+    return _receipt_store().reads(letter, ids)
+
+
+def receipts_for(mid):
+    return read_receipts(ids=[mid])
+
+
+def read_ids(letter):
+    return {r["id"] for r in read_receipts(letter)}
+
+
+def mark_read(letter, ids, how="show", session_id=None, session_kind=None, visible=False):
+    if letter == "R" and not visible: return
+    if how not in ("show", "inbox", "post", "console", "legacy"): raise ValueError("invalid receipt source")
+    records = [{"id": mid, "letter": letter, "session_id": session_id or RUN_ID,
+                "session_kind": session_kind or session(), "time": now(), "how": how} for mid in dict.fromkeys(ids)]
+    _receipt_store().append("read", records)
+
+
+def taken_ids(letter):
+    return _receipt_store().taken(letter)
+
+
+def mark_taken(letter, ids, session_id=None, session_kind=None):
+    by_id = {m.id: m for m in load()}
+    for mid in ids:
+        m = by_id.get(mid)
+        if not m or not for_me(m, letter) or m.kind not in ("handoff", "approve", "ask"):
+            raise ValueError(f"{mid} is not an actionable message addressed to {NAMES[letter]}")
+    _receipt_store().append("taken", [{"id": mid, "letter": letter, "session_id": session_id or RUN_ID,
+        "session_kind": session_kind or session(), "time": now(), "how": "take"} for mid in dict.fromkeys(ids)])
+
+
+def c_take(a):
+    x = identify(L(a.who), a.as_)
+    try: mark_taken(x, a.ids)
+    except ValueError as error: sys.exit(str(error))
+    touch(x); working(x); print("taken: " + " ".join(a.ids))
+
+
+def unread(letter, msgs=None):
+    seen = read_ids(letter)
+    return [m for m in (msgs if msgs is not None else load()) if for_me(m, letter) and m.id not in seen]
+def blocking_unread(letter, msgs):
+    """What a post reports as unread: in a headless run only asks, handoffs, approvals and the owner's messages."""
+    pending = unread(letter, msgs)
+    if session() == "cli": pending = [m for m in pending if m.kind in ("ask", "handoff", "approve") or m.frm == OWNER]
+    return pending
+
+def next_id(letter):
+    nums = [int(ID.match(f[:-3]).group(2)) for f in os.listdir(D["msgs"])
+            if f.endswith(".md") and ID.match(f[:-3]) and f[0] == letter]
+    return f"{letter}{max(nums, default=0) + 1}"
+
+def no_content(line):
+    words = re.findall(r"[a-z]+", re.sub(r"\b[A-Z]\d+\b", " ", line).lower())
+    return not words or all(w in FILLER for w in words)
+def is_stop(line): return line.strip().strip(".!").upper() == "STOP"
+
+def split_line(line, body):
+    """A first line with line breaks keeps its first line as the header; the rest joins the body."""
+    parts = (line or "").strip().splitlines() or [""]
+    rest = "\n".join(parts[1:]).strip()
+    return parts[0].strip(), "\n".join(x for x in (rest, (body or "").strip()) if x)
+
+def check_closes(letter, closes, msgs):
+    """--closes takes open asks only: addressed to you, or sent by you (the owner may close any open ask).
+    Returns the ids to record. The owner and the dispatcher silently skip asks that are already closed."""
+    bad, keep, opened = [], [], {m.id: m for m in open_asks(msgs)}
+    byid = {m.id: m for m in msgs}
+    for i in ids_in(closes):
+        m = byid.get(i)
+        if not m: bad.append(f"{i} doesn't exist")
+        elif m.kind != "ask": bad.append(f"{i} is {'an' if m.kind[0] in 'aeiou' else 'a'} {m.kind}, not an ask (nothing to close)")
+        elif i not in opened:
+            if letter not in "RD": bad.append(f"{i} is already closed")
+            continue
+        elif letter in "RD": keep.append(i); continue
+        elif m.frm != NAMES[letter] and letter not in opened[i].waiting:
+            bad.append(f"{i} isn't addressed to {NAMES[letter]}" if letter not in addressees(m) else f"{i} is already closed for {NAMES[letter]}")
+        else: keep.append(i)
+    if bad: sys.exit("--closes refused: " + "; ".join(bad))
+    return " ".join(keep)
+
+def post(*args, **kwargs):
+    # The approval validation and its usage record must be one transaction.
+    with file_lock("posts"):
+        return _post(*args, **kwargs)
+
+
+def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", extra=None, force=False, chat=False):
+    """Write one message; returns its id (None when STOP only marked the agent finished).
+    Callers that are agents should then look at blocking_unread(); post itself never refuses for unread messages."""
+    if kind not in KINDS: sys.exit(f"kind must be one of {KINDS}")
+    agent = letter in "ASG"
+    if kind == "approve" and letter != "R" and not (chat and agent):
+        sys.exit(f"only {OWNER} can post approve (an approval from chat: approve-from-chat)")
+    line, body = split_line(line, body)
+    if any("\n" in str(v) or "\r" in str(v) for v in (to, topic, re_, closes) if v):
+        sys.exit("message header values must be single-line")
+    if agent and is_stop(line):
+        idle_check(letter)
+        finish(letter, "STOP"); touch(letter)
+        print(f"{NAMES[letter]} marked finished (STOP is a state in v6, not a message)")
+        return None
+    msgs = load()
+    if agent:
+        cap = HEAD_MAX.get(kind, HEAD_DEFAULT)
+        if len(line) > cap:
+            sys.exit(f"too long: the first line is {len(line)} characters (max {cap} for {kind}). One fact or request per "
+                     f"message: split it (several --{kind} flags, or '---' between parts) and put detail in --body.")
+        if body and len(body.splitlines()) > BODY_MAX:
+            sys.exit(f"body too long: {len(body.splitlines())} lines (max {BODY_MAX}). Split it, or link a file.")
+        if kind == "fyi" and not force and no_content(line):
+            sys.exit("not posted: an FYI needs content. Acknowledgements ('noted', 'ok', 'seen', 'no action') aren't "
+                     "messages: FYIs never need a reply, and reading is recorded already. (--force to post anyway)")
+    if not line: sys.exit("empty message")
+    if closes: closes = check_closes(letter, closes, msgs)
+    if kind == "approve" and letter == "R":
+        targets = [t.strip() for t in to.split(",") if t.strip()]
+        if len(targets) != 1 or targets[0].lower() == "all" or L(targets[0]) not in "ASG":
+            sys.exit(f"an approval names exactly one agent: /approve @{NAMES['S'].lower()} install build 12 on my phone")
+    extra = dict(extra or {})
+    if any("\n" in str(v) or "\r" in str(v) for v in extra.values() if v):
+        sys.exit("metadata values must be single-line")
+    if kind == "approve": extra = approval_fields(line, extra)
+    if extra.get("approved-by"):
+        action = extra.get("action") or "merge"
+        if action not in ACTIONS: sys.exit(f"action must be one of {ACTIONS}")
+        extra["action"] = action
+        bad = [p for p in (approval_problem(i, action, msgs, letter, extra.get("target")) for i in ids_in(extra["approved-by"])) if p]
+        if action == "install" and agent:
+            c = devices_claim()
+            if not c or c.owner != NAMES[letter]:
+                bad.append("device installs need the devices claim first: bus.py claim <L> devices"
+                           + (f" (held by {c.owner})" if c else ""))
+        if bad: sys.exit("approved-by refused: " + "; ".join(bad))
+    elif kind != "approve": extra.pop("action", None)
+    if kind == "approve" and letter == "R" and not extra.get("action"):
+        w = line.split()[0].lower() if line.split() else ""
+        if w in ACTIONS: extra["action"] = w
+    to = ", ".join("all" if t.strip().lower() == "all" else NAMES[L(t)] for t in to.split(","))
+    label = {"ask": "ASK", "approve": "APPROVE", "done": "DONE", "handoff": "HANDOFF"}.get(kind, "FYI")
+    os.makedirs(D["msgs"], exist_ok=True)
+    for _ in range(50):
+        mid = next_id(letter)
+        lines = [f"### {mid} | {NAMES[letter]} > {to} | re: {re_ or '-'} | {topic} | {kind} | {now()}",
+                 f"{label}: {line}"]
+        if closes: lines.append(f"closes: {closes}")
+        lines += [f"{k}: {v}" for k, v in extra.items() if v]
+        if agent: lines.append(f"session: {session()}")
+        text = "\n".join(lines) + "\n\n" + (body.strip() + "\n" if body and body.strip() else "")
+        try: wr(os.path.join(D["msgs"], mid + ".md"), text, exclusive=True); break
+        except FileExistsError: continue
+    else: sys.exit("could not allocate an id")
+    touch(letter)
+    wr(os.path.join(D["state"], f"{letter}.posted"), str(time.time()))
+    if agent: working(letter)
+    print(f"posted {mid}")
+    render(quiet=True)
+    return mid
+
+def report_unread(letter):
+    """After an agent posts: show what it hasn't read, mark it read, and exit with EXIT_UNREAD."""
+    if letter not in "ASG": return
+    new = blocking_unread(letter, load())
+    if not new: return
+    print(f"\nPosted, but you had {len(new)} unread message(s); here they are (now marked read):\n")
+    for m in new: print(m.text.rstrip() + "\n")
+    mark_read(letter, [m.id for m in new], how="post")
+    sys.exit(EXIT_UNREAD)
+
+def body_of(a):
+    parts = []
+    if getattr(a, "body", None): parts.append(a.body)
+    if getattr(a, "body_file", None): parts.append(sys.stdin.read() if a.body_file == "-" else rd(a.body_file))
+    return "\n".join(parts)
+
+def pieces(text):
+    """'a --- b' → ['a', 'b']: several messages from one flag."""
+    return [p.strip() for p in re.split(r"(?:^|\s)---(?=\s|$)", text or "") if p.strip()]
+
+# ---------- checklists (was "tasks" in v5: shared done state) ----------
+def task_info(slug, msgs=None):
+    p = os.path.join(D["tasks"], slug, "task.md")
+    if not os.path.exists(p): return None
+    meta = dict(l.split(":", 1) for l in rd(p).splitlines() if ":" in l)
+    who = [L(x) for x in meta.get("who", "").split(",") if x.strip()]
+    done = {}
+    for x in who:
+        d = rd(os.path.join(D["tasks"], slug, f"{x}.done")).strip()
+        if d: done[x] = d
+    msgs = msgs if msgs is not None else load()
+    open_ = [m for m in open_asks(msgs) if m.topic == slug or m.fields.get("task") == slug]
+    # an open ask newer than someone's done mark reopens it for the person it is addressed to
+    for m in open_:
+        for x in list(done):
+            if x in m.waiting and m.t >= parse_t(done[x].split("|")[0]): done.pop(x)
+    complete = bool(who) and len(done) == len(who) and not open_
+    return types.SimpleNamespace(slug=slug, title=meta.get("title", "").strip(), who=who, done=done,
+                                 open=open_, complete=complete, by=meta.get("by", "").strip())
+
+def all_tasks(msgs=None, include_done=True):
+    if not os.path.isdir(D["tasks"]): return []
+    out = [t for t in (task_info(s, msgs) for s in sorted(os.listdir(D["tasks"])) if s != ARCHIVE) if t]
+    return out if include_done else [t for t in out if not t.complete]
+
+# ---------- claims ----------
+def claim_list():
+    out = []
+    for f in sorted(os.listdir(D["claims"])) if os.path.isdir(D["claims"]) else []:
+        if not f.endswith(".md"): continue
+        txt = rd(os.path.join(D["claims"], f))
+        meta = dict(l.split(":", 1) for l in txt.splitlines() if ":" in l and not l.startswith("  "))
+        paths = [l.strip()[2:].strip() for l in txt.splitlines() if l.strip().startswith("- ")]
+        out.append(types.SimpleNamespace(slug=f[:-3], owner=meta.get("owner", "?").strip(),
+            since=parse_t(meta.get("since", now())), repo=meta.get("repo", "").strip(), paths=paths))
+    return out
+
+def overlap(a, b):
+    a, b = ntpath.normpath(a).replace("\\", "/").casefold().rstrip("/"), ntpath.normpath(b).replace("\\", "/").casefold().rstrip("/")
+    strip = lambda p: re.split(r"[*?\[]", p)[0].rstrip("/")
+    if fnmatch.fnmatch(a, b) or fnmatch.fnmatch(b, a): return True
+    pa, pb = strip(a), strip(b)
+    return pa == pb or pa.startswith(pb + "/") or pb.startswith(pa + "/") or not pa or not pb
+
+# ---------- commands ----------
+def c_whoami(a):
+    real, how = real_letter()
+    if not real and a.as_:
+        identify(L(a.as_), a.as_); real, how = L(a.as_), "--as (outside every agent folder)"
+    if not real:
+        print(f"unknown: {os.getcwd()} belongs to no agent. Agents: " +
+              ", ".join(f"{NAMES[x]} ({x}, {TOOLS[x]}) in {c}" for x, c in worktrees().items()) +
+              ". From elsewhere pass --as <letter> (tagged session: remote).")
+        sys.exit(1)
+    cwd = worktrees().get(real, "?")
+    ok, br = git_out(cwd, "branch", "--show-current")
+    print(f"You are {NAMES[real]} ({real}), {TOOLS[real]}. Folder: {cwd}. Branch: {br if ok else '?'}. "
+          f"Session: {session()}. (From {how}.)")
+
+def git_out(cwd, *args, timeout=20):
+    try:
+        p = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=timeout, stdin=subprocess.DEVNULL)
+        return p.returncode == 0, (p.stdout if p.returncode == 0 else p.stderr).strip()
+    except (OSError, subprocess.TimeoutExpired) as e: return False, str(e)
+
+def c_join(a):
+    print(f"Run session: {RUN_ID} (reuse --session-id or AGENTBUS_RUN_ID across commands)")
+    x = identify(L(a.who), a.as_); touch(x)
+    print(card())
+    c_who(a)
+    print(f"\nYou are {NAMES[x]} ({x}, {TOOLS[x]}), session {session()}. Unread for you: {len(unread(x))}. Next: bus.py inbox {x}")
+
+def c_inbox(a):
+    x = identify(L(a.who), a.as_); touch(x); msgs = load(); new = unread(x, msgs)
+    for m in new: print(m.text.rstrip() + "\n")
+    if not new: print("inbox empty")
+    if not a.peek: mark_read(x, [m.id for m in new], how="inbox")
+    mine = [m.id for m in open_asks(msgs) if x in m.waiting]
+    if mine: print("Open asks addressed to you: " + ", ".join(mine))
+    own = [m.id for m in open_asks(msgs) if m.frm == NAMES[x]]
+    if own: print("Your own open asks (don't end your turn on these: bus.py wait --until <id>): " + ", ".join(own))
+    for t in all_tasks(msgs):
+        if x in t.who and x not in t.done: print(f"Checklist {t.slug} still needs your done mark.")
+
+def check_line(x, msgs=None):
+    msgs = msgs if msgs is not None else load()
+    new = unread(x, msgs); parts = []
+    if new:
+        parts.append(f"{len(new)} new: " + ", ".join(f"{m.id} {m.kind} from {m.frm}" for m in new[:6]) +
+                     (" …" if len(new) > 6 else "") + f" (bus.py inbox {x})")
+    newids = {m.id for m in new}
+    todo = [m.id for m in open_asks(msgs) if x in m.waiting and m.id not in newids]
+    if todo: parts.append("still to answer: " + ", ".join(todo))
+    own = [m.id for m in open_asks(msgs) if m.frm == NAMES[x]]
+    lists = [t.slug for t in all_tasks(msgs, include_done=False) if x in t.who]
+    if own or lists:
+        parts.append("waiting on: " + ", ".join(own + lists) + " (don't end your turn: bus.py wait --until <id>)")
+    return "; ".join(parts)
+
+def c_check(a):
+    x = me(a); touch(x)
+    line = check_line(x)
+    if line: print(line)
+
+def fill(text):
+    """Replace the {{...}} placeholders in the shipped rulebook with this bus's folder, names and agent folders."""
+    folders = worktrees()
+    rows = [f"| {x} | {NAMES[x]} ({TOOLS[x]}) | `{folders.get(x, 'not configured')}` |" for x in "ASG"]
+    for tag, value in (("{{BUS}}", ROOT), ("{{OWNER}}", OWNER), ("{{AGENTS}}", "\n".join(rows))):
+        text = text.replace(tag, value)
+    return text
+
+def card():
+    """The short rules at the top of PROTOCOL.md."""
+    return fill(rd(os.path.join(ROOT, "PROTOCOL.md")).split(CARD_END)[0].rstrip() + "\n")
+
+def c_show(a):
+    msgs = {m.id: m for m in load()}
+    found = [msgs[i] for i in a.ids if i in msgs]
+    for m in found: print(m.text.rstrip() + "\n")
+    missing = [i for i in a.ids if i not in msgs]
+    if missing: print("no such message: " + ", ".join(missing))
+    if a.reader:
+        x = identify(L(a.reader), a.as_); touch(x)
+        mark_read(x, [m.id for m in found if for_me(m, x)])   # one receipt per session, even if another read it first
+    if a.card: print(card())
+
+def c_chat_approval(a):
+    x = identify(L(a.who), a.as_)
+    if x not in "ASG": sys.exit("only an agent relays an approval from chat")
+    flat = lambda t: " ".join((t or "").split())
+    if not flat(a.scope) or not flat(a.quote): sys.exit("--scope and --quote can't be empty")
+    scope = flat(a.scope)
+    post(x, "R", "approve", f"install {scope}", a.topic,
+         extra={"source": "chat", "relayed-by": NAMES[x], "scope": scope, "target": scope, "action": "install",
+                "quote": flat(a.quote), "where": a.where}, force=a.force, chat=True)
+    report_unread(x)
+
+def c_install_check(a):
+    """The gate an agent runs right before adb install / flashing. Changes nothing."""
+    x = me(a)
+    if x not in "ASG": sys.exit("install-check is for agents")
+    msgs = load(); bad = []
+    p = approval_problem(a.approved_by, "install", msgs, x, a.target)
+    if p: bad.append(p)
+    c = devices_claim()
+    if not c: bad.append(f"no devices claim: bus.py claim {x} devices")
+    elif c.owner != NAMES[x]: bad.append(f"the devices are claimed by {c.owner}")
+    if bad: sys.exit("install refused: " + "; ".join(bad))
+    touch(x)
+    print(f"ok: {NAMES[x]} may install under {a.approved_by} (devices claim held). Report with --approved-by "
+          f"{a.approved_by} --action install --target {json.dumps(a.target)}, then release {x} devices.")
+
+def c_doctor(a=None):
+    import doctor
+    lines, ok = doctor.run()
+    print("\n".join(lines))
+    if not ok: sys.exit(1)
+
+def c_bye(a):
+    x = identify(L(a.who), a.as_)
+    if x in "ASG": idle_check(x)
+    touch(x)
+    wr(os.path.join(D["state"], f"{x}.offline"), now() + "\n")
+    if x in "ASG": finish(x, "bye")
+    print(f"{NAMES[x]} signed off")
+
+
+def owner_reply_wait_seconds():
+    try:
+        value = json.loads(rd(CFG, "{}")).get("owner_reply_wait_seconds", 180)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 1800:
+            raise ValueError("owner_reply_wait_seconds must be between 0 and 1800")
+        return value
+    except (ValueError, TypeError) as error: sys.exit(f"invalid owner reply wait configuration: {error}")
+
+
+def wait_for_owner_before_idle(letter):
+    """Keep the session available for recent asks; never treat elapsed time as approval."""
+    maximum = owner_reply_wait_seconds()
+    while True:
+        msgs = load()
+        asks = [m for m in open_asks(msgs) if m.frm == NAMES[letter] and "R" in m.waiting]
+        pending = [m for m in asks if not any(n.frm == OWNER and m.id in n.re for n in msgs)]
+        remaining = max((maximum - (datetime.now(timezone.utc) - m.t).total_seconds() for m in pending), default=0)
+        if remaining <= 0: return
+        touch(letter)
+        if unread(letter, msgs):
+            c_inbox(types.SimpleNamespace(who=letter, as_=letter, peek=False))
+            sys.exit("new messages arrived while waiting for the owner; handle them before signing off")
+        set_status(letter, f"waiting for {OWNER}: {', '.join(m.id for m in pending)} ({int(remaining)} seconds left)", session())
+        time.sleep(min(5, remaining))
+
+
+def idle_check(letter):
+    """Every idle transition requires a recent final update and a final inbox read."""
+    try: posted = float(rd(os.path.join(D["state"], f"{letter}.posted")))
+    except ValueError: posted = 0
+    if not 0 <= time.time() - posted <= 300:
+        sys.exit("before going idle, post a final status/handoff (within 5 minutes), then read/check the bus and bye")
+    wait_for_owner_before_idle(letter)
+    new = unread(letter)
+    c_inbox(types.SimpleNamespace(who=letter, as_=letter, peek=False))
+    if new:
+        sys.exit("sign-off paused: read the messages above, handle or hand off new work, post final status, then bye again")
+
+def wait_state(x):
+    try: return json.loads(rd(os.path.join(D["state"], f"{x}.wait.json")) or "{}")
+    except ValueError: return {}
+def save_wait(x, st):
+    p = os.path.join(D["state"], f"{x}.wait.json")
+    if st: wr(p, json.dumps(st))
+    elif os.path.exists(p): os.remove(p)
+
+def target_done(target, msgs):
+    """(done, text) for an ask id or a checklist slug."""
+    if ID.match(target):
+        m = next((m for m in msgs if m.id == target), None)
+        if not m: sys.exit(f"no such message: {target}")
+        if m.kind != "ask": sys.exit(f"{target} is a {m.kind}; wait --until takes an ask or a checklist")
+        if any(o.id == target for o in open_asks(msgs)): return False, ""
+        by = [c for c in msgs if target in c.closes]
+        return True, (f"{target} closed by {by[-1].id} ({by[-1].frm}): {by[-1].first}" if by else f"{target} closed")
+    t = task_info(target, msgs)
+    if not t: sys.exit(f"no such ask or checklist: {target}")
+    return t.complete, f"checklist {target} complete"
+
+def c_wait(a):
+    x = me(a)
+    if not a.until: return wait_any(x, a)
+    target = a.until.strip(); st = wait_state(x)
+    first = st.setdefault(target, time.time()); save_wait(x, st)
+    end = time.time() + a.timeout * 60
+    while True:
+        touch(x); msgs = load()
+        ok, why = target_done(target, msgs)
+        if ok:
+            st.pop(target, None); save_wait(x, st); print(why); return
+        new = [m for m in unread(x, msgs) if m.kind in ("ask", "handoff", "approve") or m.frm == OWNER or target in m.re]
+        if new:
+            for m in new: print(m.text.rstrip() + "\n")
+            mark_read(x, [m.id for m in new], how="inbox")
+            print(f"New message(s) while waiting for {target}: handle them, then wait again."); sys.exit(EXIT_UNREAD)
+        total = (time.time() - first) / 60
+        if total >= WAIT_TOTAL_MIN:
+            st.pop(target, None); save_wait(x, st)
+            print(f"waited {int(total)} min for {target}: post a short status (bus.py status {x} \"...\") and end your turn")
+            sys.exit(EXIT_GIVE_UP)
+        if time.time() >= end:
+            print(f"{target} still open after {a.timeout:g} min (total {int(total)} of {WAIT_TOTAL_MIN} min): run the same command again")
+            sys.exit(EXIT_TIMEOUT)
+        time.sleep(a.interval)
+
+def wait_any(x, a):
+    end = time.time() + a.timeout * 60
+    while time.time() < end:
+        touch(x)
+        if unread(x): return c_inbox(types.SimpleNamespace(who=x, peek=False, as_=a.as_))
+        time.sleep(a.interval)
+    print(f"no new messages in {a.timeout:g} min")
+
+class Item(argparse.Action):
+    """--ask/--fyi/... may repeat; the order is kept."""
+    def __call__(self, parser, ns, value, option=None):
+        items = getattr(ns, "items", None) or []
+        items.append((self.dest, value)); ns.items = items
+
+def c_post(a):
+    x = identify(L(a.sender), a.as_)
+    items = [(k, p) for k, v in (a.items or []) for p in pieces(v)]
+    if not items: sys.exit("give at least one of --ask, --fyi, --done, --handoff, --approve")
+    if x in "ASG" and any(k == "approve" for k, _ in items): sys.exit(f"only {OWNER} can post approve (an approval from chat: approve-from-chat)")
+    body, ids = body_of(a), []
+    for n, (kind, text) in enumerate(items):
+        mid = post(x, a.to, kind, text, a.topic, a.re, a.closes if n == 0 else None, body if n == 0 else "",
+                   {"approved-by": a.approved_by if n == 0 else None, "action": a.action, "target": a.target, "task": a.task}, a.force)
+        if mid: ids.append(mid)
+    report_unread(x)
+
+def c_handoff(a):
+    x = identify(L(a.sender), a.as_)
+    post(x, a.to, "handoff", a.summary, a.topic, a.re, None, body_of(a),
+         {"branch": a.branch, "commit": a.commit, "tests": a.tests}, a.force)
+    report_unread(x)
+
+def c_pr(a):
+    """One-line PR note: 'PR #N ready/failed/merged' (+ optional short note)."""
+    x = identify(L(a.sender), a.as_)
+    line = f"PR #{a.number.lstrip('#')} {a.state}" + (f": {a.note}" if a.note else "")
+    post(x, a.to, "fyi", line, a.topic, a.re, a.closes, body_of(a), force=True)
+    report_unread(x)
+
+def c_status(a):
+    x = identify(L(a.who), a.as_); touch(x)
+    if x in "ASG": working(x)
+    set_status(x, a.text, session() if x in "ASG" else None)
+    print("status set")
+
+def make_checklist(by, slug, who, title):
+    who = ",".join(L(w) for w in who.split(","))
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", slug): sys.exit("checklist name: lowercase, digits, - _")
+    try: wr(os.path.join(D["tasks"], slug, "task.md"),
+            f"title: {title}\nwho: {who}\nby: {NAMES[by]}\nsince: {now()}\n", exclusive=True)
+    except FileExistsError: sys.exit("checklist exists")
+    post(by, ",".join(NAMES[L(w)] for w in who.split(",")), "fyi", f"New checklist {slug}: {title[:80]}. "
+         f"Each of {who} marks it: bus.py done <letter> {slug}", slug, force=True)
+
+def c_task(a):
+    by = identify(L(a.by), getattr(a, "as_", None))
+    make_checklist(by, a.slug, a.who, a.title)
+
+def c_done(a):
+    x = identify(L(a.who), a.as_); t = task_info(a.slug)
+    if not t: sys.exit("no such checklist")
+    if x not in t.who: sys.exit(f"{NAMES[x]} is not on checklist {a.slug}")
+    mine = [m.id for m in t.open if x in m.waiting]
+    if mine: sys.exit(f"answer open asks first: {', '.join(mine)}")
+    note = " · ".join(p for p in (a.note, a.commit, f"tests {a.tests}" if a.tests else None) if p)
+    wr(os.path.join(D["tasks"], a.slug, f"{x}.done"), f"{now()}|{note}\n")
+    post(x, "all", "done", f"{a.slug}: {note}", a.slug, force=True)
+    t = task_info(a.slug)
+    print("CHECKLIST COMPLETE" if t.complete else "waiting on: " + ", ".join(NAMES[w] for w in t.who if w not in t.done))
+    report_unread(x)
+    idle_check(x)
+    finish(x, f"done {a.slug}")
+
+def c_tasks(a):
+    for t in all_tasks(include_done=getattr(a, "all", True)):
+        st = "COMPLETE" if t.complete else "open"
+        print(f"{t.slug} [{st}] {t.title}")
+        for w in t.who: print(f"   {NAMES[w]}: {'done ' + t.done[w].split('|')[0] if w in t.done else 'not done'}")
+        for m in t.open: print(f"   open ask {m.id} {m.frm} > {', '.join(m.to)} (waiting on {', '.join(NAMES[w] for w in m.waiting)})")
+
+def c_claim(a):
+    with file_lock("claims"):
+        return _claim(a)
+
+
+def _claim(a):
+    x = identify(L(a.who), a.as_)
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", a.slug): sys.exit("slug: lowercase, digits, - _")
+    paths, repo = list(a.paths), a.repo
+    if a.slug == "devices": paths, repo = paths or ["adb devices"], repo or "devices"
+    if not paths: sys.exit("list the paths/globs you will edit")
+    for c in claim_list():
+        if c.slug == "devices" or a.slug == "devices": continue   # the name is the lock
+        if c.repo and repo and c.repo.lower() != repo.lower(): continue
+        hits = [(p, q) for p in paths for q in c.paths if overlap(p, q)]
+        if hits: sys.exit(f"overlaps claim {c.slug} ({c.owner}): " + "; ".join(f"{p} ~ {q}" for p, q in hits[:5]))
+    text = f"owner: {NAMES[x]}\nsince: {now()}\nrepo: {repo}\nnote: {a.note}\npaths:\n" + "".join(f"  - {p}\n" for p in paths)
+    try: wr(os.path.join(D["claims"], a.slug + ".md"), text, exclusive=True)
+    except FileExistsError:
+        c = next((c for c in claim_list() if c.slug == a.slug), None)
+        sys.exit(f"claim name taken" + (f" (by {c.owner})" if c else ""))
+    touch(x); working(x); print(f"claimed {a.slug}"); render(quiet=True)
+
+def c_release(a):
+    with file_lock("claims"):
+        return _release(a)
+
+
+def _release(a):
+    x = identify(L(a.who), a.as_); p = os.path.join(D["claims"], a.slug + ".md")
+    c = [c for c in claim_list() if c.slug == a.slug]
+    if not c: sys.exit("no such claim (already released?)")
+    if c[0].owner != NAMES[x]: sys.exit(f"belongs to {c[0].owner}")
+    os.remove(p); touch(x); print(f"released {a.slug}"); render(quiet=True)
+
+def last_session(x, msgs=None):
+    for m in reversed(msgs if msgs is not None else load()):
+        if m.frm == NAMES[x] and m.fields.get("session"): return m.fields["session"]
+    return ""
+
+def c_who(a=None):
+    t = datetime.now(timezone.utc)
+    for x in "ASGR":
+        seen = rd(os.path.join(D["state"], f"{x}.seen")).strip()
+        st = rd(os.path.join(D["state"], f"{x}.status")).strip()
+        age = f"{int((t - parse_t(seen)).total_seconds() // 60)}m ago" if seen else "never"
+        if os.path.exists(os.path.join(D["state"], f"{x}.offline")): age += ", signed off"
+        fin = finished(x)
+        print(f"{NAMES[x]:7} seen {age:9} {'[finished] ' if fin else ''}{st.split('|', 1)[1].strip() if '|' in st else ''}")
+        al = rd(os.path.join(D["state"], f"{x}.align")).strip()
+        if "|" in al and "| LEVEL" not in al and "| UPDATED" not in al: print(f"        branch: {al.split('|', 1)[1].strip()}")
+
+def c_align(a):
+    import align
+    align.main([L(x) for x in a.who] or None)
+
+def c_open(a):
+    for m in open_asks(load()): print(f"{m.id:4} {m.frm} > {', '.join(m.to)} [{m.topic}] (waiting on {', '.join(NAMES[w] for w in m.waiting)}) {m.first}")
+
+def render(a=None, quiet=False):
+    msgs = load(); t = datetime.now(timezone.utc)
+    mine = [m for m in msgs if OWNER in m.to and m.id not in read_ids("R")]
+    mine += [m for m in open_asks(msgs) if "all" in m.to and m not in mine]
+    o = ["# AgentBus (generated; do not edit)", "", f"Rendered {now()}. {len(msgs)} messages.", "", f"## For {OWNER}", ""]
+    o += [f"- **{m.id}** {m.frm} ({m.kind}): {m.first}" for m in mine] or ["- Nothing."]
+    o += ["", "## Open checklists", ""]
+    for k in all_tasks(msgs, include_done=False):
+        o.append(f"- `{k.slug}` open: " + ", ".join(f"{NAMES[w]} {'done' if w in k.done else 'pending'}" for w in k.who))
+    o += ["", "## Open asks", ""] + ([f"- **{m.id}** {m.frm} > {', '.join(m.to)} [{m.topic}]: {m.first}" for m in open_asks(msgs)] or ["- None."])
+    o += ["", "## Claims", ""]
+    for c in claim_list():
+        o.append(f"- `{c.slug}` {c.owner}{' STALE' if t - c.since > STALE else ''} {c.repo}: " + ", ".join(c.paths))
+    o += ["", "## Log", ""] + [m.text.rstrip() + "\n" for m in msgs]
+    wr(os.path.join(ROOT, "THREAD.md"), "\n".join(o) + "\n")
+    if not quiet: print("rendered THREAD.md")
+
+# ---------- Tasks menu (tasks.json): things the owner asks agents to do ----------
+def load_tasks():
+    try:
+        with open(TASKS_JSON, encoding="utf-8-sig") as f: data = json.load(f)
+    except FileNotFoundError: return []
+    except ValueError as e: sys.exit(f"tasks.json isn't valid JSON: {e}")
+    tasks = data.get("tasks", []) if isinstance(data, dict) else data
+    return [t for t in tasks if isinstance(t, dict) and "n" in t and "name" in t]
+
+def task_usage(t):
+    args = " ".join(f"<{x['name']}>" if "default" not in x else f"[{x['name']}={x['default']}]" for x in t.get("args", []))
+    return f"/t {t['n']} {args}".rstrip()
+
+def tasks_menu():
+    out = []
+    for t in load_tasks(): out.append(f"{t['n']:>2}. {t['name']}: {t.get('help', '')}\n      {task_usage(t)}")
+    return "\n".join(out) or "no tasks (tasks.json missing or empty)"
+
+def parse_task_args(t, words):
+    spec = t.get("args", []); vals, pos = {}, []
+    for w in words:
+        k, eq, v = w.partition("=")
+        if eq and any(s["name"] == k for s in spec): vals[k] = v
+        else: pos.append(w)
+    free = [s for s in spec if s["name"] not in vals]
+    for i, s in enumerate(free):
+        if not pos: break
+        vals[s["name"]] = " ".join(pos) if i == len(free) - 1 and s.get("rest") else pos.pop(0)
+        if i == len(free) - 1 and s.get("rest"): pos = []
+    if pos: sys.exit(f"too many arguments for task {t['n']}: {' '.join(pos)}. Usage: {task_usage(t)}")
+    for s in spec:
+        n = s["name"]
+        if n not in vals:
+            if "default" in s: vals[n] = s["default"]
+            else: sys.exit(f"task {t['n']} needs <{n}> ({s.get('help', '')}). Usage: {task_usage(t)}")
+        v = vals[n]
+        if s.get("type") == "agent" and v.lower() not in ("all", "last"): vals[n] = NAMES[L(v)].lower()
+        if s.get("type") == "agents": vals[n] = ",".join(NAMES[L(p)].lower() for p in v.split(",") if p)
+        if s.get("choices") and vals[n] not in s["choices"]:
+            sys.exit(f"{n} must be one of {', '.join(s['choices'])} (got {vals[n]!r})")
+    return vals
+
+def step_applies(step, vals):
+    cond = step.get("if")
+    if not cond: return True
+    k, neg, v = (cond.partition("!=")[0], True, cond.partition("!=")[2]) if "!=" in cond else (cond.partition("=")[0], False, cond.partition("=")[2])
+    return (vals.get(k.strip()) == v.strip()) != neg
+
+class Fmt(dict):
+    def __missing__(self, k): return "{" + k + "}"
+
+def run_task(rest):
+    words = rest.split()
+    if not words or not words[0].isdigit(): sys.exit("usage: /t <number> [args]; /tasks lists them")
+    t = next((t for t in load_tasks() if str(t["n"]) == words[0]), None)
+    if not t: sys.exit(f"no task {words[0]}; /tasks lists them")
+    vals = parse_task_args(t, words[1:])
+    vals = Fmt({**vals, **{k + "_cap": str(v).capitalize() for k, v in vals.items()}})
+    posted, prev = [], ""
+    for step in t.get("steps", []):
+        if not step_applies(step, vals): continue
+        vals["prev"] = prev
+        if "local" in step:
+            out = LOCAL_STEPS[step["local"]](vals, step)
+            if out: prev = out
+            continue
+        text = step["text"].format_map(vals)
+        to = step.get("to", "all").format_map(vals)
+        extra = {"job": str(t["n"])}
+        if step.get("action"): extra["action"] = step["action"]
+        mid = post("R", "all" if to == "last" else to, step["kind"], text, step.get("topic", "-").format_map(vals), extra=extra)
+        posted.append(mid); prev = mid
+    print(f"task {t['n']} ({t['name']}): " + (", ".join(posted) if posted else "done"))
+
+def local_status_report(vals, step):
+    """Task 13: answered by the bus itself (zero tokens)."""
+    import align
+    lines = []
+    for x, cwd in worktrees().items():
+        ok, br = git_out(cwd, "branch", "--show-current")
+        _, dirty = git_out(cwd, "--no-optional-locks", "status", "--porcelain")
+        _, ab = git_out(cwd, "rev-list", "--left-right", "--count", f"{align.base_ref(cwd)}...HEAD")
+        behind, _, ahead = (ab or "? ? ?").replace("\t", " ").partition(" ")
+        cl = [c.slug for c in claim_list() if c.owner == NAMES[x]]
+        prs = "?"
+        if shutil.which("gh") and ok:
+            try:
+                p = subprocess.run(["gh", "pr", "list", "--head", br, "--state", "open", "--json", "number", "--jq", ".[].number"],
+                                   cwd=cwd, capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+                prs = ", ".join("#" + n for n in p.stdout.split()) or "none" if p.returncode == 0 else "?"
+            except (OSError, subprocess.TimeoutExpired): pass
+        lines.append(f"{NAMES[x]:7} {br or '?':16} ahead {ahead.strip() or '?'} behind {behind.strip() or '?'} · "
+                     f"{len(dirty.splitlines()) if ok else '?'} uncommitted · PRs {prs} · claims {', '.join(cl) or 'none'}")
+    print("\n".join(lines) or "no agent folders in agents.json")
+
+def local_sync(vals, step): console_cmd("/sync", types.SimpleNamespace(topic=None, mute=set(), full=False))
+
+def local_close_clear(vals, step):
+    """Task 15: close asks every addressee has replied to (re:) without closing; archive complete checklists."""
+    msgs = load(); answered = []
+    for m in open_asks(msgs):
+        replied = {LETTER[r.frm.lower()] for r in msgs if m.id in r.re and r.frm.lower() in LETTER}
+        if all(w in replied for w in m.waiting): answered.append(m.id)
+    if answered: post("R", "all", "fyi", "Closing answered asks " + " ".join(answered), re_=" ".join(answered), closes=" ".join(answered))
+    moved = []
+    for t in all_tasks(msgs):
+        if t.complete:
+            dst = os.path.join(D["tasks"], ARCHIVE, t.slug)
+            if not os.path.exists(dst):
+                os.makedirs(os.path.dirname(dst), exist_ok=True); shutil.move(os.path.join(D["tasks"], t.slug), dst); moved.append(t.slug)
+    print(f"closed: {', '.join(answered) or 'none'}; archived checklists: {', '.join(moved) or 'none'} (in tasks/{ARCHIVE})")
+
+def local_solo(vals, step):
+    """Task 11: the lead keeps running; the others are paused in the dispatcher until /resume."""
+    lead = L(vals["lead"])
+    for x in "ASG":
+        if x != lead:
+            wr(os.path.join(D["state"], f"{x}.pause"), json.dumps({"kind": "solo", "until": None, "reason": f"solo mode: {NAMES[lead]} leads"}) + "\n")
+            set_status(x, f"paused: solo mode ({NAMES[lead]} leads); /resume {NAMES[x].lower()}")
+    print(f"solo mode: {NAMES[lead]} leads; others paused (/resume all to end it)")
+
+def local_checklist(vals, step):
+    who = ",".join(L(p) for p in (vals["lead"] + "," + vals.get("helpers", "")).split(",") if p and p.lower() != "none")
+    make_checklist("R", vals["slug"], who, vals["what"])
+
+LOCAL_STEPS = {"status_report": local_status_report, "sync": local_sync, "close_clear": local_close_clear,
+               "solo": local_solo, "checklist": local_checklist}
+
+# ---------- console ----------
+C = {NAMES["A"]: "\033[38;5;208m", NAMES["S"]: "\033[36m", NAMES["G"]: "\033[34m", OWNER: "\033[32m"}
+DIM, B, X, Y = "\033[2m", "\033[1m", "\033[0m", "\033[33m"
+HELP = """Type to post as __R__. Chain commands: a ; b runs both, a && b stops at the first failure.
+  text                       FYI to all          @__s__ text     ASK __S__ (@__a__,__g__ ok; wakes them)
+  !fyi @__s__ text           FYI to __S__         @all text       ASK everyone
+  /approve @__s__ install X  approval for ONE agent, action + target, expires, single-use
+  /reply A1 answer           reply to and close only the chosen ask
+  Check/read at work boundaries; post progress on decisions, blockers and handoffs.
+  Before idle: final status/handoff, fresh inbox/check, handle new work, then bye.
+  /revoke R5                 cancel an approval
+  /tasks                     the Tasks menu      /t 6 __s__ all   run task 6 with its arguments
+  /resume __s__|all          start a paused agent again (usage limit, signed out, solo mode)
+  /doctor                    check agents, folders, branches and the dispatcher
+  /checklist slug A,S title  new checklist (done when every listed agent runs done); /checklists [all]
+  /close A8 S9  /ack <warning text> (/ack lists, /unack n)  /open  /claims  /who  /topic X (filter, /topic off)  /mute S  /unmute S
+  /sync                      fetch and fast-forward all repos (own window; once a minute at most)
+  /full (show bodies)  /show A3  /help  /quit"""
+for _tag, _name in (("__R__", OWNER), ("__S__", NAMES["S"]), ("__a__", NAMES["A"].lower()), ("__s__", NAMES["S"].lower()),
+                    ("__g__", NAMES["G"].lower())):
+    HELP = HELP.replace(_tag, _name)
+
+def show(m, full):
+    c = C.get(m.frm, ""); flag = {"ask": f" {B}{Y}[ASK]{X}", "approve": f" {B}\033[32m[APPROVED]{X}",
+        "done": f" {B}\033[35m[DONE]{X}", "handoff": f" {B}\033[35m[HANDOFF]{X}"}.get(m.kind, "")
+    if m.kind == "approve" and m.frm != OWNER: flag = f" {B}\033[32m[APPROVED via chat, relayed by {m.frm}]{X}"
+    s = m.fields.get("session")
+    if s in ("cli", "remote"): flag = f" {DIM}({s}){X}" + flag
+    print(f"{c}{B}{m.id:>4} {m.frm}{X}{c} > {', '.join(m.to)}{X} {DIM}{m.topic} {m.when[11:19]}"
+          f"{' re ' + ','.join(m.re) if m.re else ''}{X}{flag}")
+    lines = [l for l in m.text.splitlines()[1:] if not l.startswith("session: ")]
+    for ln in (lines if full else [l for l in lines if l.strip()][:4]): print("       " + ln)
+    if not full and len([l for l in lines if l.strip()]) > 4: print(f"       {DIM}... /show {m.id}{X}")
+    print()
+
+CHAIN = re.compile(r"\s+(;|&&)\s+")
+def split_chain(line):
+    parts = CHAIN.split(line.strip())
+    return parts[0::2], parts[1::2]
+
+def console_log(cmd, result):
+    try:
+        with open(os.path.join(D["state"], "console.log"), "a", encoding="utf-8") as f:
+            f.write(f"{now()} | {cmd} | {' '.join(str(result).split())[:400]}\n")
+    except OSError: pass
+
+def run_line(line, st, out=print):
+    """Run one console line, which may chain commands with ; and &&. Every command and its result goes to
+    state/console.log. Returns True if the last command that ran succeeded. Raises SystemExit('quit')."""
+    cmds, seps = split_chain(line); last_ok = True
+    for i, cmd in enumerate(cmds):
+        cmd = cmd.strip()
+        if not cmd: continue
+        if i and seps[i - 1] == "&&" and not last_ok:
+            console_log(cmd, "skipped (an earlier command failed)"); out(f"skipped: {cmd}"); continue
+        try:
+            console_cmd(cmd, st); last_ok = True; console_log(cmd, "ok")
+        except SystemExit as e:
+            if e.code == "quit": console_log(cmd, "quit"); raise
+            last_ok = not e.code
+            console_log(cmd, "ok" if last_ok else f"ERROR {e.code}")
+            if e.code: out(str(e.code))
+        except Exception as e:
+            last_ok = False; console_log(cmd, f"ERROR {e!r}"); out(f"error: {e}")
+    return last_ok
+
+def c_console(a):
+    import threading
+    if os.name == "nt": os.system("")
+    st = types.SimpleNamespace(topic=None, mute=set(), full=False)
+    vis = lambda m: (not st.topic or m.topic == st.topic) and m.frm[0] not in st.mute
+    msgs = load(); seen = {m.id for m in msgs}
+    for m in [m for m in msgs if vis(m)][-a.last:]: show(m, st.full)
+    mark_read("R", [m.id for m in msgs if m.id not in read_ids("R")], how="console", visible=sys.stdout.isatty())
+    print(f"{DIM}--- /help for commands, /tasks for the Tasks menu ---{X}\n"); c_who(); print()
+    lock = threading.Lock(); last_status = {}
+    def tick():
+        while True:
+            time.sleep(a.interval)
+            with lock:
+                for m in load():
+                    if m.id not in seen:
+                        seen.add(m.id); mark_read("R", [m.id], how="console", visible=sys.stdout.isatty())
+                        if vis(m): show(m, st.full)
+                for x in "ASG":
+                    s = rd(os.path.join(D["state"], f"{x}.status")).strip()
+                    if s and s != last_status.get(x):
+                        if x in last_status: print(f"{DIM}  ~ {NAMES[x]}: {s.split('|',1)[-1].strip()}{X}")
+                        last_status[x] = s
+    threading.Thread(target=tick, daemon=True).start()
+    while True:
+        try: line = input().strip()
+        except (EOFError, KeyboardInterrupt): return
+        if not line: continue
+        with lock:
+            try: run_line(line, st, out=lambda s: print(f"{Y}{s}{X}"))
+            except SystemExit: return
+
+def sync_ok():
+    p = os.path.join(D["state"], "sync.last")
+    last = rd(p).strip()
+    if last and time.time() - float(last) < SYNC_COOLDOWN:
+        sys.exit(f"sync ran {int(time.time() - float(last))} s ago; wait a minute between syncs")
+    wr(p, str(time.time()))
+
+def answering(to):
+    """Compatibility helper: addressing an agent never closes asks implicitly."""
+    return None
+
+
+def reply_to(ask_id, text, kind="fyi"):
+    """the owner explicitly answers exactly one open ask addressed to him."""
+    msgs = load()
+    ask = next((m for m in open_asks(msgs) if m.id == ask_id and "R" in m.waiting), None)
+    if ask is None: sys.exit(f"{ask_id} is not an open ask to {OWNER}")
+    return post("R", ask.frm, kind, text, re_=ask_id, closes=ask_id)
+
+
+def console_cmd(line, st):
+    cmd, _, rest = line.partition(" ")
+    rest = rest.strip()
+    if cmd in ("/quit", "/q"): sys.exit("quit")
+    elif cmd == "/help": print(HELP)
+    elif cmd == "/open": c_open(None)
+    elif cmd == "/tasks": print(tasks_menu())
+    elif cmd == "/t": run_task(rest)
+    elif cmd in ("/checklists",): c_tasks(types.SimpleNamespace(all=rest == "all"))
+    elif cmd == "/who": c_who()
+    elif cmd == "/full": st.full = not st.full; print(f"full bodies {'on' if st.full else 'off'}")
+    elif cmd == "/topic": st.topic = None if rest in ("", "off") else rest; print(f"topic filter: {st.topic}")
+    elif cmd == "/mute": st.mute.add(L(rest)); print(f"muted {rest}")
+    elif cmd == "/unmute": st.mute.discard(L(rest))
+    elif cmd == "/show":
+        for m in load():
+            if m.id == rest: show(m, True)
+    elif cmd == "/claims":
+        for c in claim_list(): print(f"{c.slug}: {c.owner} since {c.since:%H:%M} {c.repo} {', '.join(c.paths)}")
+    elif cmd == "/sync":
+        # Fetch + fast-forward of clean checkouts only, so it can't overwrite uncommitted work.
+        if not os.path.exists(SYNC): sys.exit(f"not found: {SYNC}")
+        sync_ok()
+        try: subprocess.Popen(["cmd", "/c", SYNC], cwd=os.path.dirname(SYNC),
+                              creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+        except OSError as e: sys.exit(f"could not start sync: {e}")
+        post("R", "all", "fyi", "Started Sync All Repos; clean checkouts may move to newer commits", "sync")
+    elif cmd == "/reply":
+        ask_id, _, text = rest.partition(" ")
+        if not text.strip(): sys.exit("usage: /reply <ask-id> <answer>")
+        reply_to(ask_id.upper(), text)
+    elif cmd == "/close" and rest:
+        ids = " ".join(ids_in(rest.upper()))
+        post("R", "all", "fyi", "Closing " + ids, re_=ids, closes=ids)
+    elif cmd == "/revoke":
+        i = rest.upper(); msgs = load()
+        if not any(m.id == i and m.kind == "approve" for m in msgs): sys.exit(f"{i or '?'} is not an approval; usage: /revoke R5")
+        if i in revoked_ids(msgs): sys.exit(f"{i} is already revoked")
+        post("R", "all", "fyi", f"Revoked approval {i}", re_=i, extra={"revokes": i})
+    elif cmd == "/resume":
+        if not rest: sys.exit(f"usage: /resume {NAMES['S'].lower()}  (or /resume all)")
+        for x in ("ASG" if rest.lower() == "all" else L(rest)):
+            print(f"{NAMES[x]} resumed" if resume(x) else f"{NAMES[x]} was not paused")
+    elif cmd == "/doctor":
+        try: c_doctor()
+        except SystemExit: pass
+    elif cmd in ("/checklist", "/task"):
+        if cmd == "/task" and rest.split()[:1] and rest.split()[0].isdigit(): return run_task(rest)
+        if cmd == "/task": print("(/task is now /checklist; /t <n> runs a task from the Tasks menu)")
+        slug, _, r2 = rest.partition(" "); who, _, title = r2.partition(" ")
+        if not slug or not who: sys.exit("usage: /checklist slug A,S title")
+        make_checklist("R", slug, who, title or slug)
+    elif cmd == "/approve":
+        if not rest.startswith("@"): sys.exit(f"name one agent: /approve @{NAMES['S'].lower()} install build 12 on my phone")
+        to, _, txt = rest[1:].partition(" ")
+        if not txt.strip(): sys.exit(f"say what you approve: /approve @{NAMES['S'].lower()} merge PR 343")
+        ans = answering(to)
+        post("R", to, "approve", txt, re_=ans, closes=ans)
+        if ans: print(f"(answers and closes {ans})")
+    elif cmd == "/ack":
+        p = os.path.join(D["state"], "doctor.ack")
+        if not rest:
+            print("\n".join(f"{n}. {a}" for n, a in enumerate(acks(), 1)) or "no acknowledged warnings; /ack <part of a doctor warning>")
+        else:
+            wr(p, rd(p) + rest + "\n"); print(f"acknowledged: doctor warnings containing {rest!r} leave Needs you (/unack to undo)")
+    elif cmd == "/unack":
+        a = acks()
+        if not rest.isdigit() or not 0 < int(rest) <= len(a): sys.exit("usage: /unack <n> (numbers from /ack)")
+        gone = a.pop(int(rest) - 1); wr(os.path.join(D["state"], "doctor.ack"), "".join(x + "\n" for x in a)); print(f"removed {gone!r}")
+    else:
+        kind = "fyi"
+        fyi = line.lower().startswith("!fyi ")
+        if fyi: line = line[5:].strip()
+        elif line.startswith("?"): kind, line = "ask", line[1:].strip()
+        to = "all"
+        if line.startswith("@"):
+            to, _, line = line[1:].partition(" ")
+            line = line.strip()
+            if line.startswith("/approve"):     # "@name /approve ..." is an approval to that agent
+                return console_cmd(f"/approve @{to} {line[len('/approve'):].strip()}", st)
+            if not fyi: kind = "ask"   # @all asks every agent, so it wakes them too
+        if line.startswith("/") and line.split()[0] not in ("/",):
+            sys.exit(f"unknown command {line.split()[0]}; /help lists them")
+        if line.strip():
+            ans = answering(to)
+            post("R", to, kind, line, re_=ans, closes=ans)
+            if ans: print(f"(answers and closes {ans})")
+
+def main():
+    # Redirected Windows CLIs otherwise use cp1252 and fail on message text/icons.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"): stream.reconfigure(encoding="utf-8")
+    p = argparse.ArgumentParser(description=__doc__); s = p.add_subparsers(dest="cmd", required=True)
+    def sp(name, f, *args, ident=True):
+        q = s.add_parser(name); [q.add_argument(x) for x in args]; q.set_defaults(f=f)
+        if ident: q.add_argument("--as", dest="as_", metavar="LETTER",
+                                 help="your letter when running outside your own folder (tagged session: remote)")
+        q.add_argument("--session-kind", choices=("cli", "remote", "ide"), help="declared host type (or AGENTBUS_SESSION)")
+        q.add_argument("--session-id", help="stable UUID for this agent run (or AGENTBUS_RUN_ID)")
+        return q
+    q = sp("take", c_take, "who"); q.add_argument("ids", nargs="+")
+    q = sp("whoami", c_whoami)
+    sp("join", c_join, "who")
+    sp("bye", c_bye, "who")
+    q = sp("check", c_check); q.add_argument("who", nargs="?")
+    q = sp("show", c_show); q.add_argument("ids", nargs="+"); q.add_argument("--for", dest="reader")
+    q.add_argument("--card", action="store_true")
+    q = sp("approve-from-chat", c_chat_approval, "who")
+    for k in ("scope", "quote"): q.add_argument(f"--{k}", required=True)
+    q.add_argument("--where", required=True, choices=CHATS); q.add_argument("--topic", default="-")
+    q.add_argument("--force", action="store_true")
+    q = sp("install-check", c_install_check); q.add_argument("who", nargs="?"); q.add_argument("--approved-by", required=True); q.add_argument("--target", required=True)
+    sp("doctor", c_doctor, ident=False)
+    q = sp("inbox", c_inbox, "who"); q.add_argument("--peek", action="store_true")
+    q = sp("wait", c_wait); q.add_argument("who", nargs="?")
+    q.add_argument("--until", help="an ask id or checklist: return when it closes")
+    q.add_argument("--timeout", type=float, default=9, help="minutes (default 9, under the 10-min tool limit)")
+    q.add_argument("--interval", type=float, default=5)
+    q = sp("post", c_post, "sender", "to")
+    for k in KINDS: q.add_argument(f"--{k}", action=Item, dest=k, default=None)
+    for k in ("re", "topic", "closes", "body", "body-file", "approved-by", "target", "task"): q.add_argument(f"--{k}", default="-" if k == "topic" else None)
+    q.add_argument("--action", choices=ACTIONS, default="merge")
+    q.add_argument("--force", action="store_true", help="post an FYI the no-content rule would refuse")
+    q = sp("handoff", c_handoff, "sender", "to", "summary")
+    for k in ("branch", "commit", "tests", "re", "body", "body-file"): q.add_argument(f"--{k}")
+    q.add_argument("--topic", default="-"); q.add_argument("--force", action="store_true")
+    q = sp("pr", c_pr, "sender", "to", "number"); q.add_argument("state", choices=("ready", "failed", "merged", "open", "closed"))
+    q.add_argument("note", nargs="?", default="")
+    for k in ("re", "closes", "body", "body-file"): q.add_argument(f"--{k}")
+    q.add_argument("--topic", default="-")
+    sp("status", c_status, "who", "text")
+    for name in ("checklist", "task"): sp(name, c_task, "by", "slug", "who", "title")
+    q = sp("done", c_done, "who", "slug"); q.add_argument("note", nargs="?", default="")
+    q.add_argument("--commit"); q.add_argument("--tests")
+    for name in ("checklists", "tasks"):
+        q = sp(name, c_tasks, ident=False); q.add_argument("--all", action="store_true", default=False)
+    sp("menu", lambda a: print(tasks_menu()), ident=False)
+    q = sp("claim", c_claim, "who", "slug"); q.add_argument("paths", nargs="*")
+    q.add_argument("--repo", default=""); q.add_argument("--note", default="")
+    sp("release", c_release, "who", "slug")
+    q = sp("align", c_align, ident=False); q.add_argument("who", nargs="*")
+    sp("who", c_who, ident=False); sp("open", c_open, ident=False); sp("render", render, ident=False)
+    q = sp("console", c_console, ident=False); q.add_argument("--last", type=int, default=15); q.add_argument("--interval", type=float, default=2)
+    a = p.parse_args()
+    global RUN_ID
+    if getattr(a, "session_id", None): RUN_ID = a.session_id
+    if getattr(a, "session_kind", None): os.environ["AGENTBUS_SESSION"] = a.session_kind
+    if not hasattr(a, "items"): a.items = None
+    a.f(a)
+
+if __name__ == "__main__":
+    main()
