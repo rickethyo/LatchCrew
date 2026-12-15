@@ -18,6 +18,9 @@ UI_DIR = ROOT / "ui"
 INDEX_HTML = UI_DIR / "index.html"
 APP_JS = UI_DIR / "app.js"
 STYLE_CSS = UI_DIR / "style.css"
+SETUP_HTML = UI_DIR / "setup.html"
+SETUP_JS = UI_DIR / "setup.js"
+SETUP_CSS = UI_DIR / "setup.css"
 
 
 NODE_HARNESS = r"""
@@ -480,6 +483,18 @@ function assert(cond, msg) {
   assert(feedHtml.includes("Not taken yet"), "reply receipts/pending-take badges preserved");
   assert(feedHtml.includes('data-thread-reply="R5"'), "inline Reply in thread button must be present");
 
+  // 10. Theme switcher supports Obsidian (Fluent 2 Dark), Mica Light, and XP Luna
+  const themeSel = document.getElementById("theme-select");
+  themeSel.value = "light";
+  themeSel.dispatch("change");
+  assert(document.documentElement.dataset.theme === "light", "theme-select must apply Mica Light theme");
+  themeSel.value = "xp";
+  themeSel.dispatch("change");
+  assert(document.documentElement.dataset.theme === "xp", "theme-select must apply XP Luna theme");
+  themeSel.value = "obsidian";
+  themeSel.dispatch("change");
+  assert(document.documentElement.dataset.theme === "obsidian", "theme-select must restore Obsidian theme");
+
   console.log("ALL_UPDATER_UI_ASSERTIONS_PASSED");
 })().catch((err) => {
   console.error(err && err.stack ? err.stack : String(err));
@@ -521,9 +536,13 @@ class UpdaterUITests(unittest.TestCase):
         for el_id in required_ids:
             self.assertIn(f'id="{el_id}"', html, f"missing #{el_id} in index.html")
 
-        # Existing Obsidian + XP Luna theme options and XP overrides for updater UI
-        self.assertIn('value="obsidian"', html)
-        self.assertIn('value="xp"', html)
+        # Existing Obsidian + Mica Light + XP Luna theme options and overrides
+        setup_html = SETUP_HTML.read_text(encoding="utf-8")
+        setup_css = SETUP_CSS.read_text(encoding="utf-8")
+        for doc in (html, setup_html):
+            self.assertIn('value="obsidian"', doc)
+            self.assertIn('value="light"', doc)
+            self.assertIn('value="xp"', doc)
         for sel in (
             'html[data-theme="xp"] .update-banner',
             'html[data-theme="xp"] .btn-updates.has-update',
@@ -531,8 +550,21 @@ class UpdaterUITests(unittest.TestCase):
             'html[data-theme="xp"] .upd-confirm-banner',
             'html[data-theme="xp"] .thread-toggle-btn',
             'html[data-theme="xp"] .thread-reply-box',
+            'html[data-theme="light"] .topbar',
+            'html[data-theme="light"] .msg-card',
+            'html[data-theme="light"] .modal-surface',
+            'html[data-theme="light"] .update-banner',
+            'html[data-theme="light"] .thread-reply-box',
+            'html[data-theme="light"] .perm-agent-card',
         ):
-            self.assertIn(sel, css, f"missing XP Luna override: {sel}")
+            self.assertIn(sel, css, f"missing theme override in style.css: {sel}")
+        for sel in (
+            'html[data-theme="light"] .step-pill.active',
+            'html[data-theme="light"] .agent-setup-card',
+            'html[data-theme="light"] .setup-footer',
+            'html[data-theme="xp"] .agent-setup-card',
+        ):
+            self.assertIn(sel, setup_css, f"missing theme override in setup.css: {sel}")
 
         # Never request silent install from frontend, and never pre-tick thread close checkboxes
         self.assertNotRegex(js, r"silent\s*:\s*true")
@@ -544,8 +576,9 @@ class UpdaterUITests(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node not installed")
-        syn = subprocess.run([node, "--check", str(APP_JS)], capture_output=True, text=True)
-        self.assertEqual(syn.returncode, 0, syn.stderr)
+        for script in (APP_JS, SETUP_JS):
+            syn = subprocess.run([node, "--check", str(script)], capture_output=True, text=True)
+            self.assertEqual(syn.returncode, 0, f"{script.name}: {syn.stderr}")
 
         res = subprocess.run(
             [node, "-e", NODE_HARNESS, str(APP_JS), str(INDEX_HTML)],
