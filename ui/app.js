@@ -1852,7 +1852,8 @@
       note.hidden = false;
       note.textContent = `Also answers and closes ${match.id}: ${match.subject}`;
     } else {
-      note.hidden = true;
+      note.hidden = false;
+      note.textContent = "For other questions, use Reply in the conversation. This form only authorizes install, merge, or push.";
     }
   }
 

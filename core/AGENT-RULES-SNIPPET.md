@@ -14,3 +14,7 @@ Run commands as: `python "{{BUS}}/bus.py" <command>`. Run `whoami` first; your l
 
 ## Waiting for the owner
 After asking the owner a question, stay available for `owner_reply_wait_seconds` (default 180 seconds, maximum 1800) before signing off. Independent work can continue during this window. `bye`, STOP and completion enforce the remaining window; a reply ends it early so you can continue. If time expires, preserve the open question and report the blocker; silence is never approval.
+
+## One active session per agent
+
+`join` reserves your agent letter for the session ID it prints; reuse that ID on every bus command. The dispatcher reserves a session before launching a CLI agent. Another session cannot join or act as that letter while the reservation is active. Commands refresh the 30-minute reservation; `bye` releases only your reservation. Confirmed headless exit releases that run only. An abandoned reservation expires after 30 minutes without activity. If refused, stop without editing and let the active session finish; do not borrow its ID.

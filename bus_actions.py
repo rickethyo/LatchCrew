@@ -8,7 +8,7 @@ import bus
 AGENTS = "ASG"
 EXPIRY = (("1 hour", 1), ("8 hours", 8), ("24 hours", 24))   # the core refuses more than agents.json approval_hours (24)
 DEFAULT_EXPIRY_H = 24
-APPROVAL_WORDS = re.compile(r"\bapprov|\bmerge|\bpush|\binstall", re.I)
+APPROVAL_WORDS = re.compile(r"\b(?:merge|push|install)\b", re.I)
 
 def is_chain(line):
     """True for 'a ; b' and 'a && b'. Chains always go through bus.run_line, command by command."""
