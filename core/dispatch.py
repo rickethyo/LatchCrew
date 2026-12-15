@@ -28,6 +28,7 @@ def pending_for(letter, msgs):
 def live(letter, minutes, ended=None):
     """True if an interactive session touched the bus recently (any bus command or `wait` does).
     Activity from our own headless run (before it ended) doesn't count."""
+    if bus.active_session(letter): return True
     if os.path.exists(os.path.join(bus.D["state"], f"{letter}.offline")): return False   # ran `bus.py bye`
     seen = bus.rd(os.path.join(bus.D["state"], f"{letter}.seen")).strip()
     if not seen: return False
@@ -63,6 +64,8 @@ def wake_reason(letter, minutes, ended=None):
     return f"seen {int(age // 60)}m{int(age % 60):02d}s ago{own}, window {minutes:g}m, offline marker {'yes' if off else 'no'}"
 
 def launch(letter, ids, acfg, also=(), why=""):
+    run_id = uuid.uuid4().hex
+    bus.reserve_session(letter, run_id, "cli")
     cmd = [c.replace("{prompt}", prompt_for(letter, ids, acfg, also)) for c in acfg["cmd"]]
     exe = shutil.which(cmd[0]) or cmd[0]
     path = os.path.join(bus.D["state"], f"{letter}.run.log")
@@ -70,8 +73,10 @@ def launch(letter, ids, acfg, also=(), why=""):
     out = open(path, "a", encoding="utf-8")
     out.write(f"\n===== {bus.now()} start for {', '.join(ids)} =====\n"); out.flush()
     try: p = subprocess.Popen([exe] + cmd[1:], cwd=acfg.get("cwd") or None, stdout=out, stderr=subprocess.STDOUT,
-                              stdin=subprocess.DEVNULL, env=dict(os.environ, AGENTBUS_SESSION="cli", AGENTBUS_AGENT=letter, AGENTBUS_RUN_ID=uuid.uuid4().hex))
-    except OSError: out.close(); raise
+                              stdin=subprocess.DEVNULL, env=dict(os.environ, AGENTBUS_SESSION="cli", AGENTBUS_AGENT=letter, AGENTBUS_RUN_ID=run_id))
+    except OSError:
+        out.close(); bus.release_session(letter, run_id); raise
+    bus.reserve_session(letter, run_id, "cli", p.pid)
     bus.set_status(letter, f"started by dispatcher for {', '.join(ids)}", "cli")
     log(f"started {bus.NAMES[letter]} (pid {p.pid}) for {', '.join(ids)}" + (f" [{why}]" if why else ""))
     return p, out, start
@@ -210,10 +215,11 @@ def main():
                 if p.poll() is None and time.time() - t0 > limit:
                     kill_tree(p); killed = True; log(f"{bus.NAMES[letter]} hit {limit // 60} min limit; killed")
                 if p.poll() is not None:
+                    bus.release_session(letter, pid=p.pid)
                     out.close(); del running[letter]; ended[letter] = time.time()
                     log(f"{bus.NAMES[letter]} exited ({p.returncode})")
                     if after_run(letter, start, 0 if killed else p.returncode): tried.pop(letter, None)   # a refused run isn't an attempt
-                    else: bus.set_status(letter, "idle (headless run ended)", "cli")
+                    elif not bus.active_session(letter): bus.set_status(letter, "idle (headless run ended)", "cli")
                 continue
             if paused or not acfg.get("enabled", True): continue
             if paused_agent(letter): continue
@@ -245,7 +251,7 @@ def main():
             also = [m.id for m in bus.unread(letter, msgs) if m.frm == bus.OWNER and m.id not in ids]   # always read the owner's
             why = wake_reason(letter, live_min, ended.get(letter))
             try: p, out, start = launch(letter, [m.id for m in need], acfg, also, why)
-            except OSError as e:
+            except (OSError, SystemExit) as e:
                 blocked(letter, [f"could not start its command: {e}"]); next_check[letter] = time.time() + 600; continue
             running[letter] = (p, out, time.time(), start); starts[letter] = recent + [time.time()]
             first_seen.pop(letter, None)

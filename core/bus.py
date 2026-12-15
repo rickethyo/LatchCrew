@@ -112,6 +112,7 @@ def identify(x, as_=None):
             sys.exit(f"{os.getcwd()} belongs to no agent. Run from your own folder, or, if you really are {NAMES[x]} "
                      f"working from elsewhere (e.g. the Claude project chat), add --as {x}. Check with: bus.py whoami")
         REMOTE = True
+    guard_session(x)
     return x
 
 def me(a, attr="who"):
@@ -132,6 +133,46 @@ def session():
 def set_status(letter, text, kind=None):
     wr(os.path.join(D["state"], f"{letter}.status"), f"{now()} | {f'[{kind}] ' if kind else ''}{text}\n")
     wr(os.path.join(D["state"], f"{letter}.posted"), str(time.time()))
+SESSION_LEASE_SECONDS = 1800
+
+
+def active_session(letter):
+    """A per-agent reservation, independent of shared presence/offline markers."""
+    try:
+        record = json.loads(rd(os.path.join(D["state"], f"{letter}.session.json"), "{}"))
+        if record.get("id") and float(record.get("expires", 0)) > time.time(): return record
+    except (ValueError, TypeError, AttributeError): pass
+    return None
+
+
+def reserve_session(letter, run_id=None, kind=None, pid=None):
+    run_id = run_id or RUN_ID
+    with file_lock(f"session-{letter}"):
+        current = active_session(letter)
+        if current and current["id"] != run_id:
+            raise SystemExit(f"{NAMES[letter]} already has active {current.get('kind', 'agent')} session {current['id']}. "
+                             "Do not edit or start another run; wait for that session to sign off or its reservation to expire.")
+        record = {"id": run_id, "kind": kind or session(), "expires": time.time() + SESSION_LEASE_SECONDS,
+                  "pid": pid if pid is not None else (current or {}).get("pid")}
+        wr(os.path.join(D["state"], f"{letter}.session.json"), json.dumps(record) + "\n")
+    return record
+
+
+def guard_session(letter):
+    if letter in "ASG" and active_session(letter): reserve_session(letter)
+
+
+def release_session(letter, run_id=None, pid=None):
+    with file_lock(f"session-{letter}"):
+        current = active_session(letter)
+        if not current: return
+        if pid is not None:
+            if current.get("pid") != pid: return
+        elif current["id"] != (run_id or RUN_ID):
+            raise SystemExit("Cannot sign off another session")
+        os.remove(os.path.join(D["state"], f"{letter}.session.json"))
+
+
 def touch(letter):  # presence: last time this party used the bus
     wr(os.path.join(D["state"], f"{letter}.seen"), now() + "\n")
     try: os.remove(os.path.join(D["state"], f"{letter}.offline"))
@@ -640,7 +681,7 @@ def git_out(cwd, *args, timeout=20):
 
 def c_join(a):
     print(f"Run session: {RUN_ID} (reuse --session-id or AGENTBUS_RUN_ID across commands)")
-    x = identify(L(a.who), a.as_); touch(x)
+    x = identify(L(a.who), a.as_); reserve_session(x); touch(x)
     print(card())
     c_who(a)
     print(f"\nYou are {NAMES[x]} ({x}, {TOOLS[x]}), session {session()}. Unread for you: {len(unread(x))}. Next: bus.py inbox {x}")
@@ -738,6 +779,7 @@ def c_bye(a):
     touch(x)
     wr(os.path.join(D["state"], f"{x}.offline"), now() + "\n")
     if x in "ASG": finish(x, "bye")
+    release_session(x)
     print(f"{NAMES[x]} signed off")
 
 
