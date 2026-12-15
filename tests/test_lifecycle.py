@@ -16,7 +16,7 @@ from lifecycle import DispatcherController, SingleInstance
 class LifecycleTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="busdesk-lifecycle-")
-        self.bus = Path(self.tmp.name)
+        self.bus = Path(self.tmp.name).resolve()   # a CI temp folder can be a short 8.3 path
         for name in ("bus.py", "party_names.py", "receipt_store.py", "dispatch.py", "doctor.py", "align.py", "limits.py"):
             shutil.copy2(ROOT / "core" / name, self.bus / name)
         for name in ("msgs", "state", "claims", "tasks"): (self.bus / name).mkdir()
