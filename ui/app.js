@@ -1168,7 +1168,7 @@
         <div class="needs-copy">
           <div class="needs-text">
             <span style="color:${n.color};font-weight:700">${n.icon} ${esc(n.frm)}</span>
-            <span style="color:#94A3B8;font-family:var(--font-mono);font-size:11px"> ${esc(n.id)}</span> · ${esc(n.text)}
+            <span style="color:var(--text-muted);font-family:var(--font-mono);font-size:11px"> ${esc(n.id)}</span> · ${esc(n.text)}
           </div>
           <div class="needs-hint">${esc(n.hint)}</div>
         </div>
@@ -1696,11 +1696,11 @@
     const items = [];
     for (const c of snap.checklists) {
       const members = c.members.map((m) =>
-        `<span style="color:${m.done ? "#4ADE80" : "#CBD5E1"}">${esc(m.name)} ${m.done ? "✓" : "…"}</span>`
+        `<span style="color:${m.done ? "var(--ok-mint)" : "var(--text-body)"}">${esc(m.name)} ${m.done ? "✓" : "…"}</span>`
       ).join(" · ");
       items.push(`
         <div class="list-row" data-key="${esc(c.key)}">
-          <div style="font-weight:700;color:#F1F5F9;margin-bottom:3px">Checklist: ${esc(c.slug)}</div>
+          <div style="font-weight:700;color:var(--text-primary);margin-bottom:3px">Checklist: ${esc(c.slug)}</div>
           <div style="font-size:12px">${members}</div>
         </div>
       `);
@@ -1708,8 +1708,8 @@
     for (const cl of snap.claims) {
       items.push(`
         <div class="list-row static">
-          <div style="font-weight:700;color:#38BDF8;font-size:12px">Claim: ${esc(cl.slug)} <span style="color:#94A3B8;font-weight:500">(${esc(cl.owner)}${cl.repo ? " · " + esc(cl.repo) : ""})</span></div>
-          <div style="font-family:var(--font-mono);font-size:11px;color:#CBD5E1;margin-top:2px">${esc(cl.paths.join(", "))}</div>
+          <div style="font-weight:700;color:var(--focus-blue);font-size:12px">Claim: ${esc(cl.slug)} <span style="color:var(--text-muted);font-weight:500">(${esc(cl.owner)}${cl.repo ? " · " + esc(cl.repo) : ""})</span></div>
+          <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-body);margin-top:2px">${esc(cl.paths.join(", "))}</div>
         </div>
       `);
     }
@@ -1724,7 +1724,7 @@
         <div class="task-row">
           <span class="task-num">${String(t.n).padStart(2, "0")}</span>
           <span class="task-name">${esc(t.name)}</span>
-          <span style="margin-left:auto;font-family:var(--font-mono);font-size:10.5px;color:#94A3B8">${esc(t.usage)}</span>
+          <span style="margin-left:auto;font-family:var(--font-mono);font-size:10.5px;color:var(--text-muted)">${esc(t.usage)}</span>
         </div>
         <div class="task-help">${esc(t.help)}</div>
       </div>
@@ -1775,7 +1775,7 @@
       histEl.innerHTML = `<div class="empty-state">No message history for this item.</div>`;
     }
 
-    $("detail-need").innerHTML = `<strong>Who must act:</strong> ${esc(d.who)}<br><span style="color:#CBD5E1">${esc(d.why)}</span>`;
+    $("detail-need").innerHTML = `<strong>Who must act:</strong> ${esc(d.who)}<br><span style="color:var(--text-body)">${esc(d.why)}</span>`;
 
     const dlog = $("detail-dlog");
     if (d.dispatchLog && d.dispatchLog.length) {
@@ -2411,13 +2411,14 @@
   }
 
   function applyTheme(theme, notify) {
-    const valid = theme === "xp" ? "xp" : "obsidian";
+    const valid = (theme === "xp" || theme === "light") ? theme : "obsidian";
     document.documentElement.dataset.theme = valid;
     const sel = $("theme-select");
     if (sel && sel.value !== valid) sel.value = valid;
     try { localStorage.setItem("latchcrew.theme", valid); } catch (_) {}
     if (notify) {
-      showToast(valid === "xp" ? "Theme: Windows XP Luna" : "Theme: Obsidian", false);
+      const label = valid === "xp" ? "Windows XP Luna" : (valid === "light" ? "Mica Light" : "Obsidian");
+      showToast(`Theme: ${label}`, false);
     }
   }
 

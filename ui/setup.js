@@ -115,12 +115,15 @@
   }
 
   function applyTheme(theme, notify) {
-    const valid = theme === "xp" ? "xp" : "obsidian";
+    const valid = (theme === "xp" || theme === "light") ? theme : "obsidian";
     document.documentElement.dataset.theme = valid;
     const sel = $("theme-select");
     if (sel && sel.value !== valid) sel.value = valid;
     try { localStorage.setItem("latchcrew.theme", valid); } catch (_) {}
-    if (notify) showToast(valid === "xp" ? "Theme: Windows XP Luna" : "Theme: Obsidian", false);
+    if (notify) {
+      const label = valid === "xp" ? "Windows XP Luna" : (valid === "light" ? "Mica Light" : "Obsidian");
+      showToast(`Theme: ${label}`, false);
+    }
   }
 
   function initTheme() {
