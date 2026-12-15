@@ -114,24 +114,36 @@
     state.toastTimer = setTimeout(() => { t.hidden = true; }, 4500);
   }
 
+  const VALID_THEMES = new Set(["mardi_gras", "christmas", "obsidian", "light", "xp"]);
+  const THEME_LABELS = {
+    mardi_gras: "TurnHub Mardi Gras",
+    christmas: "TurnHub Christmas",
+    obsidian: "TurnHub Graphite Dark",
+    light: "Mica Light",
+    xp: "Windows XP Luna",
+  };
+
   function applyTheme(theme, notify) {
-    const valid = (theme === "xp" || theme === "light") ? theme : "obsidian";
+    const valid = VALID_THEMES.has(theme) ? theme : "mardi_gras";
     document.documentElement.dataset.theme = valid;
     const sel = $("theme-select");
     if (sel && sel.value !== valid) sel.value = valid;
     try { localStorage.setItem("latchcrew.theme", valid); } catch (_) {}
+    if (window.TurnHubAmbient && typeof window.TurnHubAmbient.setTheme === "function") {
+      window.TurnHubAmbient.setTheme(valid);
+    }
     if (notify) {
-      const label = valid === "xp" ? "Windows XP Luna" : (valid === "light" ? "Mica Light" : "Obsidian");
+      const label = THEME_LABELS[valid] || valid;
       showToast(`Theme: ${label}`, false);
     }
   }
 
   function initTheme() {
-    let saved = "obsidian";
+    let saved = "mardi_gras";
     if (window.__STATIC_THEME__) {
       saved = window.__STATIC_THEME__;
     } else {
-      try { saved = localStorage.getItem("latchcrew.theme") || localStorage.getItem("agentbus.theme") || "obsidian"; } catch (_) {}
+      try { saved = localStorage.getItem("latchcrew.theme") || localStorage.getItem("agentbus.theme") || "mardi_gras"; } catch (_) {}
     }
     applyTheme(saved, false);
   }

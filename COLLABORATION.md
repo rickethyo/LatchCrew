@@ -6,3 +6,7 @@
 
 - Duplicate-run follow-up: Codex owns per-agent session reservations in bus/dispatcher, expiry, owner-only release and concurrent-start regression coverage. Reservation refreshes on agent commands and defaults to 30 minutes.
 - Guard validation: six focused concurrency/lifecycle tests passed; full source suite passed 132 active tests (3 frozen packaging skips). Frozen package rebuild not run for this core-only follow-up.
+
+- Owner: Gemini; branch `gemini/turnhub-themes`; baseline `9278682`.
+- Scope: apply the TurnHub Mardi Gras, Christmas, and Graphite app visual language (tokens, ambient canvas, draped header bead/light strands, masquerade/holly/crest emblems, frosted shimmer cards, precision corner ticks, and eyebrow section rules) across LatchCrew console and setup UI.
+- Validation: `tests/test_updater_ui.py` passed (Node syntax check on `turnhub-ambient.js`, `app.js`, `setup.js` + theme/markup assertions), canvas draw smoke-test passed across all 5 themes, and full source suite passed 132 active tests (3 frozen packaging skips). Frozen package and installer rebuild not run.

@@ -1,57 +1,66 @@
-/* LatchCrew Desktop — Windows 11 Fluent 2 (Obsidian Dark & Mica Light) + Windows XP Luna
- * Layered Mica Alt surfaces, 1px top-lit hairlines, Windows 11 system accent,
- * Acrylic overlays, and WCAG 2.1 AA/AAA verified typography & contrast.
+/* LatchCrew Desktop — TurnHub Visual Language (Mardi Gras, Christmas & Graphite Dark)
+ * + Windows 11 Mica Light + Windows XP Luna
+ * Shared TurnHub design tokens, frosted ambient surfaces, precision corner reticles,
+ * festive draped header strands, and WCAG AA/AAA verified typography & contrast.
  */
 
 :root {
-  --canvas: #1C1C1C;
-  --surface: #252525;
-  --surface-hover: #2C2C2C;
-  --panel: #2B2B2B;
-  --panel-strong: #333333;
-  --well: #191919;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.14);
-  --border-top: rgba(255, 255, 255, 0.11);
-  --input-bg: rgba(255, 255, 255, 0.055);
-  --input-bottom: rgba(255, 255, 255, 0.42);
-  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --canvas: #0B0D13;
+  --surface: rgba(21, 24, 33, 0.89);
+  --surface-solid: #151821;
+  --surface-hover: rgba(29, 33, 43, 0.94);
+  --panel: rgba(29, 33, 43, 0.88);
+  --panel-strong: #292E3A;
+  --well: rgba(11, 13, 19, 0.78);
+  --border: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --border-top: rgba(246, 187, 74, 0.22);
+  --input-bg: rgba(255, 255, 255, 0.065);
+  --input-bottom: rgba(255, 255, 255, 0.34);
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --card-top-sheen: linear-gradient(90deg, transparent, rgba(246, 187, 74, 0.56), rgba(61, 219, 177, 0.46), transparent);
+  --card-top-wash: linear-gradient(180deg, rgba(246, 187, 74, 0.06) 0%, transparent 38%);
+  --eyebrow-rule: linear-gradient(90deg, rgba(246, 187, 74, 0.55), rgba(61, 219, 177, 0.30), transparent);
+  --tick-color: rgba(246, 187, 74, 0.34);
 
-  --text-primary: #F3F3F3;
-  --text-body: #CECECE;
-  --text-muted: #9E9E9E;
+  --text-primary: #F4F6FA;
+  --text-body: #C8D0DF;
+  --text-muted: #8C95A6;
 
-  --accent: #60CDFF;
-  --accent-hover: #74D4FF;
-  --accent-pressed: #4CC2FF;
-  --accent-on: #000000;
-  --accent-subtle: rgba(96, 205, 255, 0.12);
-  --accent-border: rgba(96, 205, 255, 0.36);
+  --accent: #F6BB4A;
+  --accent-hover: #FFD072;
+  --accent-pressed: #E0A53A;
+  --accent-on: #1B1303;
+  --accent-subtle: rgba(246, 187, 74, 0.15);
+  --accent-border: rgba(246, 187, 74, 0.42);
+  --turn-active: #3DDBB1;
+  --turn-on: #03231A;
+  --turn-subtle: rgba(61, 219, 177, 0.16);
 
   /* Semantic aliases retained for downstream sheets */
-  --brand-violet: #60CDFF;
-  --brand-indigo: #4CC2FF;
-  --focus-blue: #60CDFF;
-  --ok-green: #6CCB5F;
-  --ok-mint: #6CCB5F;
-  --warn-amber: #F59E0B;
-  --warn-gold: #FCE100;
-  --err-red: #E81123;
-  --err-soft: #FF99A4;
+  --brand-violet: #F6BB4A;
+  --brand-indigo: #3DDBB1;
+  --focus-blue: #8CBBFF;
+  --ok-green: #45D98A;
+  --ok-mint: #3DDBB1;
+  --warn-amber: #FFA24C;
+  --warn-gold: #F6BB4A;
+  --err-red: #FF6B66;
+  --err-soft: #FF9996;
 
-  --party-a: #F59E0B;
-  --party-s: #60CDFF;
+  --party-a: #F6BB4A;
+  --party-s: #72AEFF;
   --party-g: #C084FC;
-  --party-r: #6CCB5F;
-  --party-d: #9E9E9E;
+  --party-r: #45D98A;
+  --party-d: #8C95A6;
 
-  --radius-xl: 10px;
-  --radius-lg: 8px;
-  --radius-md: 6px;
-  --radius-sm: 4px;
+  --radius-xl: 18px;
+  --radius-lg: 14px;
+  --radius-md: 10px;
+  --radius-sm: 7px;
   --radius-pill: 999px;
 
-  --font-sans: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
 }
 
@@ -65,15 +74,24 @@ html, body {
   height: 100%;
   overflow: hidden;
   color-scheme: dark;
-  background:
-    radial-gradient(ellipse 65% 42% at 14% 0%, rgba(96, 205, 255, 0.055), transparent 72%),
-    radial-gradient(ellipse 48% 36% at 88% 4%, rgba(255, 255, 255, 0.025), transparent 70%),
-    var(--canvas);
+  background: var(--canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: 13.5px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
+}
+
+.turnhub-ambient-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 0;
+}
+.turnhub-ambient-canvas[hidden] {
+  display: none;
 }
 
 ::-webkit-scrollbar {
@@ -93,22 +111,41 @@ html, body {
 
 /* ---- Shell Layout ---- */
 .app-shell {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   height: 100vh;
 }
 
-/* ---- Top Command Header (Fluent 2 CommandBar) ---- */
+/* ---- Top Command Header (TurnHub BrandBar) ---- */
 .topbar {
+  position: relative;
+  z-index: 20;
+  overflow: visible;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 8px 18px;
-  background: rgba(28, 28, 28, 0.86);
+  padding: 9px 18px;
+  background: linear-gradient(180deg, rgba(11, 13, 19, 0.84) 0%, rgba(21, 24, 33, 0.62) 72%, rgba(21, 24, 33, 0.28) 100%);
   border-bottom: 1px solid var(--border);
-  backdrop-filter: blur(24px) saturate(130%);
+  backdrop-filter: blur(20px) saturate(135%);
   flex-shrink: 0;
+}
+
+.turnhub-strand-canvas {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  width: 100%;
+  height: 22px;
+  pointer-events: none;
+  z-index: 25;
+}
+.turnhub-strand-canvas[hidden] {
+  display: none;
 }
 
 .brand {
@@ -120,22 +157,45 @@ html, body {
 
 .brand-emblem {
   position: relative;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: linear-gradient(155deg, #2D2D2D, #222222);
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(246, 187, 74, 0.24) 0%, rgba(61, 219, 177, 0.10) 56%, transparent 74%);
   display: grid;
   place-items: center;
-  border: 1px solid rgba(96, 205, 255, 0.38);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(246, 187, 74, 0.28);
+  box-shadow: 0 0 18px rgba(246, 187, 74, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.10);
   flex-shrink: 0;
 }
 
+.brand-crest-canvas {
+  width: 28px;
+  height: 28px;
+  display: block;
+  position: relative;
+  z-index: 2;
+}
+.brand-crest-canvas[hidden] {
+  display: none;
+}
+
 .emblem-gem {
+  display: none;
   font-size: 15px;
   background: linear-gradient(135deg, #60CDFF 0%, #99EBFF 55%, #6CCB5F 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
+}
+
+.turnhub-header-emblem {
+  width: 76px;
+  height: 34px;
+  flex-shrink: 0;
+  pointer-events: none;
+  margin-left: 2px;
+}
+.turnhub-header-emblem[hidden] {
+  display: none;
 }
 
 .brand-copy {
@@ -151,10 +211,12 @@ html, body {
 }
 
 .brand-name {
-  font-size: 15.5px;
-  font-weight: 600;
-  letter-spacing: -0.012em;
-  color: var(--text-primary);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  background: linear-gradient(90deg, #F4F6FA 0%, #F6BB4A 52%, #F4F6FA 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
 .version-chip {
@@ -376,7 +438,7 @@ html, body {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(380px, 1fr);
   gap: 12px;
-  padding: 12px 18px 10px 18px;
+  padding: 18px 18px 10px 18px;
 }
 
 /* ---- Left Feed Column ---- */
@@ -388,14 +450,20 @@ html, body {
 }
 
 .filter-bar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 8px 10px;
-  background: var(--surface);
+  padding: 9px 12px;
+  background-color: var(--surface);
+  background-image: var(--card-top-sheen), var(--card-top-wash);
+  background-size: 100% 2px, 100% 100%;
+  background-position: 0 0, 0 0;
+  background-repeat: no-repeat;
+  backdrop-filter: blur(14px);
   border: 1px solid var(--border);
-  box-shadow: var(--card-highlight);
+  box-shadow: var(--card-highlight), 0 6px 22px rgba(0, 0, 0, 0.24);
   border-radius: var(--radius-lg);
 }
 
@@ -531,16 +599,21 @@ html, body {
   outline: none;
 }
 
-/* ---- Message Cards (Fluent 2 Layered Card + Inset 3px Accent Pill) ---- */
+/* ---- Message Cards (TurnHub Frosted Card + Top Shimmer + Inset 3px Accent Pill) ---- */
 .msg-card {
   position: relative;
-  background: var(--surface);
+  background-color: var(--surface);
+  background-image: var(--card-top-sheen), var(--card-top-wash);
+  background-size: 100% 2px, 100% 100%;
+  background-position: 0 0, 0 0;
+  background-repeat: no-repeat;
+  backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 11px 15px 11px 18px;
-  box-shadow: var(--card-highlight);
+  padding: 12px 15px 12px 18px;
+  box-shadow: var(--card-highlight), 0 4px 16px rgba(0, 0, 0, 0.22);
   cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, transform 120ms ease;
 }
 
 .msg-card::before {
@@ -740,26 +813,63 @@ html, body {
 }
 
 .panel-block {
-  background: var(--surface);
+  position: relative;
+  background-color: var(--surface);
+  background-image: var(--card-top-sheen), var(--card-top-wash);
+  background-size: 100% 2px, 100% 100%;
+  background-position: 0 0, 0 0;
+  background-repeat: no-repeat;
+  backdrop-filter: blur(14px);
   border: 1px solid var(--border);
-  box-shadow: var(--card-highlight);
+  box-shadow: var(--card-highlight), 0 6px 22px rgba(0, 0, 0, 0.26);
   border-radius: var(--radius-lg);
-  padding: 10px 12px;
+  padding: 12px 14px;
+}
+
+/* TurnHub precision horology corner calibration ticks (Brass.kt drawSignatureCornerTicks) */
+.panel-block::after,
+.modal-surface::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  pointer-events: none;
+  z-index: 2;
+  background:
+    linear-gradient(var(--tick-color), var(--tick-color)) 0 0 / 7px 1.25px no-repeat,
+    linear-gradient(var(--tick-color), var(--tick-color)) 0 0 / 1.25px 7px no-repeat,
+    linear-gradient(var(--tick-color), var(--tick-color)) 100% 0 / 7px 1.25px no-repeat,
+    linear-gradient(var(--tick-color), var(--tick-color)) 100% 0 / 1.25px 7px no-repeat,
+    linear-gradient(var(--tick-color), var(--tick-color)) 0 100% / 7px 1.25px no-repeat,
+    linear-gradient(var(--tick-color), var(--tick-color)) 0 100% / 1.25px 7px no-repeat,
+    linear-gradient(var(--tick-color), var(--tick-color)) 100% 100% / 7px 1.25px no-repeat,
+    linear-gradient(var(--tick-color), var(--tick-color)) 100% 100% / 1.25px 7px no-repeat;
 }
 
 .section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8px;
+  gap: 10px;
+  margin-bottom: 9px;
 }
 
 .section-title {
-  font-size: 11.5px;
-  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.055em;
-  color: var(--text-muted);
+  letter-spacing: 0.12em;
+  color: var(--accent);
+}
+.section-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--eyebrow-rule);
 }
 
 .section-meta {
@@ -1149,10 +1259,10 @@ html, body {
 /* ---- Bottom Floating Composer ---- */
 .composer-dock {
   flex-shrink: 0;
-  padding: 8px 18px 12px 18px;
-  background: rgba(28, 28, 28, 0.9);
+  padding: 9px 18px 12px 18px;
+  background: linear-gradient(180deg, rgba(21, 24, 33, 0.56) 0%, rgba(11, 13, 19, 0.90) 100%);
   border-top: 1px solid var(--border);
-  backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px) saturate(130%);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1235,13 +1345,18 @@ html, body {
 .modal-backdrop[hidden] { display: none; }
 
 .modal-surface {
+  position: relative;
   width: min(680px, 94vw);
   max-height: 86vh;
-  background: rgba(38, 38, 38, 0.88);
+  background-color: rgba(21, 24, 33, 0.94);
+  background-image: var(--card-top-sheen), var(--card-top-wash);
+  background-size: 100% 2px, 100% 100%;
+  background-position: 0 0, 0 0;
+  background-repeat: no-repeat;
   backdrop-filter: blur(28px) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1458,7 +1573,8 @@ html, body {
     gap: 10px;
     padding: 8px 12px;
   }
-  .brand-sub {
+  .brand-sub,
+  .turnhub-header-emblem {
     display: none;
   }
   .status-cluster {
@@ -1590,6 +1706,9 @@ html[data-theme="xp"] .topbar {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 2px 6px rgba(0, 36, 125, 0.35);
 }
 html[data-theme="xp"] .brand-emblem {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
   background: linear-gradient(180deg, #52C234 0%, #2B8214 100%);
   border: 1.5px solid #FFFFFF;
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.6), 0 1px 4px rgba(0,0,0,0.35);
@@ -1598,12 +1717,31 @@ html[data-theme="xp"] .emblem-ring {
   border-color: rgba(255, 255, 255, 0.65);
 }
 html[data-theme="xp"] .emblem-gem {
+  display: inline;
+  background: none;
+  -webkit-background-clip: initial;
+  -webkit-text-fill-color: #FFFFFF;
   color: #FFFFFF;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 html[data-theme="xp"] .brand-name {
+  background: none;
+  -webkit-background-clip: initial;
+  -webkit-text-fill-color: #FFFFFF;
   color: #FFFFFF;
   text-shadow: 0 1px 2px rgba(0, 24, 90, 0.85);
+}
+html[data-theme="xp"] .panel-block::after,
+html[data-theme="xp"] .modal-surface::after,
+html[data-theme="xp"] .section-title::after {
+  display: none;
+}
+html[data-theme="xp"] .filter-bar,
+html[data-theme="xp"] .panel-block,
+html[data-theme="xp"] .msg-card,
+html[data-theme="xp"] .modal-surface {
+  background-image: none;
+  backdrop-filter: none;
 }
 html[data-theme="xp"] .brand-sub {
   color: #DCEBFF;
@@ -3106,14 +3244,30 @@ html[data-theme="light"] .topbar {
   border-bottom: 1px solid var(--border);
 }
 html[data-theme="light"] .brand-emblem {
-  background: linear-gradient(155deg, #FFFFFF, #EFF5FC);
-  border-color: rgba(0, 103, 192, 0.28);
+  background: radial-gradient(circle, rgba(154, 93, 0, 0.14) 0%, rgba(0, 119, 94, 0.06) 58%, transparent 74%);
+  border-color: rgba(154, 93, 0, 0.28);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+html[data-theme="light"] .brand-name {
+  background: linear-gradient(90deg, #0D1117 0%, #9A5D00 54%, #0D1117 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 html[data-theme="light"] .emblem-gem {
   background: linear-gradient(135deg, #0067C0 0%, #0078D4 55%, #0F7B0F 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
+}
+html[data-theme="light"] .panel-block,
+html[data-theme="light"] .filter-bar {
+  background-color: rgba(255, 255, 255, 0.92);
+  --card-top-sheen: linear-gradient(90deg, transparent, rgba(0, 103, 192, 0.34), rgba(0, 119, 94, 0.28), transparent);
+  --card-top-wash: linear-gradient(180deg, rgba(0, 103, 192, 0.035) 0%, transparent 34%);
+  --tick-color: rgba(0, 103, 192, 0.26);
+  --eyebrow-rule: linear-gradient(90deg, rgba(0, 103, 192, 0.35), transparent);
+}
+html[data-theme="light"] .section-title {
+  color: #4A5260;
 }
 html[data-theme="light"] .version-chip.readonly {
   background: #FFF4CE;
@@ -3637,3 +3791,755 @@ html[data-theme="light"] .upd-confirm-head {
   color: #0F7B0F;
 }
 
+
+/* =====================================================================
+ * TurnHub Mardi Gras Edition (design/tokens.json "mardi_gras")
+ * Royal Purple #130B22 · Surface #1F1336 / #2B1849 / #38205E · Gold #FFD038 · Emerald #34E088
+ * Frosted cards over drifting Carnival confetti, draped bead strand & masquerade emblem.
+ * ===================================================================== */
+html[data-theme="mardi_gras"] {
+  color-scheme: dark;
+  --canvas: #130B22;
+  --surface: rgba(31, 19, 54, 0.90);
+  --surface-solid: #1F1336;
+  --surface-hover: rgba(43, 24, 73, 0.94);
+  --panel: rgba(43, 24, 73, 0.88);
+  --panel-strong: #38205E;
+  --well: rgba(19, 11, 34, 0.80);
+  --border: rgba(255, 208, 56, 0.26);
+  --border-strong: rgba(255, 208, 56, 0.52);
+  --border-top: rgba(255, 208, 56, 0.42);
+  --input-bg: rgba(253, 246, 255, 0.085);
+  --input-bottom: rgba(255, 208, 56, 0.48);
+  --card-highlight: inset 0 1px 0 rgba(255, 208, 56, 0.14);
+  --card-top-sheen: linear-gradient(90deg, rgba(179, 107, 255, 0.85), rgba(255, 208, 56, 0.92), rgba(52, 224, 136, 0.85));
+  --card-top-wash: linear-gradient(180deg, rgba(52, 224, 136, 0.09) 0%, rgba(255, 208, 56, 0.05) 28%, transparent 56%);
+  --eyebrow-rule: linear-gradient(90deg, rgba(52, 224, 136, 0.75), rgba(255, 208, 56, 0.55), rgba(179, 107, 255, 0.45), transparent);
+  --tick-color: rgba(255, 208, 56, 0.40);
+
+  --text-primary: #FDF9F0;
+  --text-body: #E2D6F0;
+  --text-muted: #BAABCF;
+
+  --accent: #FFD038;
+  --accent-hover: #FFE27A;
+  --accent-pressed: #E3B21A;
+  --accent-on: #241700;
+  --accent-subtle: rgba(255, 208, 56, 0.20);
+  --accent-border: rgba(255, 208, 56, 0.50);
+  --turn-active: #34E088;
+  --turn-on: #042415;
+  --turn-subtle: rgba(52, 224, 136, 0.22);
+
+  --brand-violet: #B36BFF;
+  --brand-indigo: #FFD038;
+  --focus-blue: #FFE47A;
+  --ok-green: #52E89B;
+  --ok-mint: #34E088;
+  --warn-amber: #FFB347;
+  --warn-gold: #FFD038;
+  --err-red: #FF7885;
+  --err-soft: #FFA3AC;
+
+  --party-a: #FFD038;
+  --party-s: #8EC8FF;
+  --party-g: #D8A4FF;
+  --party-r: #34E088;
+  --party-d: #BAABCF;
+}
+
+html[data-theme="mardi_gras"],
+html[data-theme="mardi_gras"] body {
+  background: var(--canvas);
+  color: var(--text-primary);
+}
+
+html[data-theme="mardi_gras"] ::-webkit-scrollbar-thumb {
+  background: rgba(255, 208, 56, 0.30);
+}
+html[data-theme="mardi_gras"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 208, 56, 0.50);
+}
+
+/* Mardi Gras BrandBar & Chrome */
+html[data-theme="mardi_gras"] .topbar {
+  background: linear-gradient(180deg, rgba(43, 24, 73, 0.82) 0%, rgba(43, 24, 73, 0.54) 68%, rgba(31, 19, 54, 0.26) 100%);
+  border-bottom: 1px solid rgba(255, 208, 56, 0.30);
+  box-shadow: 0 6px 24px rgba(10, 4, 22, 0.42);
+}
+html[data-theme="mardi_gras"] .brand-emblem {
+  background: radial-gradient(circle, rgba(255, 208, 56, 0.32) 0%, rgba(52, 224, 136, 0.14) 55%, transparent 76%);
+  border-color: rgba(255, 208, 56, 0.48);
+  box-shadow: 0 0 20px rgba(255, 208, 56, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+html[data-theme="mardi_gras"] .brand-name {
+  background: linear-gradient(90deg, #E5C4FF 0%, #FFD038 50%, #34E088 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+html[data-theme="mardi_gras"] .version-chip {
+  background: rgba(52, 224, 136, 0.18);
+  color: #6AF5AC;
+  border-color: rgba(52, 224, 136, 0.44);
+}
+html[data-theme="mardi_gras"] .version-chip.readonly {
+  background: rgba(255, 208, 56, 0.20);
+  color: #FFE680;
+  border-color: rgba(255, 208, 56, 0.50);
+}
+html[data-theme="mardi_gras"] .stat-pill {
+  background: rgba(43, 24, 73, 0.82);
+  color: var(--text-body);
+  border-color: rgba(255, 208, 56, 0.32);
+}
+html[data-theme="mardi_gras"] .stat-running {
+  background: rgba(52, 224, 136, 0.18);
+  color: #6AF5AC;
+  border-color: rgba(52, 224, 136, 0.48);
+}
+html[data-theme="mardi_gras"] .stat-asks.has-items {
+  background: rgba(255, 208, 56, 0.22);
+  color: #FFE680;
+  border-color: rgba(255, 208, 56, 0.54);
+}
+html[data-theme="mardi_gras"] .stat-needs.is-clear {
+  background: rgba(52, 224, 136, 0.16);
+  color: #6AF5AC;
+  border-color: rgba(52, 224, 136, 0.40);
+}
+html[data-theme="mardi_gras"] .stat-needs.has-warn {
+  background: #FFD038;
+  color: #241700;
+  border-color: #FFE680;
+}
+html[data-theme="mardi_gras"] .stat-needs.has-error {
+  background: #FF5D6E;
+  color: #1F0508;
+  border-color: #FFA3AC;
+}
+html[data-theme="mardi_gras"] .stat-disp:hover {
+  background: rgba(56, 32, 94, 0.92);
+  border-color: var(--border-strong);
+}
+
+/* Mardi Gras Buttons, Selects & Inputs */
+html[data-theme="mardi_gras"] .btn-ghost {
+  background: rgba(43, 24, 73, 0.82);
+  color: var(--text-primary);
+  border-color: rgba(255, 208, 56, 0.28);
+  border-top-color: rgba(255, 208, 56, 0.42);
+}
+html[data-theme="mardi_gras"] .btn-ghost:hover {
+  background: rgba(56, 32, 94, 0.94);
+  border-color: var(--border-strong);
+}
+html[data-theme="mardi_gras"] .topbar .btn-ghost {
+  background: rgba(43, 24, 73, 0.48);
+  border-color: rgba(255, 208, 56, 0.22);
+  color: var(--text-primary);
+}
+html[data-theme="mardi_gras"] .topbar .btn-ghost:hover {
+  background: rgba(56, 32, 94, 0.86);
+  border-color: rgba(255, 208, 56, 0.55);
+  color: #FFE680;
+}
+html[data-theme="mardi_gras"] .btn-primary {
+  background: linear-gradient(180deg, #FFE066 0%, #FFD038 55%, #E3B21A 100%);
+  color: #241700;
+  border-color: rgba(255, 232, 138, 0.65);
+  box-shadow: 0 2px 12px rgba(255, 208, 56, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.48);
+}
+html[data-theme="mardi_gras"] .btn-primary:hover {
+  background: linear-gradient(180deg, #FFEA8A 0%, #FFDA57 55%, #ECC028 100%);
+}
+html[data-theme="mardi_gras"] .btn-success {
+  background: linear-gradient(180deg, #52E89B 0%, #34E088 55%, #1FC270 100%);
+  color: #042415;
+  border-color: rgba(138, 255, 194, 0.50);
+  box-shadow: 0 2px 12px rgba(52, 224, 136, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+html[data-theme="mardi_gras"] .btn-success:hover {
+  background: linear-gradient(180deg, #74F2B1 0%, #4CE899 55%, #2BD07D 100%);
+}
+html[data-theme="mardi_gras"] .theme-select,
+html[data-theme="mardi_gras"] .select-compact {
+  background: rgba(43, 24, 73, 0.88);
+  color: var(--text-primary);
+  border-color: rgba(255, 208, 56, 0.34);
+  border-bottom-color: rgba(255, 208, 56, 0.62);
+}
+html[data-theme="mardi_gras"] .theme-select:hover,
+html[data-theme="mardi_gras"] .select-compact:hover {
+  background: rgba(56, 32, 94, 0.96);
+  border-color: var(--accent);
+}
+html[data-theme="mardi_gras"] .theme-select option,
+html[data-theme="mardi_gras"] .select-compact option,
+html[data-theme="mardi_gras"] .form-control option {
+  background: #1F1336;
+  color: #FDF9F0;
+}
+html[data-theme="mardi_gras"] .chip,
+html[data-theme="mardi_gras"] .quick-chip,
+html[data-theme="mardi_gras"] .mini-btn {
+  background: rgba(43, 24, 73, 0.72);
+  color: var(--text-body);
+  border-color: rgba(255, 208, 56, 0.24);
+}
+html[data-theme="mardi_gras"] .chip:hover,
+html[data-theme="mardi_gras"] .quick-chip:hover,
+html[data-theme="mardi_gras"] .mini-btn:hover {
+  background: rgba(56, 32, 94, 0.92);
+  color: #FFE680;
+  border-color: rgba(255, 208, 56, 0.50);
+}
+html[data-theme="mardi_gras"] .chip.active {
+  background: rgba(52, 224, 136, 0.22);
+  color: #6AF5AC;
+  border-color: rgba(52, 224, 136, 0.55);
+}
+
+/* Mardi Gras Message Cards & Conversations */
+html[data-theme="mardi_gras"] .msg-card:hover {
+  background-color: var(--surface-hover);
+  border-color: var(--border-strong);
+  box-shadow: var(--card-highlight), 0 8px 24px rgba(10, 4, 22, 0.45);
+}
+html[data-theme="mardi_gras"] .msg-card.is-open-ask {
+  background-color: rgba(43, 24, 73, 0.92);
+  border-color: rgba(255, 208, 56, 0.62);
+}
+html[data-theme="mardi_gras"] .msg-card.is-open-ask::before {
+  background: #FFD038;
+}
+html[data-theme="mardi_gras"] .msg-card.is-revoked {
+  background-color: rgba(62, 20, 42, 0.92);
+  border-color: rgba(255, 120, 133, 0.58);
+}
+html[data-theme="mardi_gras"] .msg-card.is-revoked::before {
+  background: #FF7885;
+}
+html[data-theme="mardi_gras"] .msg-card.is-reply {
+  background-color: rgba(31, 19, 54, 0.84);
+  border-color: rgba(255, 208, 56, 0.20);
+}
+html[data-theme="mardi_gras"] .msg-id,
+html[data-theme="mardi_gras"] .sess-tag,
+html[data-theme="mardi_gras"] .meta-chip {
+  background: rgba(253, 246, 255, 0.09);
+  color: var(--text-body);
+}
+html[data-theme="mardi_gras"] .sess-tag.remote {
+  background: rgba(52, 224, 136, 0.18);
+  color: #6AF5AC;
+}
+html[data-theme="mardi_gras"] .meta-chip.waiting {
+  background: rgba(255, 208, 56, 0.20);
+  color: #FFE680;
+}
+html[data-theme="mardi_gras"] .kind-pill.ask       { background: #FFD038; color: #241700; }
+html[data-theme="mardi_gras"] .kind-pill.ask-done  { background: rgba(253, 246, 255, 0.12); color: var(--text-body); }
+html[data-theme="mardi_gras"] .kind-pill.approve   { background: #34E088; color: #042415; }
+html[data-theme="mardi_gras"] .kind-pill.chat-app  { background: #52E89B; color: #042415; }
+html[data-theme="mardi_gras"] .kind-pill.revoked   { background: #FF5D6E; color: #1F0508; }
+html[data-theme="mardi_gras"] .kind-pill.handoff   { background: #B36BFF; color: #130B22; }
+html[data-theme="mardi_gras"] .kind-pill.done      { background: rgba(52, 224, 136, 0.18); color: #6AF5AC; border: 1px solid rgba(52, 224, 136, 0.42); }
+html[data-theme="mardi_gras"] .thread-toggle-btn {
+  background: rgba(52, 224, 136, 0.16);
+  color: #6AF5AC;
+  border-color: rgba(52, 224, 136, 0.42);
+}
+html[data-theme="mardi_gras"] .thread-toggle-btn:hover {
+  background: rgba(52, 224, 136, 0.26);
+  border-color: #34E088;
+}
+html[data-theme="mardi_gras"] .thread-open-pill {
+  background: rgba(255, 208, 56, 0.20);
+  color: #FFE680;
+  border-color: rgba(255, 208, 56, 0.48);
+}
+html[data-theme="mardi_gras"] .thread-replies {
+  border-left-color: rgba(255, 208, 56, 0.34);
+}
+html[data-theme="mardi_gras"] .thread-reply-box {
+  background: rgba(31, 19, 54, 0.94);
+  border-color: rgba(255, 208, 56, 0.48);
+}
+html[data-theme="mardi_gras"] .thread-reply-closes {
+  background: rgba(19, 11, 34, 0.72);
+  border-color: rgba(255, 208, 56, 0.24);
+}
+html[data-theme="mardi_gras"] .thread-reply-closes-label {
+  color: #FFE680;
+}
+html[data-theme="mardi_gras"] .rcpt-chip {
+  background: rgba(43, 24, 73, 0.72);
+  border-color: rgba(255, 208, 56, 0.22);
+}
+html[data-theme="mardi_gras"] .rcpt-take-pill.is-taken {
+  background: rgba(52, 224, 136, 0.18);
+  color: #6AF5AC;
+  border-color: rgba(52, 224, 136, 0.42);
+}
+html[data-theme="mardi_gras"] .rcpt-take-pill.is-pending {
+  background: rgba(255, 208, 56, 0.20);
+  color: #FFE680;
+  border-color: rgba(255, 208, 56, 0.46);
+}
+
+/* Mardi Gras Sidebar, Agent Seats, Tabs, Composer & Modals */
+html[data-theme="mardi_gras"] .section-title {
+  color: #FFE680;
+}
+html[data-theme="mardi_gras"] .agent-seat {
+  background: rgba(43, 24, 73, 0.84);
+  border-color: rgba(255, 208, 56, 0.24);
+}
+html[data-theme="mardi_gras"] .agent-seat:hover {
+  background: rgba(56, 32, 94, 0.92);
+  border-color: rgba(255, 208, 56, 0.50);
+}
+html[data-theme="mardi_gras"] .state-pill.running  { background: #34E088; color: #042415; }
+html[data-theme="mardi_gras"] .state-pill.live     { background: rgba(52, 224, 136, 0.18); color: #6AF5AC; border-color: rgba(52, 224, 136, 0.42); }
+html[data-theme="mardi_gras"] .state-pill.idle     { background: rgba(179, 107, 255, 0.22); color: #E5C4FF; }
+html[data-theme="mardi_gras"] .state-pill.finished { background: rgba(52, 224, 136, 0.18); color: #6AF5AC; }
+html[data-theme="mardi_gras"] .state-pill.limited,
+html[data-theme="mardi_gras"] .state-pill.paused   { background: #FFD038; color: #241700; }
+html[data-theme="mardi_gras"] .state-pill.auth,
+html[data-theme="mardi_gras"] .state-pill.blocked  { background: #FF5D6E; color: #1F0508; }
+html[data-theme="mardi_gras"] .needs-card.has-warn {
+  background-color: rgba(50, 28, 66, 0.92);
+  border-color: rgba(255, 208, 56, 0.60);
+}
+html[data-theme="mardi_gras"] .needs-card.has-error {
+  background-color: rgba(66, 20, 44, 0.92);
+  border-color: rgba(255, 120, 133, 0.58);
+}
+html[data-theme="mardi_gras"] .count-badge {
+  background: rgba(255, 208, 56, 0.20);
+  color: #FFE680;
+}
+html[data-theme="mardi_gras"] .needs-badge.warn  { background: #FFD038; color: #241700; }
+html[data-theme="mardi_gras"] .needs-badge.error { background: #FF5D6E; color: #1F0508; }
+html[data-theme="mardi_gras"] .empty-state.ok { color: #52E89B; }
+html[data-theme="mardi_gras"] .seg-tab.active::after {
+  background: linear-gradient(90deg, #B36BFF, #FFD038, #34E088);
+}
+html[data-theme="mardi_gras"] .run-pill.active {
+  background: rgba(52, 224, 136, 0.20);
+  color: #6AF5AC;
+  border-color: rgba(52, 224, 136, 0.48);
+}
+html[data-theme="mardi_gras"] .run-line.tool { color: #FFE680; }
+html[data-theme="mardi_gras"] .run-line.finished { color: #52E89B; }
+html[data-theme="mardi_gras"] .composer-dock {
+  background: linear-gradient(180deg, rgba(43, 24, 73, 0.56) 0%, rgba(19, 11, 34, 0.92) 100%);
+  border-top: 1px solid rgba(255, 208, 56, 0.30);
+}
+html[data-theme="mardi_gras"] .modal-surface {
+  background-color: rgba(31, 19, 54, 0.95);
+  border-color: rgba(255, 208, 56, 0.44);
+}
+html[data-theme="mardi_gras"] .modal-head {
+  background: rgba(43, 24, 73, 0.58);
+}
+html[data-theme="mardi_gras"] .modal-foot {
+  background: rgba(19, 11, 34, 0.46);
+}
+html[data-theme="mardi_gras"] .perm-agent-card {
+  background: rgba(43, 24, 73, 0.78);
+}
+html[data-theme="mardi_gras"] .update-banner {
+  background: linear-gradient(90deg, rgba(179, 107, 255, 0.24) 0%, rgba(31, 19, 54, 0.92) 55%, rgba(52, 224, 136, 0.14) 100%);
+  border-bottom-color: rgba(255, 208, 56, 0.42);
+}
+html[data-theme="mardi_gras"] .update-banner-pill {
+  background: #FFD038;
+  color: #241700;
+}
+html[data-theme="mardi_gras"] .btn-updates.has-update {
+  background: rgba(255, 208, 56, 0.20);
+  color: #FFE680;
+  border-color: rgba(255, 208, 56, 0.50);
+}
+html[data-theme="mardi_gras"] .toast {
+  background: rgba(43, 24, 73, 0.95);
+  border-color: rgba(255, 208, 56, 0.55);
+  color: #FDF9F0;
+}
+
+/* =====================================================================
+ * TurnHub Christmas Edition (design/tokens.json "christmas")
+ * Evergreen Pine #0C1C16 / #14261E · Cranberry #321920 / #451F28 · Holly Red #FF5463 · Gold #FFD257
+ * Frosted pine & cranberry cards over snowfall, twinkling holiday lights & holly sprig emblem.
+ * ===================================================================== */
+html[data-theme="christmas"] {
+  color-scheme: dark;
+  --canvas: #0C1C16;
+  --surface: rgba(20, 38, 30, 0.90);
+  --surface-solid: #14261E;
+  --surface-hover: rgba(50, 25, 32, 0.92);
+  --panel: rgba(50, 25, 32, 0.86);
+  --panel-strong: #451F28;
+  --well: rgba(12, 28, 22, 0.82);
+  --border: rgba(245, 199, 126, 0.26);
+  --border-strong: rgba(245, 199, 126, 0.52);
+  --border-top: rgba(255, 210, 87, 0.40);
+  --input-bg: rgba(255, 245, 232, 0.085);
+  --input-bottom: rgba(245, 199, 126, 0.48);
+  --card-highlight: inset 0 1px 0 rgba(255, 210, 87, 0.14);
+  --card-top-sheen: linear-gradient(90deg, rgba(255, 84, 99, 0.82), rgba(255, 210, 87, 0.92), rgba(255, 84, 99, 0.82));
+  --card-top-wash: linear-gradient(180deg, rgba(255, 84, 99, 0.11) 0%, rgba(255, 210, 87, 0.045) 28%, transparent 56%);
+  --eyebrow-rule: linear-gradient(90deg, rgba(255, 84, 99, 0.75), rgba(255, 210, 87, 0.45), transparent);
+  --tick-color: rgba(255, 210, 87, 0.40);
+
+  --text-primary: #FBF7F0;
+  --text-body: #E4D8CC;
+  --text-muted: #BCAE9E;
+
+  --accent: #FFD257;
+  --accent-hover: #FFE184;
+  --accent-pressed: #E5B334;
+  --accent-on: #261802;
+  --accent-subtle: rgba(255, 210, 87, 0.20);
+  --accent-border: rgba(255, 210, 87, 0.50);
+  --turn-active: #FF5463;
+  --turn-on: #2B0408;
+  --turn-subtle: rgba(255, 84, 99, 0.22);
+
+  --brand-violet: #FF5463;
+  --brand-indigo: #FFD257;
+  --focus-blue: #FFE184;
+  --ok-green: #69F09F;
+  --ok-mint: #69F09F;
+  --warn-amber: #FFB454;
+  --warn-gold: #FFD257;
+  --err-red: #FF5463;
+  --err-soft: #FF8585;
+
+  --party-a: #FFD257;
+  --party-s: #9AD4FF;
+  --party-g: #FF8E97;
+  --party-r: #69F09F;
+  --party-d: #BCAE9E;
+}
+
+html[data-theme="christmas"],
+html[data-theme="christmas"] body {
+  background: var(--canvas);
+  color: var(--text-primary);
+}
+
+html[data-theme="christmas"] ::-webkit-scrollbar-thumb {
+  background: rgba(245, 199, 126, 0.30);
+}
+html[data-theme="christmas"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 199, 126, 0.50);
+}
+
+/* Christmas BrandBar & Chrome */
+html[data-theme="christmas"] .topbar {
+  background: linear-gradient(180deg, rgba(50, 25, 32, 0.84) 0%, rgba(50, 25, 32, 0.54) 68%, rgba(20, 38, 30, 0.28) 100%);
+  border-bottom: 1px solid rgba(245, 199, 126, 0.30);
+  box-shadow: 0 6px 24px rgba(5, 14, 10, 0.44);
+}
+html[data-theme="christmas"] .brand-emblem {
+  background: radial-gradient(circle, rgba(255, 210, 87, 0.32) 0%, rgba(255, 84, 99, 0.16) 56%, transparent 76%);
+  border-color: rgba(255, 210, 87, 0.48);
+  box-shadow: 0 0 20px rgba(255, 210, 87, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+html[data-theme="christmas"] .brand-name {
+  background: linear-gradient(90deg, #FBF7F0 0%, #FFD257 52%, #FF96A0 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+html[data-theme="christmas"] .version-chip {
+  background: rgba(255, 84, 99, 0.20);
+  color: #FF9BA4;
+  border-color: rgba(255, 84, 99, 0.46);
+}
+html[data-theme="christmas"] .version-chip.readonly {
+  background: rgba(255, 210, 87, 0.20);
+  color: #FFE184;
+  border-color: rgba(255, 210, 87, 0.50);
+}
+html[data-theme="christmas"] .stat-pill {
+  background: rgba(50, 25, 32, 0.82);
+  color: var(--text-body);
+  border-color: rgba(245, 199, 126, 0.32);
+}
+html[data-theme="christmas"] .stat-running {
+  background: rgba(105, 240, 159, 0.18);
+  color: #8BF8B7;
+  border-color: rgba(105, 240, 159, 0.45);
+}
+html[data-theme="christmas"] .stat-asks.has-items {
+  background: rgba(255, 210, 87, 0.22);
+  color: #FFE184;
+  border-color: rgba(255, 210, 87, 0.54);
+}
+html[data-theme="christmas"] .stat-needs.is-clear {
+  background: rgba(105, 240, 159, 0.16);
+  color: #8BF8B7;
+  border-color: rgba(105, 240, 159, 0.40);
+}
+html[data-theme="christmas"] .stat-needs.has-warn {
+  background: #FFD257;
+  color: #261802;
+  border-color: #FFE184;
+}
+html[data-theme="christmas"] .stat-needs.has-error {
+  background: #FF5463;
+  color: #2B0408;
+  border-color: #FF8E97;
+}
+html[data-theme="christmas"] .stat-disp:hover {
+  background: rgba(69, 31, 40, 0.92);
+  border-color: var(--border-strong);
+}
+
+/* Christmas Buttons, Selects & Inputs */
+html[data-theme="christmas"] .btn-ghost {
+  background: rgba(50, 25, 32, 0.82);
+  color: var(--text-primary);
+  border-color: rgba(245, 199, 126, 0.28);
+  border-top-color: rgba(255, 210, 87, 0.42);
+}
+html[data-theme="christmas"] .btn-ghost:hover {
+  background: rgba(69, 31, 40, 0.94);
+  border-color: var(--border-strong);
+}
+html[data-theme="christmas"] .topbar .btn-ghost {
+  background: rgba(50, 25, 32, 0.50);
+  border-color: rgba(245, 199, 126, 0.22);
+  color: var(--text-primary);
+}
+html[data-theme="christmas"] .topbar .btn-ghost:hover {
+  background: rgba(69, 31, 40, 0.88);
+  border-color: rgba(255, 210, 87, 0.54);
+  color: #FFE184;
+}
+html[data-theme="christmas"] .btn-primary {
+  background: linear-gradient(180deg, #FFE285 0%, #FFD257 55%, #E5B334 100%);
+  color: #261802;
+  border-color: rgba(255, 232, 150, 0.65);
+  box-shadow: 0 2px 12px rgba(255, 210, 87, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.48);
+}
+html[data-theme="christmas"] .btn-primary:hover {
+  background: linear-gradient(180deg, #FFECA3 0%, #FFDC73 55%, #F0C042 100%);
+}
+html[data-theme="christmas"] .btn-success {
+  background: linear-gradient(180deg, #7FF5AE 0%, #69F09F 55%, #3ECF7C 100%);
+  color: #062212;
+  border-color: rgba(168, 255, 203, 0.50);
+  box-shadow: 0 2px 12px rgba(105, 240, 159, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+html[data-theme="christmas"] .btn-success:hover {
+  background: linear-gradient(180deg, #98F8BF 0%, #7FF5AE 55%, #4ED98B 100%);
+}
+html[data-theme="christmas"] .theme-select,
+html[data-theme="christmas"] .select-compact {
+  background: rgba(50, 25, 32, 0.88);
+  color: var(--text-primary);
+  border-color: rgba(245, 199, 126, 0.34);
+  border-bottom-color: rgba(255, 210, 87, 0.62);
+}
+html[data-theme="christmas"] .theme-select:hover,
+html[data-theme="christmas"] .select-compact:hover {
+  background: rgba(69, 31, 40, 0.96);
+  border-color: var(--accent);
+}
+html[data-theme="christmas"] .theme-select option,
+html[data-theme="christmas"] .select-compact option,
+html[data-theme="christmas"] .form-control option {
+  background: #14261E;
+  color: #FBF7F0;
+}
+html[data-theme="christmas"] .chip,
+html[data-theme="christmas"] .quick-chip,
+html[data-theme="christmas"] .mini-btn {
+  background: rgba(50, 25, 32, 0.72);
+  color: var(--text-body);
+  border-color: rgba(245, 199, 126, 0.24);
+}
+html[data-theme="christmas"] .chip:hover,
+html[data-theme="christmas"] .quick-chip:hover,
+html[data-theme="christmas"] .mini-btn:hover {
+  background: rgba(69, 31, 40, 0.92);
+  color: #FFE184;
+  border-color: rgba(255, 210, 87, 0.50);
+}
+html[data-theme="christmas"] .chip.active {
+  background: rgba(255, 84, 99, 0.24);
+  color: #FFB0B7;
+  border-color: rgba(255, 84, 99, 0.56);
+}
+
+/* Christmas Message Cards & Conversations */
+html[data-theme="christmas"] .msg-card:hover {
+  background-color: var(--surface-hover);
+  border-color: var(--border-strong);
+  box-shadow: var(--card-highlight), 0 8px 24px rgba(5, 14, 10, 0.45);
+}
+html[data-theme="christmas"] .msg-card.is-open-ask {
+  background-color: rgba(50, 25, 32, 0.92);
+  border-color: rgba(255, 210, 87, 0.62);
+}
+html[data-theme="christmas"] .msg-card.is-open-ask::before {
+  background: #FFD257;
+}
+html[data-theme="christmas"] .msg-card.is-revoked {
+  background-color: rgba(69, 24, 34, 0.94);
+  border-color: rgba(255, 84, 99, 0.62);
+}
+html[data-theme="christmas"] .msg-card.is-revoked::before {
+  background: #FF5463;
+}
+html[data-theme="christmas"] .msg-card.is-reply {
+  background-color: rgba(20, 38, 30, 0.84);
+  border-color: rgba(245, 199, 126, 0.20);
+}
+html[data-theme="christmas"] .msg-id,
+html[data-theme="christmas"] .sess-tag,
+html[data-theme="christmas"] .meta-chip {
+  background: rgba(255, 245, 232, 0.09);
+  color: var(--text-body);
+}
+html[data-theme="christmas"] .sess-tag.remote {
+  background: rgba(255, 84, 99, 0.20);
+  color: #FF9BA4;
+}
+html[data-theme="christmas"] .meta-chip.waiting {
+  background: rgba(255, 210, 87, 0.20);
+  color: #FFE184;
+}
+html[data-theme="christmas"] .kind-pill.ask       { background: #FFD257; color: #261802; }
+html[data-theme="christmas"] .kind-pill.ask-done  { background: rgba(255, 245, 232, 0.12); color: var(--text-body); }
+html[data-theme="christmas"] .kind-pill.approve   { background: #69F09F; color: #062212; }
+html[data-theme="christmas"] .kind-pill.chat-app  { background: #8BF8B7; color: #062212; }
+html[data-theme="christmas"] .kind-pill.revoked   { background: #FF5463; color: #2B0408; }
+html[data-theme="christmas"] .kind-pill.handoff   { background: #9AD4FF; color: #061D2E; }
+html[data-theme="christmas"] .kind-pill.done      { background: rgba(105, 240, 159, 0.18); color: #8BF8B7; border: 1px solid rgba(105, 240, 159, 0.42); }
+html[data-theme="christmas"] .thread-toggle-btn {
+  background: rgba(255, 84, 99, 0.18);
+  color: #FFB0B7;
+  border-color: rgba(255, 84, 99, 0.46);
+}
+html[data-theme="christmas"] .thread-toggle-btn:hover {
+  background: rgba(255, 84, 99, 0.28);
+  border-color: #FF5463;
+}
+html[data-theme="christmas"] .thread-open-pill {
+  background: rgba(255, 210, 87, 0.20);
+  color: #FFE184;
+  border-color: rgba(255, 210, 87, 0.48);
+}
+html[data-theme="christmas"] .thread-replies {
+  border-left-color: rgba(245, 199, 126, 0.34);
+}
+html[data-theme="christmas"] .thread-reply-box {
+  background: rgba(20, 38, 30, 0.94);
+  border-color: rgba(255, 210, 87, 0.48);
+}
+html[data-theme="christmas"] .thread-reply-closes {
+  background: rgba(12, 28, 22, 0.74);
+  border-color: rgba(245, 199, 126, 0.24);
+}
+html[data-theme="christmas"] .thread-reply-closes-label {
+  color: #FFE184;
+}
+html[data-theme="christmas"] .rcpt-chip {
+  background: rgba(50, 25, 32, 0.72);
+  border-color: rgba(245, 199, 126, 0.22);
+}
+html[data-theme="christmas"] .rcpt-take-pill.is-taken {
+  background: rgba(105, 240, 159, 0.18);
+  color: #8BF8B7;
+  border-color: rgba(105, 240, 159, 0.42);
+}
+html[data-theme="christmas"] .rcpt-take-pill.is-pending {
+  background: rgba(255, 210, 87, 0.20);
+  color: #FFE184;
+  border-color: rgba(255, 210, 87, 0.46);
+}
+
+/* Christmas Sidebar, Agent Seats, Tabs, Composer & Modals */
+html[data-theme="christmas"] .section-title {
+  color: #FFE184;
+}
+html[data-theme="christmas"] .agent-seat {
+  background: rgba(50, 25, 32, 0.84);
+  border-color: rgba(245, 199, 126, 0.24);
+}
+html[data-theme="christmas"] .agent-seat:hover {
+  background: rgba(69, 31, 40, 0.92);
+  border-color: rgba(255, 210, 87, 0.50);
+}
+html[data-theme="christmas"] .state-pill.running  { background: #69F09F; color: #062212; }
+html[data-theme="christmas"] .state-pill.live     { background: rgba(105, 240, 159, 0.18); color: #8BF8B7; border-color: rgba(105, 240, 159, 0.42); }
+html[data-theme="christmas"] .state-pill.idle     { background: rgba(154, 212, 255, 0.20); color: #BBE6FF; }
+html[data-theme="christmas"] .state-pill.finished { background: rgba(105, 240, 159, 0.18); color: #8BF8B7; }
+html[data-theme="christmas"] .state-pill.limited,
+html[data-theme="christmas"] .state-pill.paused   { background: #FFD257; color: #261802; }
+html[data-theme="christmas"] .state-pill.auth,
+html[data-theme="christmas"] .state-pill.blocked  { background: #FF5463; color: #2B0408; }
+html[data-theme="christmas"] .needs-card.has-warn {
+  background-color: rgba(54, 30, 28, 0.92);
+  border-color: rgba(255, 210, 87, 0.60);
+}
+html[data-theme="christmas"] .needs-card.has-error {
+  background-color: rgba(69, 24, 34, 0.94);
+  border-color: rgba(255, 84, 99, 0.60);
+}
+html[data-theme="christmas"] .count-badge {
+  background: rgba(255, 210, 87, 0.20);
+  color: #FFE184;
+}
+html[data-theme="christmas"] .needs-badge.warn  { background: #FFD257; color: #261802; }
+html[data-theme="christmas"] .needs-badge.error { background: #FF5463; color: #2B0408; }
+html[data-theme="christmas"] .empty-state.ok { color: #69F09F; }
+html[data-theme="christmas"] .seg-tab.active::after {
+  background: linear-gradient(90deg, #FF5463, #FFD257, #69F09F);
+}
+html[data-theme="christmas"] .run-pill.active {
+  background: rgba(255, 84, 99, 0.22);
+  color: #FFB0B7;
+  border-color: rgba(255, 84, 99, 0.50);
+}
+html[data-theme="christmas"] .run-line.tool { color: #FFE184; }
+html[data-theme="christmas"] .run-line.finished { color: #69F09F; }
+html[data-theme="christmas"] .composer-dock {
+  background: linear-gradient(180deg, rgba(50, 25, 32, 0.56) 0%, rgba(12, 28, 22, 0.92) 100%);
+  border-top: 1px solid rgba(245, 199, 126, 0.30);
+}
+html[data-theme="christmas"] .modal-surface {
+  background-color: rgba(20, 38, 30, 0.95);
+  border-color: rgba(245, 199, 126, 0.44);
+}
+html[data-theme="christmas"] .modal-head {
+  background: rgba(50, 25, 32, 0.58);
+}
+html[data-theme="christmas"] .modal-foot {
+  background: rgba(12, 28, 22, 0.50);
+}
+html[data-theme="christmas"] .perm-agent-card {
+  background: rgba(50, 25, 32, 0.78);
+}
+html[data-theme="christmas"] .update-banner {
+  background: linear-gradient(90deg, rgba(255, 84, 99, 0.22) 0%, rgba(20, 38, 30, 0.94) 55%, rgba(255, 210, 87, 0.14) 100%);
+  border-bottom-color: rgba(245, 199, 126, 0.42);
+}
+html[data-theme="christmas"] .update-banner-pill {
+  background: #FFD257;
+  color: #261802;
+}
+html[data-theme="christmas"] .btn-updates.has-update {
+  background: rgba(255, 210, 87, 0.20);
+  color: #FFE184;
+  border-color: rgba(255, 210, 87, 0.50);
+}
+html[data-theme="christmas"] .toast {
+  background: rgba(50, 25, 32, 0.95);
+  border-color: rgba(255, 210, 87, 0.55);
+  color: #FBF7F0;
+}
