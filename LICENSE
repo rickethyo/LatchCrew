@@ -1,0 +1,18 @@
+LatchCrew
+Copyright (c) 2026 rickethyo. All rights reserved.
+
+You may download the official LatchCrew releases published in this repository
+and install and use them, unmodified, free of charge.
+
+No other permission is granted. You may not copy, modify, redistribute,
+sublicense or sell this software or its source code without written permission
+from the copyright holder. Rights that GitHub's Terms of Service give to users
+of public repositories, such as viewing and forking on GitHub, are unaffected.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED. THE COPYRIGHT HOLDER IS NOT LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY ARISING FROM THE SOFTWARE OR ITS USE. LatchCrew can start agents that
+run commands on your computer; you are responsible for the permissions you give
+them.
+
+Third-party components keep their own licenses: see THIRD-PARTY-NOTICES.md.

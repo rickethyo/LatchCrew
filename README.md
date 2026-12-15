@@ -20,3 +20,7 @@ Resolved feed entries can be hidden through the bus's `state/feed-hidden.json` l
 
 GitHub Releases in this repository will host Windows installers and their checksums. Release publication and signing are separate from source validation. Do not publish an installer until its matching source revision and Windows package checks pass.
 
+## License
+
+All rights reserved. You may install and use the official releases, unmodified, free of charge; see [LICENSE](LICENSE).
+Bundled components keep their own licenses: [third-party notices](THIRD-PARTY-NOTICES.md). See [security](SECURITY.md) before granting agents full access.
