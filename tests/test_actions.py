@@ -68,6 +68,16 @@ class ActionTests(unittest.TestCase):
         left = datetime.strptime(m.fields["expires"], "%Y-%m-%d %H:%M:%SZ").replace(tzinfo=timezone.utc) - datetime.now(timezone.utc)
         self.assertTrue(3500 < left.total_seconds() <= 3600)
 
+    def test_ordinary_permission_question_is_not_structured_approval(self):
+        os.environ["AGENTBUS_AGENT"] = "S"
+        try:
+            question = self.bus.post("S", "Sam", "ask", "May I change to the required branch to fix the approval test?")
+        finally:
+            os.environ.pop("AGENTBUS_AGENT")
+        self.assertIsNone(self.acts.approval_ask("S", self.bus.load()))
+        self.acts.send_reply("S", "ask", "Yes, proceed", [question])
+        self.assertEqual(self.acts.asks_waiting_on_owner("S", self.bus.load()), [])
+
     def test_reply_closes_only_what_was_picked(self):
         os.environ["AGENTBUS_AGENT"] = "S"
         try:
