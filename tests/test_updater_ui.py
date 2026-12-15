@@ -21,6 +21,7 @@ STYLE_CSS = UI_DIR / "style.css"
 SETUP_HTML = UI_DIR / "setup.html"
 SETUP_JS = UI_DIR / "setup.js"
 SETUP_CSS = UI_DIR / "setup.css"
+AMBIENT_JS = UI_DIR / "turnhub-ambient.js"
 
 
 NODE_HARNESS = r"""
@@ -483,8 +484,12 @@ function assert(cond, msg) {
   assert(feedHtml.includes("Not taken yet"), "reply receipts/pending-take badges preserved");
   assert(feedHtml.includes('data-thread-reply="R5"'), "inline Reply in thread button must be present");
 
-  // 10. Theme switcher supports Obsidian (Fluent 2 Dark), Mica Light, and XP Luna
+  // 10. Theme switcher supports TurnHub Mardi Gras (default), Christmas, Graphite Dark, Mica Light, and XP Luna
+  assert(document.documentElement.dataset.theme === "mardi_gras", "fresh session should default to TurnHub Mardi Gras theme");
   const themeSel = document.getElementById("theme-select");
+  themeSel.value = "christmas";
+  themeSel.dispatch("change");
+  assert(document.documentElement.dataset.theme === "christmas", "theme-select must apply TurnHub Christmas theme");
   themeSel.value = "light";
   themeSel.dispatch("change");
   assert(document.documentElement.dataset.theme === "light", "theme-select must apply Mica Light theme");
@@ -493,7 +498,10 @@ function assert(cond, msg) {
   assert(document.documentElement.dataset.theme === "xp", "theme-select must apply XP Luna theme");
   themeSel.value = "obsidian";
   themeSel.dispatch("change");
-  assert(document.documentElement.dataset.theme === "obsidian", "theme-select must restore Obsidian theme");
+  assert(document.documentElement.dataset.theme === "obsidian", "theme-select must apply Graphite Dark theme");
+  themeSel.value = "mardi_gras";
+  themeSel.dispatch("change");
+  assert(document.documentElement.dataset.theme === "mardi_gras", "theme-select must restore TurnHub Mardi Gras theme");
 
   console.log("ALL_UPDATER_UI_ASSERTIONS_PASSED");
 })().catch((err) => {
@@ -536,14 +544,34 @@ class UpdaterUITests(unittest.TestCase):
         for el_id in required_ids:
             self.assertIn(f'id="{el_id}"', html, f"missing #{el_id} in index.html")
 
-        # Existing Obsidian + Mica Light + XP Luna theme options and overrides
+        # TurnHub Mardi Gras + Christmas + Graphite Dark + Mica Light + XP Luna theme options and overrides
         setup_html = SETUP_HTML.read_text(encoding="utf-8")
         setup_css = SETUP_CSS.read_text(encoding="utf-8")
         for doc in (html, setup_html):
+            self.assertIn('value="mardi_gras"', doc)
+            self.assertIn('value="christmas"', doc)
             self.assertIn('value="obsidian"', doc)
             self.assertIn('value="light"', doc)
             self.assertIn('value="xp"', doc)
+            self.assertIn('src="turnhub-ambient.js"', doc)
+            for canvas_id in (
+                "turnhub-ambient-canvas",
+                "turnhub-strand-canvas",
+                "turnhub-header-emblem",
+                "turnhub-brand-crest",
+            ):
+                self.assertIn(f'id="{canvas_id}"', doc)
         for sel in (
+            'html[data-theme="mardi_gras"] .topbar',
+            'html[data-theme="mardi_gras"] .brand-name',
+            'html[data-theme="mardi_gras"] .msg-card.is-open-ask',
+            'html[data-theme="mardi_gras"] .modal-surface',
+            'html[data-theme="mardi_gras"] .update-banner',
+            'html[data-theme="christmas"] .topbar',
+            'html[data-theme="christmas"] .brand-name',
+            'html[data-theme="christmas"] .msg-card.is-open-ask',
+            'html[data-theme="christmas"] .modal-surface',
+            'html[data-theme="christmas"] .update-banner',
             'html[data-theme="xp"] .update-banner',
             'html[data-theme="xp"] .btn-updates.has-update',
             'html[data-theme="xp"] .upd-disabled-banner',
@@ -559,6 +587,10 @@ class UpdaterUITests(unittest.TestCase):
         ):
             self.assertIn(sel, css, f"missing theme override in style.css: {sel}")
         for sel in (
+            'html[data-theme="mardi_gras"] .step-pill.active',
+            'html[data-theme="mardi_gras"] .setup-footer',
+            'html[data-theme="christmas"] .step-pill.active',
+            'html[data-theme="christmas"] .setup-footer',
             'html[data-theme="light"] .step-pill.active',
             'html[data-theme="light"] .agent-setup-card',
             'html[data-theme="light"] .setup-footer',
@@ -576,7 +608,7 @@ class UpdaterUITests(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node not installed")
-        for script in (APP_JS, SETUP_JS):
+        for script in (AMBIENT_JS, APP_JS, SETUP_JS):
             syn = subprocess.run([node, "--check", str(script)], capture_output=True, text=True)
             self.assertEqual(syn.returncode, 0, f"{script.name}: {syn.stderr}")
 

@@ -7,12 +7,14 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <canvas id="turnhub-ambient-canvas" class="turnhub-ambient-canvas" aria-hidden="true"></canvas>
   <div class="app-shell">
     <!-- Top Command Header -->
     <header class="topbar">
       <div class="brand">
         <div class="brand-emblem" aria-hidden="true">
           <span class="emblem-ring"></span>
+          <canvas id="turnhub-brand-crest" class="brand-crest-canvas" width="28" height="28" aria-hidden="true"></canvas>
           <span class="emblem-gem">◆</span>
         </div>
         <div class="brand-copy">
@@ -22,6 +24,7 @@
           </div>
           <span class="brand-sub" id="bus-path">Connecting to live crew bus…</span>
         </div>
+        <canvas id="turnhub-header-emblem" class="turnhub-header-emblem" width="76" height="34" aria-hidden="true" hidden></canvas>
       </div>
 
       <div class="status-cluster">
@@ -38,7 +41,9 @@
 
       <div class="top-actions">
         <select id="theme-select" class="theme-select" aria-label="Theme" title="Switch UI theme">
-          <option value="obsidian">☾ Obsidian</option>
+          <option value="mardi_gras">⚜ Mardi Gras</option>
+          <option value="christmas">❄ Christmas</option>
+          <option value="obsidian">☾ Graphite Dark</option>
           <option value="light">☀ Mica Light</option>
           <option value="xp">⊞ XP Luna</option>
         </select>
@@ -49,6 +54,7 @@
         <button class="btn btn-ghost" id="btn-tasks-top" title="Open Tasks menu (Ctrl+T)">☰ Tasks</button>
         <button class="btn btn-success" id="btn-approve" title="Issue structured approval (F2)">✓ Approve</button>
       </div>
+      <canvas id="turnhub-strand-canvas" class="turnhub-strand-canvas" aria-hidden="true" hidden></canvas>
     </header>
 
     <!-- In-App Update Notice Banner (R5) -->
@@ -377,6 +383,7 @@
     </div>
   </div>
 
+  <script src="turnhub-ambient.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
