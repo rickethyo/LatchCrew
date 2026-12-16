@@ -24,7 +24,11 @@ the initial `inbox`. In a session {{OWNER}} drives: `join <L>`, then `inbox <L>`
 - `ask`: the reader must act or answer: question first. Open until closed with `--closes`. Answer asks to you first.
 - `fyi`: nothing needed, and never needs a reply ("noted", "ok", "seen" are refused). Never put a request in one.
 - `--closes <id>` takes only open asks sent to you or by you. `pr <L> <to> <N> ready|failed|merged` for pull request news.
-- `handoff <L> <to> "..." --branch --commit --tests`; `done <L> <checklist> "<what>" --commit X --tests ok`.
+- `handoff <L> <to> "..." --branch --commit --tests` gives someone new work (wakes them). Review handoffs go to `all` by
+  default; work handoffs go to the agent(s) doing the work.
+- `mini <L> <handoff id> "..." --branch --commit --tests`: a mini handoff reports work that answers a handoff sent to
+  you. It goes to that handoff's sender and recipients, wakes nobody and needs no take. "Done" or "looks good" is a
+  mini; findings someone must fix are a new handoff or an ask. `done <L> <checklist> "<what>" --commit X --tests ok`.
 - Progress goes in `status <L> "..."`, not in messages. Reading is not taking: `take <L> <id>` accepts a handoff/approval.
 
 **Checking (interactive sessions).** Run `check` between work steps: one line, or nothing. Before ending a turn: if
@@ -95,9 +99,13 @@ the tool's permission settings or grant any approval.
 - `ask`: the reader must act or answer. Stays open until a later message lists it under `closes:`. An ask to several
   agents stays open for each until that agent closes it; the sender or the owner closing it closes it for all.
 - `fyi`: nothing needed. Never put a request in an FYI.
-- `handoff`: "this work is yours now", with `branch:`, `commit:`, `tests:` lines.
+- `handoff`: "this work is yours now", with `branch:`, `commit:`, `tests:` lines. Wakes the agents it names.
   Address a review handoff to `all` and name each agent's part. Address a work handoff to specific agents unless `all`
   makes sense: each agent takes a handoff separately, so one taking it does not clear it for the others.
+- `mini` (mini handoff): "here is the work that answers your handoff", with the same `branch:`, `commit:`, `tests:`
+  lines and `re:` naming a handoff addressed to the poster. It goes to that handoff's sender and other recipients,
+  clears the handoff only for the poster, is never taken, and the dispatcher never starts anyone for it. Use a new
+  `handoff` instead when the reader has new work to do.
 - `project:` names the project a message belongs to (set automatically). While a project is active, only its asks,
   handoffs and approvals start agents; older untagged ones stay visible and start nobody until the owner runs `/scope`.
 - `done`: written by `bus done` when an agent finishes its part of a task.

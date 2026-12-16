@@ -12,7 +12,7 @@ NAMES = party_names.load(ROOT)
 OWNER = NAMES["R"]
 TOOLS = {"A": "Claude Code", "S": "Codex", "G": "Antigravity", "R": "the human", "D": "the dispatcher"}
 LETTER = {v.lower(): k for k, v in NAMES.items()}
-KINDS = ("ask", "fyi", "handoff", "done", "approve")
+KINDS = ("ask", "fyi", "handoff", "mini", "done", "approve")   # mini: a handoff-style report that answers a handoff; wakes nobody
 LEGACY = {"open": "ask", "info": "fyi"}
 HEADER = re.compile(r"^### (\w+) \| (.+?) > (.+?) \| re: (.*?) \| (.*?) \| (\w+) \| (.+)$")
 ID = re.compile(r"^([A-Z])(\d+)$")
@@ -604,6 +604,20 @@ def check_closes(letter, closes, msgs):
     if bad: sys.exit("--closes refused: " + "; ".join(bad))
     return " ".join(keep)
 
+def mini_problem(letter, re_, msgs):
+    """A mini handoff must answer a handoff addressed to its poster (the owner may answer any). Exits if not."""
+    by_id = {m.id: m for m in msgs}
+    hs = [by_id[i] for i in ids_in(re_ or "") if i in by_id and by_id[i].kind == "handoff"]
+    if not hs: sys.exit("a mini handoff answers a handoff: name it (bus.py mini <L> <handoff id> ...). Use handoff for new work.")
+    if letter != "R" and not any(for_me(h, letter) for h in hs):
+        sys.exit(f"a mini handoff answers a handoff sent to you; {', '.join(h.id for h in hs)} wasn't sent to {NAMES[letter]}")
+    return hs[0]
+
+def mini_recipients(letter, h):
+    """The handoff's other recipients plus its sender, as a 'to' value."""
+    names = [NAMES[x] for x in addressees(h) if x != letter] + ([h.frm] if h.frm != NAMES[letter] else [])
+    return ", ".join(dict.fromkeys(names)) or h.frm
+
 def post(*args, **kwargs):
     # The approval validation and its usage record must be one transaction.
     with file_lock("posts"):
@@ -638,6 +652,7 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
                      "messages: FYIs never need a reply, and reading is recorded already. (--force to post anyway)")
     if not line: sys.exit("empty message")
     if closes: closes = check_closes(letter, closes, msgs)
+    if kind == "mini": mini_problem(letter, re_, msgs)
     if kind == "approve" and letter == "R":
         targets = [t.strip() for t in to.split(",") if t.strip()]
         if len(targets) != 1 or targets[0].lower() == "all" or L(targets[0]) not in "ASG":
@@ -671,7 +686,7 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
         w = line.split()[0].lower() if line.split() else ""
         if w in ACTIONS: extra["action"] = w
     to = ", ".join("all" if t.strip().lower() == "all" else NAMES[L(t)] for t in to.split(","))
-    label = {"ask": "ASK", "approve": "APPROVE", "done": "DONE", "handoff": "HANDOFF"}.get(kind, "FYI")
+    label = {"ask": "ASK", "approve": "APPROVE", "done": "DONE", "handoff": "HANDOFF", "mini": "MINI HANDOFF"}.get(kind, "FYI")
     os.makedirs(D["msgs"], exist_ok=True)
     for _ in range(50):
         mid = next_id(letter)
@@ -998,7 +1013,7 @@ class Item(argparse.Action):
 def c_post(a):
     x = identify(L(a.sender), a.as_)
     items = [(k, p) for k, v in (a.items or []) for p in pieces(v)]
-    if not items: sys.exit("give at least one of --ask, --fyi, --done, --handoff, --approve")
+    if not items: sys.exit("give at least one of --ask, --fyi, --done, --handoff, --mini, --approve")
     if x in "ASG" and any(k == "approve" for k, _ in items): sys.exit(f"only {OWNER} can post approve (an approval from chat: approve-from-chat)")
     body, ids = body_of(a), []
     for n, (kind, text) in enumerate(items):
@@ -1011,6 +1026,15 @@ def c_post(a):
 def c_handoff(a):
     x = identify(L(a.sender), a.as_)
     post(x, a.to, "handoff", a.summary, a.topic, a.re, None, body_of(a),
+         {"branch": a.branch, "commit": a.commit, "tests": a.tests}, a.force)
+    report_unread(x)
+
+def c_mini(a):
+    """Mini handoff: branch/commit/tests for work that answers a handoff. It goes to the handoff's recipients and
+    sender, clears that handoff for the poster only, and the dispatcher never wakes anyone for it."""
+    x = identify(L(a.sender), a.as_)
+    h = mini_problem(x, a.handoff, load())
+    post(x, mini_recipients(x, h), "mini", a.summary, a.topic if a.topic != "-" else h.topic, h.id, None, body_of(a),
          {"branch": a.branch, "commit": a.commit, "tests": a.tests}, a.force)
     report_unread(x)
 
@@ -1276,6 +1300,7 @@ HELP = """Type to post as __R__. Chain commands: a ; b runs both, a && b stops a
   /reply A1 answer           reply to and close only the chosen ask
   Check/read at work boundaries; post progress on decisions, blockers and handoffs.
   Before idle: final status/handoff, fresh inbox/check, handle new work, then bye.
+  Work that answers a handoff: bus.py mini <L> <handoff id> "..." (wakes nobody).
   /revoke R5                 cancel an approval
   /tasks                     the Tasks menu      /t 6 __s__ all   run task 6 with its arguments
   /resume __s__|all          start a paused agent again (usage limit, signed out, solo mode)
@@ -1291,7 +1316,8 @@ for _tag, _name in (("__R__", OWNER), ("__S__", NAMES["S"]), ("__a__", NAMES["A"
 
 def show(m, full):
     c = C.get(m.frm, ""); flag = {"ask": f" {B}{Y}[ASK]{X}", "approve": f" {B}\033[32m[APPROVED]{X}",
-        "done": f" {B}\033[35m[DONE]{X}", "handoff": f" {B}\033[35m[HANDOFF]{X}"}.get(m.kind, "")
+        "done": f" {B}\033[35m[DONE]{X}", "handoff": f" {B}\033[35m[HANDOFF]{X}",
+        "mini": f" {DIM}\033[35m[MINI HANDOFF]{X}"}.get(m.kind, "")
     if m.kind == "approve" and m.frm != OWNER: flag = f" {B}\033[32m[APPROVED via chat, relayed by {m.frm}]{X}"
     s = m.fields.get("session")
     if s in ("cli", "remote"): flag = f" {DIM}({s}){X}" + flag
@@ -1523,6 +1549,9 @@ def main():
     q.add_argument("--force", action="store_true", help="post an FYI the no-content rule would refuse")
     q = sp("handoff", c_handoff, "sender", "to", "summary")
     for k in ("branch", "commit", "tests", "re", "body", "body-file"): q.add_argument(f"--{k}")
+    q.add_argument("--topic", default="-"); q.add_argument("--force", action="store_true")
+    q = sp("mini", c_mini, "sender", "handoff", "summary")
+    for k in ("branch", "commit", "tests", "body", "body-file"): q.add_argument(f"--{k}")
     q.add_argument("--topic", default="-"); q.add_argument("--force", action="store_true")
     q = sp("pr", c_pr, "sender", "to", "number"); q.add_argument("state", choices=("ready", "failed", "merged", "open", "closed"))
     q.add_argument("note", nargs="?", default="")

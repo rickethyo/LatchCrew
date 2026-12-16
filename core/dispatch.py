@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bus, align, doctor, limits
 
 CFG = os.path.join(bus.ROOT, "agents.json")
-TRIGGER = ("ask", "handoff", "approve")   # fyi and done never start anyone
+TRIGGER = ("ask", "handoff", "approve")   # fyi, mini (mini handoff) and done never start anyone
 
 def log(msg):
     line = f"{bus.now()} {msg}"
@@ -46,7 +46,7 @@ def prompt_for(letter, ids, cfg, also=()):
         "messages and the agent card (your rules). Don't run join or inbox, and don't read PROTOCOL.md. Read repository "
         "documents only if the work needs them. Handle only those messages. A message may list attachments with full paths: open them from there. Reply in short messages (one fact each, "
         "first line under 160 characters, detail in --body): `python {bus}/bus.py post {L} <to> --fyi '...'`, adding "
-        "`--closes <id>` only for asks. For each handoff or approval you accept, run `python {bus}/bus.py take {L} <id>`; reading alone does not take work. FYIs need no reply. If you can't finish, post an --ask saying what "
+        "`--closes <id>` only for asks. For each handoff or approval you accept, run `python {bus}/bus.py take {L} <id>`; reading alone does not take work. FYIs need no reply. When your work answers a handoff, report branch, commit and tests with `python {bus}/bus.py mini {L} <handoff id> '...' --branch B --commit C --tests T`: a mini handoff goes to that handoff's sender and recipients and wakes nobody. 'Done' or 'looks good' goes as a mini; findings someone must fix go as a new handoff or an ask. If you can't finish, post an --ask saying what "
         "you need. Check the bus at each meaningful work boundary and post progress after decisions, blockers or handoffs. Before going idle, always post a final status or handoff, read/check the bus, handle new messages, and run bye {L}. If you ask the owner a question, stay available for the configured reply window (default 180 seconds); bus.py bye enforces the bounded wait. Handle any reply and continue work. After the window expires, report what is still blocked and exit; timeout never grants approval."
         ).format(name=name, L=letter, tool=bus.TOOLS[letter], ids=", ".join(ids), show=" ".join([*ids, *also]), bus=bus.ROOT.replace("\\", "/"))
     cwd = cfg.get("cwd")

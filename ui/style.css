@@ -4658,3 +4658,6 @@ html[data-theme="xp"] .project-row.selected .project-branch { color: #fff; }
 html[data-theme="xp"] .project-row.selected .project-badge { color: #fff; border-color: #fff; background: transparent; }
 html[data-theme="light"] .project-chip { color: var(--text-primary); }
 @media (max-width: 760px) { .project-body { grid-template-columns: 1fr; } }
+
+/* Mini handoff: answers a handoff and wakes nobody, so it reads quieter than a handoff in every theme. */
+.kind-pill.mini      { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
