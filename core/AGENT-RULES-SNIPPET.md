@@ -8,6 +8,7 @@ Run commands as: `python "{{BUS}}/bus.py" <command>`. Run `whoami` first; your l
 - Interactive: `whoami`, `join <L>`, `inbox <L>`. Run `check` between work steps. Before ending a turn, if `check` says
   you are waiting on your own ask, `wait --until <id>`. Then `bye <L>`.
 - Small messages: one fact or request each, first line under 160 characters (ask 200), detail in `--body`.
+- Media: attach files with `post ... --attach <file>` (up to 5 images, audio, video or documents, 10 MB each). `show` prints each attachment's full path; open it from there.
 - Anything you need from someone is `post <L> <to> --ask "..."`. Progress goes in `status <L> "..."`.
 - Claim paths before editing: `claim <L> <slug> <paths...> --repo <repo>`; release when done.
 - Merging or pushing to the main branch needs the owner's `/approve` on the bus. Never post as another agent.

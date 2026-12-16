@@ -4543,3 +4543,47 @@ html[data-theme="christmas"] .toast {
   border-color: rgba(255, 210, 87, 0.55);
   color: #FBF7F0;
 }
+
+/* Replies the owner has not read yet stand out, and their thread opens by itself. */
+.thread-new-pill {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: #000;
+}
+.new-badge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: #000;
+}
+.msg-card.is-new {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.reply-to {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin: 2px 0 4px;
+}
+
+/* Media in messages */
+.attach-btn { padding: 0 11px; font-size: 15px; }
+.attach-tray { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.attach-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: var(--accent-subtle); border: 1px solid var(--accent-border);
+  border-radius: var(--radius-pill); padding: 2px 4px 2px 10px; font-size: 12px;
+}
+.attach-chip small { color: var(--text-muted); }
+.attach-chip button { background: transparent; border: 0; color: var(--text-muted); cursor: pointer; font-size: 14px; }
+.msg-attachments { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 2px; }
+.att-item { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; max-width: 100%; }
+.att-media { max-width: min(420px, 100%); max-height: 260px; border-radius: var(--radius-sm); border: 1px solid var(--border); }
+audio.att-media { width: 320px; max-height: none; }

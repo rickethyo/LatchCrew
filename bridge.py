@@ -218,6 +218,8 @@ class BusBridge:
 
         return {
             "id": m.id,
+            "attachments": [{"name": n, "kind": self._bus.kind_of(n) or "file"} for n in self._bus.attachments_of(m)]
+                           if hasattr(self._bus, "attachments_of") else [],
             "frm": frm,
             "letter": meta["letter"],
             "color": meta["color"],
@@ -507,6 +509,8 @@ class BusBridge:
             row["thread_id"] = root
             groups.setdefault(root, []).append(row)
         result = []
+        def unseen(row):   # an agent's message the owner has not read yet
+            return row.get("letter") != "R" and not any(r.get("letter") == "R" for r in row.get("receipts") or [])
         for root, rows in groups.items():
             root_row = next((row for row in rows if row["id"] == root), None)
             if root_row is None:
@@ -515,7 +519,9 @@ class BusBridge:
             result.append({"id": root, "root": root_row, "messages": rows,
                 "reply_count": sum(find(m.id) == root and m.id != root for m in msgs),
                 "open_count": sum(find(mid) == root for mid in open_ids),
-                "latest_when": rows[-1]["when"]})
+                "latest_when": rows[-1]["when"],
+                "unread_count": sum(unseen(r) for r in rows if r["id"] != root)})
+        result.sort(key=lambda t: t["latest_when"])   # newest activity last, so a new reply moves its thread to the bottom
         return result
 
     # ---- Public JS-callable API ----
@@ -675,6 +681,44 @@ class BusBridge:
             release_updater.install_update(path, confirmed=True)
             with self._lock: self._update.update(phase="installer_started")
         return self._update_worker("installing", install)
+
+    # ---- attachments (media in messages) ----
+    MIME = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp", "bmp": "image/bmp",
+            "mp3": "audio/mpeg", "wav": "audio/wav", "m4a": "audio/mp4", "ogg": "audio/ogg", "flac": "audio/flac", "aac": "audio/aac",
+            "opus": "audio/ogg", "mp4": "video/mp4", "webm": "video/webm", "mov": "video/quicktime", "mkv": "video/x-matroska"}
+
+    def pick_attachments(self) -> dict:
+        """Open the system file picker; returns the files that may be attached (the rest are listed as refused)."""
+        if self.readonly or not getattr(self, "_window", None): return {"ok": False, "files": [], "output": "File picker unavailable."}
+        try:
+            import webview
+            chosen = self._window.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=True) or []
+        except Exception as e:
+            return {"ok": False, "files": [], "output": f"File picker failed: {e}"}
+        files, refused = [], []
+        for p in chosen:
+            name = os.path.basename(p); size = os.path.getsize(p) if os.path.isfile(p) else 0
+            if self._bus.kind_of(name) is None: refused.append(f"{name}: type not allowed")
+            elif size > self._bus.ATTACH_MAX_BYTES: refused.append(f"{name}: over {self._bus.ATTACH_MAX_BYTES // 1048576} MB")
+            else: files.append({"path": p, "name": name, "size": size, "kind": self._bus.kind_of(name)})
+        return {"ok": True, "files": files, "output": "; ".join(refused)}
+
+    def get_attachment(self, mid, name) -> dict:
+        """Inline data for an image, audio or video attachment (shown in the feed)."""
+        p = self._bus.attachment_path(mid, name)
+        if not p: return {"ok": False, "output": "File is missing."}
+        kind = self._bus.kind_of(name)
+        if kind not in ("image", "audio", "video"): return {"ok": False, "output": "Not previewable."}
+        import base64
+        mime = self.MIME.get(name.rsplit(".", 1)[-1].lower(), "application/octet-stream")
+        return {"ok": True, "kind": kind, "uri": f"data:{mime};base64," + base64.b64encode(Path(p).read_bytes()).decode("ascii")}
+
+    def open_attachment(self, mid, name) -> dict:
+        p = self._bus.attachment_path(mid, name)
+        if not p: return {"ok": False, "output": "File is missing."}
+        try: os.startfile(p)   # opens with the user's own default app
+        except (OSError, AttributeError) as e: return {"ok": False, "output": str(e)}
+        return {"ok": True, "output": "Opened."}
 
     def reply_in_thread(self, root_id, letter, kind, text, close_ids=None):
         if self.readonly: return {"ok": False, "output": "Read-only preview mode."}
@@ -855,7 +899,7 @@ class BusBridge:
             except BaseException as e:
                 return {"ok": False, "output": str(e)}
 
-    def run_command(self, line: str) -> dict:
+    def run_command(self, line: str, attachments=None) -> dict:
         """Run any AgentBus console command through bus.run_line (supports chains ; and &&)."""
         line = (line or "").strip()
         if not line:
@@ -879,7 +923,7 @@ class BusBridge:
         buf = io.StringIO()
         with self._lock:
             try:
-                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf), self._bus.with_attachments(attachments or []):
                     succeeded = self._bus.run_line(line, self._st, out=print)
             except SystemExit as e:
                 if e.code == "quit":

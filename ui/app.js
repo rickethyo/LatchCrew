@@ -22,6 +22,7 @@
     expandedThreads: new Set(),
     collapsedThreads: new Set(),
     activeThreadReplyId: "",
+    attachments: [],
     threadReplyDraft: { rootId: "", letter: "S", kind: "fyi", text: "", closeIds: [] },
     lastFeedSig: "",
     lastPartiesSig: "",
@@ -1248,8 +1249,9 @@
     return out;
   }
 
-  function isThreadExpanded(threadId, openCount, matchedReply) {
+  function isThreadExpanded(threadId, openCount, matchedReply, unread = 0) {
     if (state.activeThreadReplyId === threadId) return true;
+    if (unread > 0 && !state.collapsedThreads.has(threadId)) { state.expandedThreads.add(threadId); return true; }
     if (state.expandedThreads.has(threadId)) return true;
     if (state.collapsedThreads.has(threadId)) return false;
     return openCount > 0 || matchedReply;
@@ -1272,13 +1274,67 @@
     return { letter: "S", kind: "fyi" };
   }
 
+  function formatSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
+
+  function renderAttachTray() {
+    const tray = $("attach-tray");
+    if (!tray) return;
+    tray.hidden = !state.attachments.length;
+    tray.innerHTML = state.attachments.map((f, i) =>
+      `<span class="attach-chip">${f.kind === "image" ? "🖼" : f.kind === "audio" ? "🎵" : f.kind === "video" ? "🎬" : "📄"} ${esc(f.name)} <small>${formatSize(f.size)}</small>` +
+      `<button type="button" data-remove-attach="${i}" aria-label="Remove ${esc(f.name)}">×</button></span>`).join("");
+    tray.querySelectorAll("[data-remove-attach]").forEach((b) => b.addEventListener("click", () => {
+      state.attachments.splice(Number(b.dataset.removeAttach), 1); renderAttachTray();
+    }));
+  }
+
+  async function pickAttachments() {
+    const bridge = api();
+    if (!bridge || typeof bridge.pick_attachments !== "function") { showToast("Attaching files needs the desktop app.", true); return; }
+    const res = await bridge.pick_attachments();
+    if (res && res.output) showToast(res.output, !res.ok);
+    const have = new Set(state.attachments.map((f) => f.path));
+    for (const f of (res && res.files) || []) if (!have.has(f.path) && state.attachments.length < 5) state.attachments.push(f);
+    renderAttachTray();
+  }
+
+  function attachmentsHtml(m) {
+    if (!m.attachments || !m.attachments.length) return "";
+    return `<div class="msg-attachments">` + m.attachments.map((a) => {
+      const id = esc(m.id), nm = esc(a.name);
+      const media = a.kind === "image" ? `<img class="att-media" alt="${nm}" data-att-load="${id}|${nm}" />`
+        : a.kind === "audio" ? `<audio class="att-media" controls preload="none" data-att-load="${id}|${nm}"></audio>`
+        : a.kind === "video" ? `<video class="att-media" controls preload="none" data-att-load="${id}|${nm}"></video>` : "";
+      return `<div class="att-item">${media}<button type="button" class="mini-btn" data-att-open="${id}|${nm}">📎 ${nm}</button></div>`;
+    }).join("") + `</div>`;
+  }
+
+  function wireAttachments(root) {
+    const bridge = api();
+    root.querySelectorAll("[data-att-load]").forEach((el) => {
+      if (el.dataset.attDone) return;
+      el.dataset.attDone = "1";
+      const [mid, name] = el.dataset.attLoad.split("|");
+      if (bridge && bridge.get_attachment) bridge.get_attachment(mid, name).then((r) => { if (r && r.ok) el.src = r.uri; });
+    });
+    root.querySelectorAll("[data-att-open]").forEach((b) => b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const [mid, name] = b.dataset.attOpen.split("|");
+      if (bridge && bridge.open_attachment) bridge.open_attachment(mid, name).then((r) => { if (r && !r.ok) showToast(r.output, true); });
+    }));
+  }
+
   function renderMessageCardHtml(m, opts = {}) {
     const { isReply = false, threadRootId = "", threadBarHtml = "", canThreadReply = false } = opts;
+    const isNew = isReply && m.letter !== "R" && !(m.receipts || []).some((r) => r.letter === "R");
+    const replyTo = isReply && m.re && m.re.length
+      ? `<div class="reply-to">↩ replying to ${esc(m.re.join(", "))}</div>` : "";
     const cls = [
       "msg-card",
       isReply ? "is-reply" : "",
       m.isOpenAsk ? "is-open-ask" : "",
       m.isRevoked ? "is-revoked" : "",
+      isNew ? "is-new" : "",
     ].filter(Boolean).join(" ");
     const sess = m.session ? `<span class="sess-tag ${m.session === "remote" ? "remote" : ""}">${esc(m.session)}</span>` : "";
     const bodyHtml = m.body
@@ -1310,6 +1366,7 @@
       <article class="${cls}" style="--card-accent:${m.color}" data-msg-id="${esc(m.id)}">
         <div class="msg-head">
           <span class="msg-id">${esc(m.id)}</span>
+          ${isNew ? `<span class="new-badge">NEW</span>` : ""}
           <span class="msg-sender" style="color:${m.color}">${m.icon} ${esc(m.frm)}</span>
           ${sess}
           <span class="msg-arrow">→</span>
@@ -1319,8 +1376,10 @@
             <span class="msg-time" title="${esc(timeTitle)}">${esc(timeEt)}</span>
           </div>
         </div>
+        ${replyTo}
         <div class="msg-subject">${esc(m.subject)}</div>
         ${bodyHtml}
+        ${attachmentsHtml(m)}
         ${renderReceiptStrip(m)}
         <div class="msg-foot">
           ${chips.join("")}
@@ -1421,7 +1480,7 @@
       const collapsedSig = Array.from(state.collapsedThreads).sort().join(",");
       const msgSig = (m) => `${m.id}:${m.isOpenAsk}:${m.isRevoked}:${(m.receipts || []).length}:${(m.taken || m.takenBy || []).length}`;
       const sig = `T|${tList.map(({ thread, root, replies }) =>
-        `${thread.id}:${thread.reply_count}:${thread.open_count}:${msgSig(root)}:${replies.map(msgSig).join(".")}`
+        `${thread.id}:${thread.reply_count}:${thread.open_count}:${thread.unread_count}:${msgSig(root)}:${replies.map(msgSig).join(".")}`
       ).join("|")}|E:${expandedSig}|C:${collapsedSig}|R:${state.activeThreadReplyId}|F:${state.fullBodies}`;
 
       $("feed-count").textContent = `Showing ${tList.length} conversation${tList.length === 1 ? "" : "s"} (${visibleMsgCount} of ${snap.totalMessages} messages)`;
@@ -1437,13 +1496,15 @@
       feed.innerHTML = tList.map(({ thread, root, replies, matchedReply }) => {
         const totalReplies = Math.max(Number(thread.reply_count) || 0, replies.length);
         const openCount = Number(thread.open_count) || 0;
-        const expanded = isThreadExpanded(thread.id, openCount, matchedReply);
+        const unread = Number(thread.unread_count) || 0;
+        const expanded = isThreadExpanded(thread.id, openCount, matchedReply, unread);
         const hasReplies = totalReplies > 0;
 
         let threadBarHtml = "";
         if (hasReplies) {
           const arrow = expanded ? "▾" : "▸";
           const replyLbl = `${totalReplies} repl${totalReplies === 1 ? "y" : "ies"}`;
+          const newPill = unread > 0 ? `<span class="thread-new-pill">${unread} new</span>` : "";
           const openPill = openCount > 0 ? `<span class="thread-open-pill">${openCount} open</span>` : "";
           const lastWhen = thread.latest_when ? `<span class="thread-latest-meta">Last reply ${esc(formatEastern(thread.latest_when))}</span>` : "";
           threadBarHtml = `
@@ -1451,6 +1512,7 @@
               <button type="button" class="thread-toggle-btn" data-toggle-thread="${esc(thread.id)}" aria-expanded="${expanded ? "true" : "false"}">
                 ${arrow} ${esc(replyLbl)}
               </button>
+              ${newPill}
               ${openPill}
               ${lastWhen}
             </div>
@@ -1498,6 +1560,7 @@
 
       wireFeedCardHandlers(feed);
       wireThreadHandlers(feed);
+      wireAttachments(feed);
       if (wasAtBottom || !feed.scrollTop) {
         feed.scrollTop = feed.scrollHeight;
       }
@@ -2277,10 +2340,12 @@
       return false;
     }
 
+    $("btn-attach").addEventListener("click", pickAttachments);
     $("composer-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const line = cmdInput.value.trim();
       if (!line) return;
+      const files = state.attachments.map((f) => f.path);
       state.cmdHistory.push(line);
       state.cmdHistIdx = -1;
 
@@ -2298,7 +2363,8 @@
       }
 
       cmdInput.value = "";
-      const res = await api().run_command(line);
+      const res = await api().run_command(line, files);
+      if (res && res.ok) { state.attachments = []; renderAttachTray(); }
       if (res && typeof res.openApprove === "string") {
         if (res.output) showToast(res.output, false);
         openApproveModal(res.openApprove);
