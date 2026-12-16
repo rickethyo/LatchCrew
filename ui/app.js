@@ -1201,6 +1201,7 @@
       return `<span class="kind-pill approve">APPROVED</span>`;
     }
     if (m.kind === "handoff") return `<span class="kind-pill handoff">HANDOFF</span>`;
+    if (m.kind === "mini") return `<span class="kind-pill mini" title="Answers a handoff; wakes nobody">MINI HANDOFF</span>`;
     if (m.kind === "done") return `<span class="kind-pill done">DONE</span>`;
     return `<span class="kind-pill fyi">FYI</span>`;
   }
@@ -2306,7 +2307,7 @@
             agentMap[nm.toLowerCase()] = nm;
           }
         }
-        const kindMap = { ask: "ask", asks: "ask", open: "open-ask", "open-ask": "open-ask", approve: "approve", approvals: "approve", handoff: "handoff", done: "done", fyi: "fyi" };
+        const kindMap = { ask: "ask", asks: "ask", open: "open-ask", "open-ask": "open-ask", approve: "approve", approvals: "approve", handoff: "handoff", handoffs: "handoff", mini: "mini", minis: "mini", done: "done", fyi: "fyi" };
         if (agentMap[argLow]) {
           state.filterAgent = agentMap[argLow];
           $("agent-filters").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.agent === state.filterAgent));

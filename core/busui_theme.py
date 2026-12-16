@@ -46,6 +46,7 @@ KIND = {
     "approve": ("APPROVED", "bold #0E1117 on #4ADE80"),
     "done": ("DONE", "bold #A7F3D0 on #14352A"),
     "handoff": ("HANDOFF", "bold #0E1117 on #C084FC"),
+    "mini": ("MINI HANDOFF", "#C084FC"),
     "fyi": ("FYI", "#94A3B8"),
 }
 
