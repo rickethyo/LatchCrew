@@ -59,6 +59,7 @@ class SessionGuardTests(unittest.TestCase):
             spawn.assert_not_called()
 
     def test_failed_launch_releases_reservation(self):
+        Path(self.fixture.root, "agents.json").write_text(json.dumps({"agents": {"S": {"cmd": ["unused"]}}}))
         with patch.object(self.dispatch.subprocess, "Popen", side_effect=OSError("not installed")):
             with self.assertRaises(OSError): self.dispatch.launch("S", [], {"cmd": ["unused"]})
         self.assertIsNone(self.bus.active_session("S"))

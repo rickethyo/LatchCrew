@@ -47,7 +47,7 @@ def clean_url(url):
 
 
 def _same(a, b):
-    return os.path.normcase(os.path.abspath(str(a))).rstrip("\\/") == os.path.normcase(os.path.abspath(str(b))).rstrip("\\/")
+    return os.path.normcase(os.path.realpath(str(a))).rstrip("\\/") == os.path.normcase(os.path.realpath(str(b))).rstrip("\\/")
 
 
 def describe(path):
@@ -280,7 +280,8 @@ def activate(bus_dir, pid, busy=lambda letter: False, lock=None):
     if refused: return refused
     placed = plan(project, agents, party_names.load(bus_dir))
     problems = [f"{x}: {p['note']}" for x, p in placed.items() if p["action"] == "error"]
-    folders = [os.path.normcase(os.path.abspath(p["cwd"])) for p in placed.values() if p["cwd"]]
+    # realpath: a junction or symlink to another agent's folder is the same folder
+    folders = [os.path.normcase(os.path.realpath(p["cwd"])) for p in placed.values() if p["cwd"]]
     if project.get("layout") == "worktrees" and len(folders) != len(set(folders)):
         problems.append("two agents would share one folder; give each its own branch or custom folder")
     for letter, p in placed.items():

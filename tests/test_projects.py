@@ -101,6 +101,17 @@ class ProjectTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertNotIn("project", agent_setup.read_config(self.bus)["config"])
 
+    @unittest.skipIf(sys.platform == "win32", "symlinks need extra rights on Windows; realpath also resolves junctions")
+    def test_linked_folder_counts_as_the_same_folder(self):
+        p = projects.add(self.bus, str(self.repo), self.config["agents"])
+        self.assertTrue(projects.activate(self.bus, p["id"])["ok"])
+        link = self.repo.parent / "link-to-claude"
+        link.symlink_to(self.repo.parent / "app-Claude", target_is_directory=True)
+        projects.update(self.bus, p["id"], {"folders": {"S": str(link)}})
+        result = projects.activate(self.bus, p["id"])
+        self.assertFalse(result["ok"])
+        self.assertIn("share one folder", " ".join(result["problems"]))
+
     def test_edit_roots_stay_unless_project_sets_them(self):
         cfg = json.loads((self.bus / "agents.json").read_text())
         cfg["agents"]["A"]["edit_roots"] = [str(self.bus)]
