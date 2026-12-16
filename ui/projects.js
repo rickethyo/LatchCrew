@@ -30,14 +30,14 @@
   function project(id) { return (st.data?.projects || []).find((p) => p.id === id); }
   function activeProject() { return project(st.data?.active); }
 
-  async function load() {
+  async function load(force = false) {
     if (!api() || !api().list_projects) return;
     const res = await api().list_projects();
     if (!res || !res.ok) { toast(res?.output || "Could not read the project list.", true); return; }
     st.data = res;
     if (st.selected && !project(st.selected)) st.selected = "";
     renderChip();
-    if (!$("project-modal").hidden && !$("project-detail").contains(document.activeElement)) render();   // never under the cursor of an edit
+    if (!$("project-modal").hidden && (force || !$("project-detail").contains(document.activeElement))) render();   // never under the cursor of an edit
     if (!st.welcomed && !res.active && !res.readonly) { st.welcomed = true; open(true); }
   }
 
@@ -144,14 +144,14 @@
   async function save(id, changes) {
     const res = await api().update_project(id, changes);
     if (!res.ok) toast(res.output, true);
-    await load();
+    await load(true);   // the edit control may still have focus; redraw anyway
   }
 
   async function rowAction(id, act) {
     const p = project(id);
     if (!p) return;
     if (act === "pin") await save(id, { pinned: !p.pinned });
-    else if (act === "forget") { const r = await api().forget_project(id); toast(r.output, !r.ok); if (st.selected === id) st.selected = ""; await load(); }
+    else if (act === "forget") { const r = await api().forget_project(id); toast(r.output, !r.ok); if (r.ok && st.selected === id) st.selected = ""; await load(); }
     else if (act === "locate") {   // same entry, new place: settings and scoped messages stay with it
       const r = await api().locate_project(id);
       if (r.cancelled) return;
@@ -175,6 +175,8 @@
     st.busy = true;
     const btn = $("btn-project-switch");
     if (btn) { btn.disabled = true; btn.textContent = "Switching…"; }
+    const retry = $("btn-project-retry");
+    if (retry) retry.disabled = true;
     try {
       const res = await api().switch_project(id);
       st.notice = res.retry ? { id, text: res.output } : null;   // kept in state, so a redraw doesn't drop Retry
@@ -184,7 +186,7 @@
       } else if (!res.retry) toast(res.output, true);
     } finally {
       st.busy = false;
-      await load();
+      await load(true);   // Retry holds focus inside the detail pane, which would skip the redraw
     }
   }
 

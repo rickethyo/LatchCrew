@@ -4655,5 +4655,6 @@ html[data-theme="xp"] .project-row.selected { background: #316ac5; border-color:
 html[data-theme="xp"] .project-row.selected .project-name,
 html[data-theme="xp"] .project-row.selected .project-line2,
 html[data-theme="xp"] .project-row.selected .project-branch { color: #fff; }
+html[data-theme="xp"] .project-row.selected .project-badge { color: #fff; border-color: #fff; background: transparent; }
 html[data-theme="light"] .project-chip { color: var(--text-primary); }
 @media (max-width: 760px) { .project-body { grid-template-columns: 1fr; } }
