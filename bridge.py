@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import types
@@ -22,6 +23,7 @@ from core import updater as release_updater
 
 import agent_permissions
 import agent_setup
+import projects
 from lifecycle import DispatcherController
 
 AGENTS = "ASG"
@@ -989,6 +991,73 @@ class BusBridge:
                 return {"ok": True, "output": f"{self._bus.NAMES.get(letter, letter)}: {done}"}
             except (OSError, ValueError, AttributeError, TypeError) as e:
                 return {"ok": False, "output": str(e)}
+
+    # ---- projects (the repository the agents work in) ----
+    def _agents_cfg(self) -> dict:
+        return agent_setup.read_config(self._bus_dir)["config"].get("agents", {})
+
+    def _busy(self, letter) -> bool:
+        cfg = agent_setup.read_config(self._bus_dir)["config"]
+        return bool(self._dispatch.live(letter, cfg.get("live_minutes", 5)))
+
+    def list_projects(self) -> dict:
+        try:
+            data = projects.recent(self._bus_dir)
+            agents = self._agents_cfg()
+            names = {x: self._bus.NAMES.get(x, x) for x in AGENTS}
+            for p in data["projects"]:
+                p["plan"] = projects.plan(p, agents, names) if p["found"] else {}
+            return {"ok": True, "readonly": self.readonly, **data,
+                    "agents": [{"letter": x, "name": names.get(x, x), "enabled": a.get("enabled", True),
+                                "cwd": a.get("cwd", ""), "branch": a.get("branch", "")} for x, a in agents.items()]}
+        except (OSError, ValueError) as e:
+            return {"ok": False, "output": str(e), "projects": [], "active": None, "agents": []}
+
+    def pick_project_folder(self) -> dict:
+        """Open the system folder picker and add the folder to the recent list (it isn't activated yet)."""
+        if self.readonly or not getattr(self, "_window", None): return {"ok": False, "output": "Folder picker unavailable."}
+        try:
+            import webview
+            chosen = self._window.create_file_dialog(webview.FileDialog.FOLDER) or []
+        except Exception as e:
+            return {"ok": False, "output": f"Folder picker failed: {e}"}
+        if not chosen: return {"ok": False, "cancelled": True, "output": ""}
+        return self.add_project(str(chosen[0]))
+
+    def add_project(self, path: str) -> dict:
+        if self.readonly: return {"ok": False, "output": "Read-only preview mode."}
+        with self._lock:
+            try:
+                info = projects.describe(path)
+                p = projects.add(self._bus_dir, path, self._agents_cfg())
+                note = "" if info["git"] else " It isn't a Git repository, so every agent will share the folder."
+                return {"ok": True, "project": p, "output": f"Added {p['name']}.{note}"}
+            except (OSError, ValueError) as e:
+                return {"ok": False, "output": str(e)}
+
+    def update_project(self, pid: str, changes: dict) -> dict:
+        if self.readonly: return {"ok": False, "output": "Read-only preview mode."}
+        with self._lock:
+            try: return {"ok": True, "project": projects.update(self._bus_dir, pid, changes or {}), "output": "Saved."}
+            except (OSError, ValueError) as e: return {"ok": False, "output": str(e)}
+
+    def forget_project(self, pid: str) -> dict:
+        if self.readonly: return {"ok": False, "output": "Read-only preview mode."}
+        with self._lock:
+            projects.forget(self._bus_dir, pid)
+            return {"ok": True, "output": "Removed from the list. Its files are untouched."}
+
+    def switch_project(self, pid: str) -> dict:
+        """Point every agent at a project. Refused while any agent is live or has a reserved run."""
+        if self.readonly: return {"ok": False, "output": "Read-only preview mode."}
+        with self._lock:
+            try:
+                result = projects.activate(self._bus_dir, pid, busy=self._busy,
+                                           lock=lambda x: self._bus.file_lock(f"session-{x}"))
+            except (OSError, ValueError, subprocess.SubprocessError, TimeoutError) as e:
+                return {"ok": False, "output": str(e)}
+            text = result["message"] + ("" if not result.get("problems") else " " + "; ".join(result["problems"]))
+            return {**result, "output": text}
 
     def start_doctor(self) -> dict:
         if self._doctor_running:

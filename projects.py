@@ -10,6 +10,7 @@ names it, and an existing worktree on the agent's branch is reused rather than d
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -124,7 +125,8 @@ def new_project(path, agents, info=None):
     branches = default_branches(agents, base) if info["git"] else {}
     return {"id": project_id(top), "name": Path(top).name, "path": top, "remote": info["remote"], "pinned": False,
             "lastUsed": 0, "layout": "worktrees" if info["git"] else "shared", "baseBranch": base,
-            "branches": branches, "allowedBranches": list(dict.fromkeys([base, *branches.values()])), "folders": {}}
+            "branches": branches, "allowedBranches": list(dict.fromkeys([base, *branches.values()])), "folders": {},
+            "editRoots": {}}
 
 
 def recent(bus_dir):
@@ -166,7 +168,7 @@ def update(bus_dir, pid, changes):
     data = load(bus_dir)
     project = _find(data, pid)
     if project is None: raise ValueError("No such project.")
-    for key in ("pinned", "layout", "branches", "allowedBranches", "folders"):
+    for key in ("pinned", "layout", "branches", "allowedBranches", "folders", "editRoots"):
         if key in changes: project[key] = changes[key]
     problems = settings_problems(project)
     if problems: raise ValueError("; ".join(problems))
@@ -187,6 +189,9 @@ def settings_problems(project):
         if branch and branch not in allowed: out.append(f"{letter}: branch {branch} is not in this project's allowed list")
     for letter, folder in (project.get("folders") or {}).items():
         if folder and not os.path.isabs(folder): out.append(f"{letter}: custom folder must be a full path")
+    for letter, roots in (project.get("editRoots") or {}).items():
+        if not isinstance(roots, list) or not all(isinstance(r, str) and os.path.isabs(r) for r in roots):
+            out.append(f"{letter}: extra edit folders must be full paths")
     return out
 
 
@@ -233,23 +238,20 @@ def make_worktree(project, folder, branch):
     return None if ok else (err.splitlines() or ["git worktree add failed"])[-1]
 
 
-def activate(bus_dir, pid, busy=lambda letter: False):
-    """Point every enabled agent at the project and make it the active one. {ok, message, placed, problems}."""
+def activate(bus_dir, pid, busy=lambda letter: False, lock=None):
+    """Point every enabled agent at the project and make it the active one. {ok, message, placed, problems}.
+    busy(letter) says whether an agent is live or reserved; lock(letter) is its session lock (the one a run takes to
+    reserve itself). Worktrees are made first; then, holding every agent's lock, Latch checks that nobody is working
+    and rewrites agents.json, so no run can start between the check and the write."""
     data = load(bus_dir)
     project = _find(data, pid)
     if project is None: return {"ok": False, "message": "No such project.", "problems": []}
     if not Path(project["path"]).is_dir(): return {"ok": False, "message": f"Folder not found: {project['path']}", "problems": []}
     problems = settings_problems(project)
     if problems: return {"ok": False, "message": "Fix the project settings first.", "problems": problems}
-    state = agent_setup.read_config(bus_dir)
-    config = state["config"]
-    agents = config.get("agents", {})
-    working = [letter for letter in agents if busy(letter)]
-    if working:
-        names = party_names.load(bus_dir)
-        who = ", ".join(names.get(x, x) for x in working)
-        return {"ok": False, "busy": working, "problems": [],
-                "message": f"{who} {'is' if len(working) == 1 else 'are'} still working. Switch once every agent is idle."}
+    agents = agent_setup.read_config(bus_dir)["config"].get("agents", {})
+    refused = _busy_result(bus_dir, agents, busy)
+    if refused: return refused
     placed = plan(project, agents, party_names.load(bus_dir))
     problems = [f"{x}: {p['note']}" for x, p in placed.items() if p["action"] == "error"]
     for letter, p in placed.items():
@@ -259,18 +261,45 @@ def activate(bus_dir, pid, busy=lambda letter: False):
         elif p["action"] == "custom" and not Path(p["cwd"]).is_dir():
             problems.append(f"{letter}: folder not found: {p['cwd']}")
     if problems: return {"ok": False, "message": "The project was not switched.", "problems": problems, "placed": placed}
-    for letter, p in placed.items():
-        agents[letter]["cwd"] = p["cwd"]
-        if p["branch"]: agents[letter]["branch"] = p["branch"]
-        else: agents[letter].pop("branch", None)
-    config["project"] = {"id": project["id"], "name": project["name"], "path": project["path"],
-                         "remote": project.get("remote", ""), "allowed_branches": project.get("allowedBranches", [])}
-    result = agent_setup.save_config(bus_dir, config, True, state["sha256"])
-    if not result["ok"]:
-        return {"ok": False, "message": "agents.json was not saved.", "problems": result["problems"], "placed": placed}
+    with contextlib.ExitStack() as held:
+        for letter in sorted(agents):
+            if lock: held.enter_context(lock(letter))
+        result = _write(bus_dir, project, placed, busy)
+    if not result["ok"]: return result
     data = load(bus_dir)   # reread: worktree creation may have taken a while
     project = _find(data, pid) or project
     project["lastUsed"] = time.time()
     data["active"] = pid
     save(bus_dir, data)
     return {"ok": True, "message": f"Agents now work in {project['name']}.", "placed": placed, "problems": []}
+
+
+def _busy_result(bus_dir, agents, busy):
+    working = [letter for letter in agents if busy(letter)]
+    if not working: return None
+    names = party_names.load(bus_dir)
+    who = ", ".join(names.get(x, x) for x in working)
+    return {"ok": False, "busy": working, "problems": [], "retry": True,
+            "message": f"{who} {'is' if len(working) == 1 else 'are'} still working. Try again once every agent is idle."}
+
+
+def _write(bus_dir, project, placed, busy):
+    state = agent_setup.read_config(bus_dir)
+    config = state["config"]
+    agents = config.get("agents", {})
+    refused = _busy_result(bus_dir, agents, busy)   # again, now that nobody can reserve
+    if refused: return refused
+    for letter, p in placed.items():
+        if letter not in agents: continue
+        agents[letter]["cwd"] = p["cwd"]
+        if p["branch"]: agents[letter]["branch"] = p["branch"]
+        else: agents[letter].pop("branch", None)
+        roots = (project.get("editRoots") or {}).get(letter, [])   # extra edit folders belong to a project too
+        if roots: agents[letter]["edit_roots"] = roots
+        else: agents[letter].pop("edit_roots", None)
+    config["project"] = {"id": project["id"], "name": project["name"], "path": project["path"],
+                         "remote": project.get("remote", ""), "allowed_branches": project.get("allowedBranches", [])}
+    result = agent_setup.save_config(bus_dir, config, True, state["sha256"])
+    if not result["ok"]:
+        return {"ok": False, "message": "agents.json was not saved.", "problems": result["problems"], "placed": placed}
+    return {"ok": True}

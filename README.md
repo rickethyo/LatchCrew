@@ -16,6 +16,14 @@ Agents stay available after asking the owner a question. Set `owner_reply_wait_s
 
 Resolved feed entries can be hidden through the bus's `state/feed-hidden.json` list of message IDs. The history remains intact, and open questions remain visible even if their IDs appear in that list. Remove IDs from the list to show them again.
 
+## Projects
+
+Press the **Project** chip in the console header (or Ctrl+O) to choose the repository your agents work in. The list keeps recent projects (pin, remove, filter, and Locate for a folder that moved); **Open folder** adds one. When no project is active, the console opens on this page.
+
+Switching points every enabled agent at the project. By default each agent gets its own Git worktree next to the main checkout (`<repo>-<agent name>`) on its own branch, such as `claude/main`, `codex/main` and `gemini/main`; an existing worktree on that branch is reused. Each project keeps its own list of allowed branches, and Latch never creates a branch outside it. Choose **One shared folder** for a folder that isn't a Git repository or for one agent. Extra edit folders belong to a project too.
+
+A switch is refused while any agent is working or has a reserved run; retry once they are idle. Messages carry the project they were posted in, and the dispatcher only wakes agents for the active project's asks, handoffs and approvals. Messages from before projects existed count for every project. The project list lives in the bus folder's `projects.json`; removing a project from the list never deletes files or worktrees.
+
 ## Releases
 
 GitHub Releases in this repository will host Windows installers and their checksums. Release publication and signing are separate from source validation. Do not publish an installer until its matching source revision and Windows package checks pass.

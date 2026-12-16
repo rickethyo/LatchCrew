@@ -1,0 +1,73 @@
+"""Messages carry the active project; wakes and launches only happen for the project agents work in now."""
+import contextlib
+import io
+import json
+from pathlib import Path
+import os
+import unittest
+from unittest.mock import patch
+import test_receipts
+
+
+class ProjectScopingTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = test_receipts.ReceiptTests()
+        self.fixture.setUp()
+        self.bus, self.dispatch, self.root = self.fixture.bus, self.fixture.dispatch, self.fixture.root
+        self.cfg = {"agents": {"S": {"cmd": ["unused", "{prompt}"], "cwd": str(self.root)}}}
+
+    def tearDown(self): self.fixture.tearDown()
+
+    def activate(self, pid):
+        self.cfg["project"] = {"id": pid, "name": pid, "path": str(self.root), "allowed_branches": ["main", "codex/main"]}
+        (self.root / "agents.json").write_text(json.dumps(self.cfg))
+
+    def post(self, who="R", to="S", kind="ask", **kw):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return self.bus.post(who, to, kind, "Please look at the scoped task", **kw)
+
+    def project(self, mid):
+        return next(m for m in self.bus.load() if m.id == mid).fields.get("project", "")
+
+    def test_posts_are_tagged_with_active_project_and_replies_inherit(self):
+        untagged = self.post()
+        self.assertEqual(self.project(untagged), "")
+        self.activate("alpha")
+        ask = self.post()
+        self.assertEqual(self.project(ask), "alpha")
+        self.activate("beta")
+        reply = self.post("S", "R", "fyi", re_=ask)
+        self.assertEqual(self.project(reply), "alpha")   # the thread it answers wins over the active project
+        with patch.dict(os.environ, {"AGENTBUS_PROJECT": "gamma"}):
+            self.assertEqual(self.project(self.post("S", "R", "fyi")), "gamma")   # a pinned run keeps its project
+
+    def test_dispatcher_only_wakes_for_active_project(self):
+        legacy = self.post()
+        self.activate("alpha")
+        alpha = self.post()
+        self.activate("beta")
+        ids = {m.id for m in self.dispatch.pending_for("S", self.bus.load())}
+        self.assertEqual(ids, {legacy})   # alpha's ask waits until alpha is active again
+        self.activate("alpha")
+        ids = {m.id for m in self.dispatch.pending_for("S", self.bus.load())}
+        self.assertEqual(ids, {legacy, alpha})
+
+    def test_launch_refuses_when_agents_json_changed_after_planning(self):
+        self.activate("alpha")
+        planned = dict(self.cfg["agents"]["S"])
+        self.cfg["agents"]["S"]["cwd"] = str(self.root / "elsewhere")
+        (self.root / "agents.json").write_text(json.dumps(self.cfg))
+        with patch.object(self.dispatch.subprocess, "Popen") as spawn:
+            with self.assertRaises(self.dispatch.Switched): self.dispatch.launch("S", [], planned)
+            spawn.assert_not_called()
+        self.assertIsNone(self.bus.active_session("S"))   # the reservation was given back
+
+    def test_prompt_names_project_and_allowed_branches(self):
+        self.activate("alpha")
+        text = self.dispatch.prompt_for("S", ["S1"], self.cfg["agents"]["S"])
+        self.assertIn("Project: alpha", text)
+        self.assertIn("main, codex/main", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

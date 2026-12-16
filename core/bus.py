@@ -20,7 +20,7 @@ STALE = timedelta(hours=2)
 ACTIONS = ("install", "merge", "push")
 CHATS = ("Codex chat", "Claude Code", "Antigravity", "Claude project")
 CARD_END = "<!-- end of agent card -->"
-FIELDS = ("attachments", "closes", "approved-by", "action", "branch", "commit", "tests", "task", "job",
+FIELDS = ("project", "attachments", "closes", "approved-by", "action", "branch", "commit", "tests", "task", "job",
           "source", "relayed-by", "scope", "quote", "where", "revokes", "session", "target", "expires")
 SYNC = os.path.join(ROOT, "sync.cmd")   # Sync All Repos, then align
 CFG = os.path.join(ROOT, "agents.json")
@@ -72,6 +72,21 @@ def L(x):
 
 # ---------- identity (v6): a letter belongs to a folder ----------
 REMOTE = False   # set when an agent identifies itself with --as from outside every agent folder
+
+def active_project():
+    """The project the agents work in now ({id, name, path, remote, allowed_branches}), or None before any is picked."""
+    try:
+        with open(CFG, encoding="utf-8-sig") as f: p = json.load(f).get("project")
+        return p if isinstance(p, dict) and p.get("id") else None
+    except (OSError, ValueError, AttributeError): return None
+
+def project_of(m):
+    """The project a message belongs to; "" for messages from before projects existed (they belong to every project)."""
+    return m.fields.get("project", "")
+
+def in_project(m, pid):
+    """Does this message concern the project? Untagged messages and a bus with no active project match everything."""
+    return not pid or not project_of(m) or project_of(m) == pid
 
 def worktrees():
     """{letter: folder} from agents.json."""
@@ -614,6 +629,12 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
     if attach is None: attach, _pending.paths = getattr(_pending, "paths", []), []
     staged = stage_attachments(attach) if attach else None
     extra = dict(extra or {})
+    if not extra.get("project"):
+        # Scope the message: the poster's pinned run, else the thread it answers, else the active project.
+        parent = next((m for m in msgs if m.id in ids_in(re_ or "")), None) if re_ else None
+        pinned = os.environ.get("AGENTBUS_PROJECT", "") if agent else ""
+        current = active_project()
+        extra = {"project": pinned or (project_of(parent) if parent else "") or (current or {}).get("id", ""), **extra}
     if staged: extra["attachments"] = ", ".join(staged[0])
     if any("\n" in str(v) or "\r" in str(v) for v in extra.values() if v):
         sys.exit("metadata values must be single-line")
@@ -739,6 +760,9 @@ def c_whoami(a):
     ok, br = git_out(cwd, "branch", "--show-current")
     print(f"You are {NAMES[real]} ({real}), {TOOLS[real]}. Folder: {cwd}. Branch: {br if ok else '?'}. "
           f"Session: {session()}. (From {how}.)")
+    p = active_project()
+    if p: print(f"Project: {p.get('name', p['id'])} ({p.get('remote') or p.get('path', '')}), id {p['id']}. "
+                f"Allowed branches: {', '.join(p.get('allowed_branches') or []) or 'any'}.")
 
 def git_out(cwd, *args, timeout=20):
     try:
