@@ -64,7 +64,6 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(Path(cfg["agents"]["A"]["cwd"]), self.repo.parent / "app-Claude")
         self.assertEqual(cfg["agents"]["S"]["branch"], "codex/main")
         self.assertEqual(cfg["project"]["id"], p["id"])
-        self.assertEqual(cfg["project"]["legacy_id"], p["id"])   # the first project owns pre-project messages
         branches = {t["branch"] for t in projects.worktrees(self.repo)}
         self.assertTrue({"main", "claude/main", "codex/main"} <= branches)
         self.assertEqual(projects.recent(self.bus)["active"], p["id"])
@@ -93,6 +92,40 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(calls[-1], ("S", ["A", "S"]))   # the second check ran with every lock held
         self.assertNotIn("project", agent_setup.read_config(self.bus)["config"])
 
+    def test_two_agents_cannot_share_a_branch_or_folder(self):
+        p = projects.add(self.bus, str(self.repo), self.config["agents"])
+        with self.assertRaises(ValueError):
+            projects.update(self.bus, p["id"], {"branches": {"A": "main", "S": "main"}})
+        data = projects.load(self.bus); data["projects"][0]["branches"] = {"A": "main", "S": "main"}; projects.save(self.bus, data)
+        result = projects.activate(self.bus, p["id"])
+        self.assertFalse(result["ok"])
+        self.assertNotIn("project", agent_setup.read_config(self.bus)["config"])
+
+    def test_edit_roots_stay_unless_project_sets_them(self):
+        cfg = json.loads((self.bus / "agents.json").read_text())
+        cfg["agents"]["A"]["edit_roots"] = [str(self.bus)]
+        (self.bus / "agents.json").write_text(json.dumps(cfg))
+        p = projects.add(self.bus, str(self.repo), self.config["agents"])
+        self.assertTrue(projects.activate(self.bus, p["id"])["ok"])
+        self.assertEqual(agent_setup.read_config(self.bus)["config"]["agents"]["A"]["edit_roots"], [str(self.bus)])
+        projects.update(self.bus, p["id"], {"editRoots": {"A": [str(self.repo)]}})
+        self.assertTrue(projects.activate(self.bus, p["id"])["ok"])
+        self.assertEqual(agent_setup.read_config(self.bus)["config"]["agents"]["A"]["edit_roots"], [str(self.repo)])
+
+    def test_active_project_cannot_be_forgotten(self):
+        p = projects.add(self.bus, str(self.repo), self.config["agents"])
+        self.assertTrue(projects.activate(self.bus, p["id"])["ok"])
+        with self.assertRaises(ValueError): projects.forget(self.bus, p["id"])
+
+    def test_relocate_keeps_entry_and_settings(self):
+        p = projects.add(self.bus, str(self.repo), self.config["agents"])
+        projects.update(self.bus, p["id"], {"pinned": True})
+        moved = self.repo.parent / "moved"
+        self.repo.rename(moved)
+        q = projects.relocate(self.bus, p["id"], str(moved))
+        self.assertEqual((q["id"], q["pinned"], Path(q["path"])), (p["id"], True, moved))
+        self.assertEqual(len(projects.load(self.bus)["projects"]), 1)
+
     def test_shared_layout_and_forget_keeps_files(self):
         p = projects.add(self.bus, str(self.repo), self.config["agents"])
         projects.update(self.bus, p["id"], {"layout": "shared"})
@@ -100,8 +133,13 @@ class ProjectTests(unittest.TestCase):
         cfg = agent_setup.read_config(self.bus)["config"]
         self.assertEqual(Path(cfg["agents"]["A"]["cwd"]), self.repo)
         self.assertNotIn("branch", cfg["agents"]["A"])
+        other = self.repo.parent / "other"; other.mkdir(); git(other, "init", "-q", "-b", "main")
+        q = projects.add(self.bus, str(other), self.config["agents"])
+        self.assertIn("no commits yet", projects.activate(self.bus, q["id"])["problems"][0])
+        projects.update(self.bus, q["id"], {"layout": "shared"})
+        r = projects.activate(self.bus, q["id"]); self.assertTrue(r["ok"], r)
         projects.forget(self.bus, p["id"])
-        self.assertEqual(projects.recent(self.bus)["projects"], [])
+        self.assertEqual([x["id"] for x in projects.recent(self.bus)["projects"]], [q["id"]])
         self.assertTrue(self.repo.is_dir())
 
     def test_missing_folder_is_flagged(self):

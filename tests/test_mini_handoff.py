@@ -75,6 +75,10 @@ class MiniHandoffTests(unittest.TestCase):
         self.assertEqual(set(m.to), {self.bus.NAMES["A"], self.bus.NAMES["S"]})
         self.assertEqual(self.pending("S"), {h}); self.assertEqual(self.pending("G"), set())
 
+    def test_mini_keeps_the_handoffs_project(self):
+        h = self.quiet(self.bus.post, "A", "S", "handoff", "Fix the build", extra={"project": "proj-1"})
+        self.assertEqual(self.mini("S", h).fields.get("project"), "proj-1")
+
     def test_cli_has_mini_command(self):
         import subprocess
         out = subprocess.run([sys.executable, str(self.root / "bus.py"), "mini", "--help"], capture_output=True, text=True)

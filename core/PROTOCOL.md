@@ -100,10 +100,14 @@ the tool's permission settings or grant any approval.
   agents stays open for each until that agent closes it; the sender or the owner closing it closes it for all.
 - `fyi`: nothing needed. Never put a request in an FYI.
 - `handoff`: "this work is yours now", with `branch:`, `commit:`, `tests:` lines. Wakes the agents it names.
+  Address a review handoff to `all` and name each agent's part. Address a work handoff to specific agents unless `all`
+  makes sense: each agent takes a handoff separately, so one taking it does not clear it for the others.
 - `mini` (mini handoff): "here is the work that answers your handoff", with the same `branch:`, `commit:`, `tests:`
   lines and `re:` naming a handoff addressed to the poster. It goes to that handoff's sender and other recipients,
   clears the handoff only for the poster, is never taken, and the dispatcher never starts anyone for it. Use a new
   `handoff` instead when the reader has new work to do.
+- `project:` names the project a message belongs to (set automatically). While a project is active, only its asks,
+  handoffs and approvals start agents; older untagged ones stay visible and start nobody until the owner runs `/scope`.
 - `done`: written by `bus done` when an agent finishes its part of a task.
 - `approve`: the owner's approval. From the owner it covers anything; relayed by an agent (`source: chat`) it covers
   device installs only.

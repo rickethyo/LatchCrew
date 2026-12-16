@@ -22,11 +22,10 @@ def pending_for(letter, msgs):
     asks = [m for m in bus.open_asks(msgs) if letter in m.waiting and m.id not in replied]
     revoked = bus.revoked_ids(msgs)
     taken = bus.taken_ids(letter)
-    project = bus.active_project() or {}
-    pid, legacy = project.get("id", ""), project.get("legacy_id", "")
+    pid = (bus.active_project() or {}).get("id", "")
     return [m for m in asks + [m for m in msgs if bus.for_me(m, letter) and m.kind in ("handoff", "approve")
                                and m.id not in revoked and m.id not in taken and m.id not in replied]
-            if bus.in_project(m, pid, legacy)]   # work for another project waits until that project is active again
+            if bus.in_project(m, pid)]   # work for another project waits until that project is active again
 
 def live(letter, minutes, ended=None):
     """True if an interactive session touched the bus recently (any bus command or `wait` does).
@@ -73,17 +72,20 @@ def wake_reason(letter, minutes, ended=None):
 class Switched(Exception):
     """agents.json changed between planning a run and reserving it; the next poll plans again."""
 
-def launch(letter, ids, acfg, also=(), why=""):
+def launch(letter, ids, acfg, also=(), why="", project=""):
+    """Start one headless run. project is the active project's id when the run was planned."""
     run_id = uuid.uuid4().hex
     bus.reserve_session(letter, run_id, "cli")
     # A project switch holds this agent's session lock while it rewrites agents.json, so once the reservation is
-    # ours the file is settled: start only if it still says what this launch was planned with.
+    # ours the file is settled: start only if it still says exactly what this run was planned with, and the work
+    # is still this agent's in that project.
     fresh, _ = doctor.load_config(CFG)
-    now_cfg = (fresh or {}).get("agents", {}).get(letter, {})
-    if fresh and (now_cfg.get("cwd") != acfg.get("cwd") or now_cfg.get("branch") != acfg.get("branch")):
-        bus.release_session(letter, run_id)
-        raise Switched()
-    project = (bus.active_project() or {}).get("id", "")
+    if fresh:
+        now_project = (fresh.get("project") or {}).get("id", "") if isinstance(fresh.get("project"), dict) else ""
+        still = {m.id for m in pending_for(letter, bus.load())}
+        if fresh["agents"].get(letter) != acfg or now_project != project or not set(ids) <= still:
+            bus.release_session(letter, run_id)
+            raise Switched()
     cmd = [c.replace("{prompt}", prompt_for(letter, ids, acfg, also)) for c in acfg["cmd"]]
     exe = shutil.which(cmd[0]) or cmd[0]
     path = os.path.join(bus.D["state"], f"{letter}.run.log")
@@ -92,7 +94,7 @@ def launch(letter, ids, acfg, also=(), why=""):
     out.write(f"\n===== {bus.now()} start for {', '.join(ids)} =====\n"); out.flush()
     try: p = subprocess.Popen([exe] + cmd[1:], cwd=acfg.get("cwd") or None, stdout=out, stderr=subprocess.STDOUT,
                               stdin=subprocess.DEVNULL, env=dict(os.environ, AGENTBUS_SESSION="cli", AGENTBUS_AGENT=letter, AGENTBUS_RUN_ID=run_id,
-                                                             AGENTBUS_PROJECT=project))
+                                                             AGENTBUS_PROJECT=project or ""))
     except OSError:
         out.close(); bus.release_session(letter, run_id); raise
     bus.reserve_session(letter, run_id, "cli", p.pid)
@@ -269,7 +271,8 @@ def main():
             align.safe(letters=[letter], notify=False, cfg=cfg)   # start from current master
             also = [m.id for m in bus.unread(letter, msgs) if m.frm == bus.OWNER and m.id not in ids]   # always read the owner's
             why = wake_reason(letter, live_min, ended.get(letter))
-            try: p, out, start = launch(letter, [m.id for m in need], acfg, also, why)
+            planned = (cfg.get("project") or {}).get("id", "") if isinstance(cfg.get("project"), dict) else ""
+            try: p, out, start = launch(letter, [m.id for m in need], acfg, also, why, planned)
             except Switched:
                 log(f"{bus.NAMES[letter]} not started: agents.json changed (project switch); planning again")
                 tried.pop(letter, None); continue

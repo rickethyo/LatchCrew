@@ -2,7 +2,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const api = () => window.pywebview && window.pywebview.api;
-  const st = { data: null, selected: "", filter: "", welcomed: false, busy: false };
+  const st = { data: null, selected: "", filter: "", welcomed: false, busy: false, notice: null };
 
   function esc(s) {
     return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -20,6 +20,12 @@
     let h = 0;
     for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) % 360;
     return h;
+  }
+  function initials(name) {
+    const parts = String(name).split(/[-_. ]+/).filter(Boolean);
+    const first = (parts[0] || "?")[0];
+    const last = parts.length > 1 ? parts[parts.length - 1][0] : "";
+    return (first + last).toUpperCase();
   }
   function project(id) { return (st.data?.projects || []).find((p) => p.id === id); }
   function activeProject() { return project(st.data?.active); }
@@ -53,11 +59,11 @@
   function rowHtml(p) {
     const hue = monogramHue(p.name);
     const branch = p.layout === "shared" ? "shared folder" : (p.baseBranch || "");
-    const badges = [p.active ? '<span class="project-badge active">Active</span>' : "",
+    const badges = [p.active ? '<span class="project-badge active"><span class="project-dot"></span>Active</span>' : "",
                     p.pinned ? '<span class="project-badge">Pinned</span>' : "",
                     !p.found ? '<span class="project-badge missing">Missing</span>' : ""].join("");
     return `<div class="project-row${p.id === st.selected ? " selected" : ""}${p.found ? "" : " missing"}" data-id="${esc(p.id)}" tabindex="0" role="button">
-      <span class="project-mono" style="--mono-hue:${hue}">${esc(p.name.slice(0, 1).toUpperCase())}</span>
+      <span class="project-mono" style="--mono-hue:${hue}">${esc(initials(p.name))}</span>
       <span class="project-text">
         <span class="project-line1"><span class="project-name">${esc(p.name)}</span><span class="project-branch">${esc(branch)}</span>${badges}</span>
         <span class="project-line2">${esc(p.path)}${p.remote ? " · " + esc(p.remote) : ""}</span>
@@ -97,13 +103,15 @@
     const ro = st.data.readonly ? "disabled" : "";
     const rows = agents.map((a) => {
       const step = plan[a.letter] || {};
-      const options = allowed.map((b) => `<option value="${esc(b)}" ${b === (p.branches || {})[a.letter] ? "selected" : ""}>${esc(b)}</option>`).join("");
+      const current = (p.branches || {})[a.letter] || "";
+      const options = (allowed.includes(current) ? "" : `<option value="" selected disabled>Choose branch</option>`) +
+        allowed.map((b) => `<option value="${esc(b)}" ${b === current ? "selected" : ""}>${esc(b)}</option>`).join("");
       const branchCell = p.layout === "worktrees"
         ? `<select class="select-compact project-branch-select" data-letter="${esc(a.letter)}" ${ro}>${options}</select>` : "<span class=\"project-muted\">main checkout</span>";
       return `<tr><td>${esc(a.name)}</td><td>${branchCell}</td><td class="project-path">${esc(step.cwd || "")}</td><td class="project-muted">${esc(step.note || "")}</td></tr>`;
     }).join("");
     box.innerHTML = `
-      <div class="project-detail-head"><strong>${esc(p.name)}</strong>${p.active ? ' <span class="project-badge active">Active</span>' : ""}</div>
+      <div class="project-detail-head"><strong>${esc(p.name)}</strong>${p.active ? ' <span class="project-badge active"><span class="project-dot"></span>Active</span>' : ""}</div>
       <label class="project-field">Agents work in
         <select id="project-layout" class="select-compact" ${ro}>
           <option value="worktrees" ${p.layout === "worktrees" ? "selected" : ""}>Their own worktree each (recommended)</option>
@@ -115,7 +123,9 @@
       </label>
       <table class="project-plan"><thead><tr><th>Agent</th><th>Branch</th><th>Folder</th><th></th></tr></thead><tbody>${rows}</tbody></table>
       <div class="project-switch-row">
-        <span class="project-muted" id="project-switch-note">Switching is refused while any agent is working.</span>
+        <span class="project-muted" id="project-switch-note">${st.notice && st.notice.id === p.id
+          ? `${esc(st.notice.text)} <button type="button" class="mini-btn" id="btn-project-retry">Retry</button>`
+          : "Switching is refused while any agent is working."}</span>
         <button type="button" class="btn btn-success" id="btn-project-switch" ${ro || !p.found ? "disabled" : ""}>${p.active ? "Re-apply" : "Switch agents to " + esc(p.name)}</button>
       </div>`;
     box.hidden = false;
@@ -128,6 +138,7 @@
     box.querySelectorAll(".project-branch-select").forEach((sel) => sel.addEventListener("change", () =>
       save(p.id, { branches: { ...(p.branches || {}), [sel.dataset.letter]: sel.value } })));
     $("btn-project-switch").addEventListener("click", () => switchTo(p.id));
+    $("btn-project-retry")?.addEventListener("click", () => switchTo(p.id));
   }
 
   async function save(id, changes) {
@@ -141,9 +152,11 @@
     if (!p) return;
     if (act === "pin") await save(id, { pinned: !p.pinned });
     else if (act === "forget") { const r = await api().forget_project(id); toast(r.output, !r.ok); if (st.selected === id) st.selected = ""; await load(); }
-    else if (act === "locate") {
-      const found = await openFolder();
-      if (found && found !== id) { await api().forget_project(id); await load(); }   // the moved folder replaces the missing entry
+    else if (act === "locate") {   // same entry, new place: settings and scoped messages stay with it
+      const r = await api().locate_project(id);
+      if (r.cancelled) return;
+      toast(r.output, !r.ok);
+      await load();
     }
   }
 
@@ -164,14 +177,11 @@
     if (btn) { btn.disabled = true; btn.textContent = "Switching…"; }
     try {
       const res = await api().switch_project(id);
+      st.notice = res.retry ? { id, text: res.output } : null;   // kept in state, so a redraw doesn't drop Retry
       if (res.ok) {
         toast(res.output);
         $("project-modal").hidden = true;
-      } else if (res.retry) {
-        const note = $("project-switch-note");
-        if (note) note.innerHTML = `${esc(res.output)} <button type="button" class="mini-btn" id="btn-project-retry">Retry</button>`;
-        $("btn-project-retry")?.addEventListener("click", () => switchTo(id));
-      } else toast(res.output, true);
+      } else if (!res.retry) toast(res.output, true);
     } finally {
       st.busy = false;
       await load();

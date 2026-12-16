@@ -156,11 +156,31 @@ def add(bus_dir, path, agents):
 
 
 def forget(bus_dir, pid):
-    """Take a project off the list. Files and worktrees stay where they are."""
+    """Take a project off the list. Files and worktrees stay where they are. The active project stays: agents
+    work in it, and their messages are scoped to it, until another is switched to."""
     data = load(bus_dir)
+    if data.get("active") == pid: raise ValueError("Agents work in this project now. Switch to another one first.")
     data["projects"] = [p for p in data["projects"] if p.get("id") != pid]
-    if data.get("active") == pid: data["active"] = None
     save(bus_dir, data)
+
+
+def relocate(bus_dir, pid, path):
+    """A project's folder moved: point the same entry (settings, id, scoped messages) at its new place."""
+    info = describe(path)
+    if not info["exists"]: raise ValueError("That folder doesn't exist.")
+    data = load(bus_dir)
+    project = _find(data, pid)
+    if project is None: raise ValueError("No such project.")
+    top = info["top"] or str(Path(path))
+    if project.get("remote") and info["remote"] and project["remote"] != info["remote"]:
+        raise ValueError(f"That folder is a different repository ({info['remote']}).")
+    if bool(info["git"]) != (project.get("layout") == "worktrees" or bool(project.get("branches"))):
+        if not info["git"]: raise ValueError("That folder isn't a Git repository, but this project was one.")
+    other = next((p for p in data["projects"] if p is not project and _same(p["path"], top)), None)
+    if other: raise ValueError(f"That folder is already on the list as {other['name']}.")
+    project.update(path=top, name=Path(top).name, remote=info["remote"] or project.get("remote", ""))
+    save(bus_dir, data)
+    return project
 
 
 def update(bus_dir, pid, changes):
@@ -187,6 +207,10 @@ def settings_problems(project):
         out.append("allowed branches must be valid Git branch names")
     for letter, branch in (project.get("branches") or {}).items():
         if branch and branch not in allowed: out.append(f"{letter}: branch {branch} is not in this project's allowed list")
+    if project.get("layout") == "worktrees":
+        chosen = [b for b in (project.get("branches") or {}).values() if b]
+        for b in sorted({b for b in chosen if chosen.count(b) > 1}):
+            out.append(f"two agents can't share branch {b}: Git allows a branch in only one worktree")
     for letter, folder in (project.get("folders") or {}).items():
         if folder and not os.path.isabs(folder): out.append(f"{letter}: custom folder must be a full path")
     for letter, roots in (project.get("editRoots") or {}).items():
@@ -225,6 +249,8 @@ def make_worktree(project, folder, branch):
     repo = project["path"]
     if branch not in (project.get("allowedBranches") or []):
         return f"{branch} is not on this project's allowed branch list"
+    if not _git(repo, "rev-parse", "--verify", "-q", "HEAD")[0]:
+        return "the repository has no commits yet; make a first commit, or choose One shared folder"
     if Path(folder).exists() and any(Path(folder).iterdir()):
         return f"{folder} already exists and isn't a worktree on {branch}; pick a custom folder or remove it"
     if _git(repo, "rev-parse", "--verify", "-q", f"refs/heads/{branch}")[0]:
@@ -254,6 +280,9 @@ def activate(bus_dir, pid, busy=lambda letter: False, lock=None):
     if refused: return refused
     placed = plan(project, agents, party_names.load(bus_dir))
     problems = [f"{x}: {p['note']}" for x, p in placed.items() if p["action"] == "error"]
+    folders = [os.path.normcase(os.path.abspath(p["cwd"])) for p in placed.values() if p["cwd"]]
+    if project.get("layout") == "worktrees" and len(folders) != len(set(folders)):
+        problems.append("two agents would share one folder; give each its own branch or custom folder")
     for letter, p in placed.items():
         if p["action"] == "create" and not problems:
             bad = make_worktree(project, p["cwd"], p["branch"])
@@ -270,7 +299,6 @@ def activate(bus_dir, pid, busy=lambda letter: False, lock=None):
     project = _find(data, pid) or project
     project["lastUsed"] = time.time()
     data["active"] = pid
-    data.setdefault("legacy", pid)
     save(bus_dir, data)
     return {"ok": True, "message": f"Agents now work in {project['name']}.", "placed": placed, "problems": []}
 
@@ -295,14 +323,12 @@ def _write(bus_dir, project, placed, busy):
         agents[letter]["cwd"] = p["cwd"]
         if p["branch"]: agents[letter]["branch"] = p["branch"]
         else: agents[letter].pop("branch", None)
-        roots = (project.get("editRoots") or {}).get(letter, [])   # extra edit folders belong to a project too
-        if roots: agents[letter]["edit_roots"] = roots
-        else: agents[letter].pop("edit_roots", None)
-    # Messages posted before any project existed belong to the first one activated: the repository in use then.
-    legacy = (config.get("project") or {}).get("legacy_id") or load(bus_dir).get("legacy") or project["id"]
+        roots = project.get("editRoots") or {}
+        if letter in roots:   # a project that names extra edit folders for an agent replaces them; else they stay
+            if roots[letter]: agents[letter]["edit_roots"] = roots[letter]
+            else: agents[letter].pop("edit_roots", None)
     config["project"] = {"id": project["id"], "name": project["name"], "path": project["path"],
-                         "remote": project.get("remote", ""), "allowed_branches": project.get("allowedBranches", []),
-                         "legacy_id": legacy}
+                         "remote": project.get("remote", ""), "allowed_branches": project.get("allowedBranches", [])}
     result = agent_setup.save_config(bus_dir, config, True, state["sha256"])
     if not result["ok"]:
         return {"ok": False, "message": "agents.json was not saved.", "problems": result["problems"], "placed": placed}

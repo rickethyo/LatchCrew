@@ -80,17 +80,25 @@ def active_project():
         return p if isinstance(p, dict) and p.get("id") else None
     except (OSError, ValueError, AttributeError): return None
 
+SCOPES = os.path.join(ROOT, "state", "project-scopes.json")   # message id -> project, for messages posted untagged
+
 def project_of(m):
-    """The project a message belongs to; "" for messages from before projects existed."""
+    """The project a message belongs to; "" for messages from before projects existed that nobody has scoped."""
     return m.fields.get("project", "")
 
-def in_project(m, pid, legacy=None):
-    """Does this message concern the project? Messages from before projects existed belong to the first project
-    ever activated (legacy), since that is the repository the bus was used with; with none recorded, to every one."""
+def in_project(m, pid):
+    """May this message start an agent while project pid is active? With no active project, everything may.
+    Untagged messages stay visible but start nobody until /scope gives them a project: they predate projects,
+    and an old ask about one repository must not run in another's checkout."""
     if not pid: return True
-    tag = project_of(m)
-    if tag: return tag == pid
-    return not legacy or legacy == pid
+    return project_of(m) == pid
+
+def scope(ids, pid):
+    with file_lock("posts"):
+        try: data = json.loads(rd(SCOPES) or "{}")
+        except ValueError: data = {}
+        data.update({i: pid for i in ids})
+        wr(SCOPES, json.dumps(data, indent=1) + "\n")
 
 def worktrees():
     """{letter: folder} from agents.json."""
@@ -284,6 +292,10 @@ def load():
             closes=ids_in(fields.get("closes")), fields=fields, text=text,
             mtime=os.path.getmtime(os.path.join(D["msgs"], f)),
             first=lines[1] if len(lines) > 1 else ""))
+    try: scoped = json.loads(rd(SCOPES) or "{}")
+    except ValueError: scoped = {}
+    for m in out:
+        if not m.fields.get("project") and scoped.get(m.id): m.fields["project"] = scoped[m.id]
     out.sort(key=lambda m: (m.t, m.mtime, m.id))
     return out
 
@@ -1296,6 +1308,7 @@ HELP = """Type to post as __R__. Chain commands: a ; b runs both, a && b stops a
   /checklist slug A,S title  new checklist (done when every listed agent runs done); /checklists [all]
   /close A8 S9  /ack <warning text> (/ack lists, /unack n)  /open  /claims  /who  /topic X (filter, /topic off)  /mute S  /unmute S
   /sync                      fetch and fast-forward all repos (own window; once a minute at most)
+  /scope [A12 S7]            give older messages to the active project (they start nobody until scoped)
   /full (show bodies)  /show A3  /help  /quit"""
 for _tag, _name in (("__R__", OWNER), ("__S__", NAMES["S"]), ("__a__", NAMES["A"].lower()), ("__s__", NAMES["S"].lower()),
                     ("__g__", NAMES["G"].lower())):
@@ -1457,6 +1470,18 @@ def console_cmd(line, st):
         ans = answering(to)
         post("R", to, "approve", txt, re_=ans, closes=ans)
         if ans: print(f"(answers and closes {ans})")
+    elif cmd == "/scope":
+        p = active_project()
+        ids = ids_in(rest)
+        if not p: sys.exit("no project is active; pick one with the Project chip first")
+        if not ids:
+            old = [m.id for m in open_asks(load()) + [m for m in load() if m.kind in ("handoff", "approve")] if not project_of(m)]
+            print(f"unscoped work (starts nobody until scoped): {', '.join(dict.fromkeys(old)) or 'none'}. /scope A12 S7 gives it to {p.get('name', p['id'])}")
+        else:
+            known = {m.id for m in load()}
+            bad = [i for i in ids if i not in known]
+            if bad: sys.exit(f"no such message: {', '.join(bad)}")
+            scope(ids, p["id"]); print(f"{', '.join(ids)} now belong to {p.get('name', p['id'])}")
     elif cmd == "/ack":
         p = os.path.join(D["state"], "doctor.ack")
         if not rest:
