@@ -1044,8 +1044,23 @@ class BusBridge:
     def forget_project(self, pid: str) -> dict:
         if self.readonly: return {"ok": False, "output": "Read-only preview mode."}
         with self._lock:
-            projects.forget(self._bus_dir, pid)
+            try: projects.forget(self._bus_dir, pid)
+            except (OSError, ValueError) as e: return {"ok": False, "output": str(e)}
             return {"ok": True, "output": "Removed from the list. Its files are untouched."}
+
+    def locate_project(self, pid: str) -> dict:
+        """A project's folder moved: pick where it is now; its settings and messages stay with it."""
+        if self.readonly or not getattr(self, "_window", None): return {"ok": False, "output": "Folder picker unavailable."}
+        try:
+            import webview
+            chosen = self._window.create_file_dialog(webview.FileDialog.FOLDER) or []
+        except Exception as e:
+            return {"ok": False, "output": f"Folder picker failed: {e}"}
+        if not chosen: return {"ok": False, "cancelled": True, "output": ""}
+        with self._lock:
+            try: p = projects.relocate(self._bus_dir, pid, str(chosen[0]))
+            except (OSError, ValueError) as e: return {"ok": False, "output": str(e)}
+            return {"ok": True, "project": p, "output": f"{p['name']} found at {p['path']}."}
 
     def switch_project(self, pid: str) -> dict:
         """Point every agent at a project. Refused while any agent is live or has a reserved run."""

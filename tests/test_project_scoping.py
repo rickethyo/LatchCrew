@@ -18,9 +18,8 @@ class ProjectScopingTests(unittest.TestCase):
 
     def tearDown(self): self.fixture.tearDown()
 
-    def activate(self, pid, legacy=""):
-        self.cfg["project"] = {"id": pid, "name": pid, "path": str(self.root), "allowed_branches": ["main", "codex/main"],
-                               "legacy_id": legacy}
+    def activate(self, pid):
+        self.cfg["project"] = {"id": pid, "name": pid, "path": str(self.root), "allowed_branches": ["main", "codex/main"]}
         (self.root / "agents.json").write_text(json.dumps(self.cfg))
 
     def post(self, who="R", to="S", kind="ask", **kw):
@@ -44,21 +43,28 @@ class ProjectScopingTests(unittest.TestCase):
 
     def test_dispatcher_only_wakes_for_active_project(self):
         legacy = self.post()
+        self.assertEqual({m.id for m in self.dispatch.pending_for("S", self.bus.load())}, {legacy})   # no project yet
         self.activate("alpha")
         alpha = self.post()
         self.activate("beta")
-        ids = {m.id for m in self.dispatch.pending_for("S", self.bus.load())}
-        self.assertEqual(ids, {legacy})   # alpha's ask waits until alpha is active again
+        self.assertEqual(self.dispatch.pending_for("S", self.bus.load()), [])   # alpha's ask waits; the old one starts nobody
         self.activate("alpha")
-        ids = {m.id for m in self.dispatch.pending_for("S", self.bus.load())}
-        self.assertEqual(ids, {legacy, alpha})
+        self.assertEqual({m.id for m in self.dispatch.pending_for("S", self.bus.load())}, {alpha})
 
-    def test_messages_from_before_projects_belong_to_the_first_project(self):
+    def test_scope_gives_old_messages_to_active_project(self):
         legacy = self.post()
-        self.activate("alpha", legacy="alpha")
+        self.activate("alpha")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.bus.run_line("/scope", self.bus_state())
+        self.assertIn(legacy, out.getvalue())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.bus.run_line(f"/scope {legacy}", self.bus_state())
+        self.assertEqual(self.project(legacy), "alpha")
         self.assertEqual({m.id for m in self.dispatch.pending_for("S", self.bus.load())}, {legacy})
-        self.activate("beta", legacy="alpha")
-        self.assertEqual(self.dispatch.pending_for("S", self.bus.load()), [])   # an old ask can't start S in beta
+
+    def bus_state(self):
+        import types
+        return types.SimpleNamespace(topic=None, mute=set(), full=False)
 
     def test_launch_refuses_when_agents_json_changed_after_planning(self):
         self.activate("alpha")
@@ -66,9 +72,24 @@ class ProjectScopingTests(unittest.TestCase):
         self.cfg["agents"]["S"]["cwd"] = str(self.root / "elsewhere")
         (self.root / "agents.json").write_text(json.dumps(self.cfg))
         with patch.object(self.dispatch.subprocess, "Popen") as spawn:
-            with self.assertRaises(self.dispatch.Switched): self.dispatch.launch("S", [], planned)
+            with self.assertRaises(self.dispatch.Switched): self.dispatch.launch("S", [], planned, project="alpha")
             spawn.assert_not_called()
         self.assertIsNone(self.bus.active_session("S"))   # the reservation was given back
+
+    def test_launch_refuses_when_project_changed_on_same_checkout(self):
+        self.activate("alpha")
+        ask = self.post()
+        planned = dict(self.cfg["agents"]["S"])
+        self.activate("beta")   # same cwd and branch, other project
+        with patch.object(self.dispatch.subprocess, "Popen") as spawn:
+            with self.assertRaises(self.dispatch.Switched): self.dispatch.launch("S", [ask], planned, project="alpha")
+            spawn.assert_not_called()
+        self.activate("alpha")
+        self.cfg["agents"]["S"]["edit_roots"] = [str(self.root)]   # any other launch setting counts too
+        (self.root / "agents.json").write_text(json.dumps(self.cfg))
+        with patch.object(self.dispatch.subprocess, "Popen") as spawn:
+            with self.assertRaises(self.dispatch.Switched): self.dispatch.launch("S", [ask], planned, project="alpha")
+            spawn.assert_not_called()
 
     def test_prompt_names_project_and_allowed_branches(self):
         self.activate("alpha")
