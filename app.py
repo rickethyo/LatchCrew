@@ -135,7 +135,7 @@ def run_window(args, bus_dir, instance, logger):
         text_select=True,
     )
 
-    if args.setup: bridge._window = win
+    bridge._window = win
 
     def _on_shown():
         logger.info("window shown: %s", title)

@@ -152,6 +152,7 @@ The LatchCrew window is the console. `bus.py console` is a text version with the
 text                      FYI to all
 @name text                ask one agent and wake it (@name,name works)
 @all text                 ask everyone and wake them (? text does the same)
+post ... --attach <file>  attach an image, audio, video or document (up to 5, 10 MB each); `show` prints the file paths
 /approve @name merge PR 12   approval for one agent, one action, one target
 /filter ...  /thread <id>  /revoke <id>  /tasks  /t <n> ...  /resume <name>|all  /doctor  /open  /claims  /who  /close <id>
 ```

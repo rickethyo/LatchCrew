@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """AgentBus v7. Python 3 stdlib only. See PROTOCOL.md and V7-SPEC.md.
 Every file is written by exactly one party, so nothing is ever lost to a concurrent save."""
-import argparse, contextlib, fnmatch, json, ntpath, os, re, shutil, subprocess, sys, time, types, uuid
+import argparse, contextlib, fnmatch, json, ntpath, os, re, shutil, subprocess, sys, tempfile, threading, time, types, uuid
 from datetime import datetime, timezone, timedelta
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -20,7 +20,7 @@ STALE = timedelta(hours=2)
 ACTIONS = ("install", "merge", "push")
 CHATS = ("Codex chat", "Claude Code", "Antigravity", "Claude project")
 CARD_END = "<!-- end of agent card -->"
-FIELDS = ("closes", "approved-by", "action", "branch", "commit", "tests", "task", "job",
+FIELDS = ("attachments", "closes", "approved-by", "action", "branch", "commit", "tests", "task", "job",
           "source", "relayed-by", "scope", "quote", "where", "revokes", "session", "target", "expires")
 SYNC = os.path.join(ROOT, "sync.cmd")   # Sync All Repos, then align
 CFG = os.path.join(ROOT, "agents.json")
@@ -185,6 +185,64 @@ def finish(letter, why):
 def finished(letter):
     s = rd(os.path.join(D["state"], f"{letter}.finished")).strip()
     return s or None
+
+# ---------- attachments (media in messages) ----------
+ATTACH_DIR = os.path.join(ROOT, "attachments")
+ATTACH_MAX_FILES, ATTACH_MAX_BYTES, ATTACH_MAX_TOTAL = 5, 10 * 1024 * 1024, 25 * 1024 * 1024
+ATTACH_KINDS = {   # extension -> what it is. Anything not listed (programs, scripts, shortcuts) is refused.
+    **dict.fromkeys(("png", "jpg", "jpeg", "gif", "webp", "bmp"), "image"),
+    **dict.fromkeys(("mp3", "wav", "m4a", "ogg", "flac", "aac", "opus"), "audio"),
+    **dict.fromkeys(("mp4", "webm", "mov", "mkv"), "video"),
+    **dict.fromkeys(("pdf", "txt", "md", "csv", "json", "log", "docx", "xlsx", "pptx", "zip"), "file"),
+}
+_pending = threading.local()
+
+@contextlib.contextmanager
+def with_attachments(paths):
+    """Files the next message posted in this thread carries (the desktop app's attach button uses this)."""
+    _pending.paths = list(paths or [])
+    try: yield
+    finally: _pending.paths = []
+
+def kind_of(name):
+    return ATTACH_KINDS.get(name.rsplit(".", 1)[-1].lower()) if "." in name else None
+
+def safe_name(name, taken):
+    stem, dot, ext = os.path.basename(name).rpartition(".")
+    stem = re.sub(r"[^A-Za-z0-9._ -]", "_", stem).strip(" .") or "file"
+    out, n = f"{stem[:60]}.{ext.lower()}", 2
+    while out.lower() in taken: out, n = f"{stem[:56]}-{n}.{ext.lower()}", n + 1
+    return out
+
+def stage_attachments(paths):
+    """Check the files and copy them to a temporary folder; returns (names, folder). Exits with what is wrong."""
+    paths = [str(p) for p in paths if str(p).strip()]
+    if len(paths) > ATTACH_MAX_FILES: sys.exit(f"too many attachments: {len(paths)} (max {ATTACH_MAX_FILES} per message)")
+    stage = tempfile.mkdtemp(prefix=".stage-", dir=_mkdir(ATTACH_DIR))
+    names, total = [], 0
+    try:
+        for p in paths:
+            if not os.path.isfile(p): sys.exit(f"attachment not found: {p}")
+            size = os.path.getsize(p); total += size
+            if kind_of(p) is None: sys.exit(f"attachment type not allowed: {os.path.basename(p)} (images, audio, video, PDF, text and Office files, zip)")
+            if size > ATTACH_MAX_BYTES: sys.exit(f"attachment too big: {os.path.basename(p)} is {size // 1048576} MB (max {ATTACH_MAX_BYTES // 1048576} MB)")
+            if total > ATTACH_MAX_TOTAL: sys.exit(f"attachments total over {ATTACH_MAX_TOTAL // 1048576} MB")
+            name = safe_name(p, {n.lower() for n in names}); shutil.copyfile(p, os.path.join(stage, name)); names.append(name)
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True); raise
+    return names, stage
+
+def _mkdir(p): os.makedirs(p, exist_ok=True); return p
+
+def attachments_of(m):
+    """Names of the files a message carries (as written in its header; the files live in attachments/<id>/)."""
+    return [n.strip() for n in (m.fields.get("attachments") or "").split(",") if n.strip()]
+
+def attachment_path(mid, name):
+    """Full path of one attachment, or None if the message doesn't carry it or the file is gone."""
+    if not re.fullmatch(r"[A-Za-z]\d+", mid or "") or os.path.basename(name) != name: return None
+    p = os.path.join(ATTACH_DIR, mid, name)
+    return p if os.path.isfile(p) else None
 
 # ---------- messages ----------
 def load():
@@ -521,7 +579,7 @@ def post(*args, **kwargs):
         return _post(*args, **kwargs)
 
 
-def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", extra=None, force=False, chat=False):
+def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", extra=None, force=False, chat=False, attach=None):
     """Write one message; returns its id (None when STOP only marked the agent finished).
     Callers that are agents should then look at blocking_unread(); post itself never refuses for unread messages."""
     if kind not in KINDS: sys.exit(f"kind must be one of {KINDS}")
@@ -553,7 +611,10 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
         targets = [t.strip() for t in to.split(",") if t.strip()]
         if len(targets) != 1 or targets[0].lower() == "all" or L(targets[0]) not in "ASG":
             sys.exit(f"an approval names exactly one agent: /approve @{NAMES['S'].lower()} install build 12 on my phone")
+    if attach is None: attach, _pending.paths = getattr(_pending, "paths", []), []
+    staged = stage_attachments(attach) if attach else None
     extra = dict(extra or {})
+    if staged: extra["attachments"] = ", ".join(staged[0])
     if any("\n" in str(v) or "\r" in str(v) for v in extra.values() if v):
         sys.exit("metadata values must be single-line")
     if kind == "approve": extra = approval_fields(line, extra)
@@ -585,7 +646,14 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
         text = "\n".join(lines) + "\n\n" + (body.strip() + "\n" if body and body.strip() else "")
         try: wr(os.path.join(D["msgs"], mid + ".md"), text, exclusive=True); break
         except FileExistsError: continue
-    else: sys.exit("could not allocate an id")
+    else:
+        if staged: shutil.rmtree(staged[1], ignore_errors=True)
+        sys.exit("could not allocate an id")
+    if staged:
+        try: os.replace(staged[1], os.path.join(ATTACH_DIR, mid))
+        except OSError as e:
+            os.remove(os.path.join(D["msgs"], mid + ".md")); shutil.rmtree(staged[1], ignore_errors=True)
+            sys.exit(f"could not store the attachments: {e}")
     touch(letter)
     wr(os.path.join(D["state"], f"{letter}.posted"), str(time.time()))
     if agent: working(letter)
@@ -733,7 +801,12 @@ def card():
 def c_show(a):
     msgs = {m.id: m for m in load()}
     found = [msgs[i] for i in a.ids if i in msgs]
-    for m in found: print(m.text.rstrip() + "\n")
+    for m in found:
+        print(m.text.rstrip())
+        for n in attachments_of(m):
+            p = attachment_path(m.id, n)
+            print(f"attachment: {p} ({kind_of(n)}, {os.path.getsize(p) // 1024} KB)" if p else f"attachment: {n} (file is missing)")
+        print()
     missing = [i for i in a.ids if i not in msgs]
     if missing: print("no such message: " + ", ".join(missing))
     if a.reader:
@@ -890,7 +963,8 @@ def c_post(a):
     body, ids = body_of(a), []
     for n, (kind, text) in enumerate(items):
         mid = post(x, a.to, kind, text, a.topic, a.re, a.closes if n == 0 else None, body if n == 0 else "",
-                   {"approved-by": a.approved_by if n == 0 else None, "action": a.action, "target": a.target, "task": a.task}, a.force)
+                   {"approved-by": a.approved_by if n == 0 else None, "action": a.action, "target": a.target, "task": a.task}, a.force,
+                   attach=(a.attach or []) if n == 0 else [])
         if mid: ids.append(mid)
     report_unread(x)
 
@@ -1392,6 +1466,7 @@ def main():
     for k in KINDS: q.add_argument(f"--{k}", action=Item, dest=k, default=None)
     for k in ("re", "topic", "closes", "body", "body-file", "approved-by", "target", "task"): q.add_argument(f"--{k}", default="-" if k == "topic" else None)
     q.add_argument("--action", choices=ACTIONS, default="merge")
+    q.add_argument("--attach", action="append", metavar="FILE", help="attach a file (repeatable; images, audio, video, documents; 10 MB each, 5 per message)")
     q.add_argument("--force", action="store_true", help="post an FYI the no-content rule would refuse")
     q = sp("handoff", c_handoff, "sender", "to", "summary")
     for k in ("branch", "commit", "tests", "re", "body", "body-file"): q.add_argument(f"--{k}")

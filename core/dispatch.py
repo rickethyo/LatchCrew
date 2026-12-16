@@ -42,7 +42,7 @@ def prompt_for(letter, ids, cfg, also=()):
         "You are {name} (letter {L}, {tool}) on AgentBus, started headless for {ids}. Run "
         "`python {bus}/bus.py whoami` first, then `python {bus}/bus.py show {show} --for {L} --card`: it prints those "
         "messages and the agent card (your rules). Don't run join or inbox, and don't read PROTOCOL.md. Read repository "
-        "documents only if the work needs them. Handle only those messages. Reply in short messages (one fact each, "
+        "documents only if the work needs them. Handle only those messages. A message may list attachments with full paths: open them from there. Reply in short messages (one fact each, "
         "first line under 160 characters, detail in --body): `python {bus}/bus.py post {L} <to> --fyi '...'`, adding "
         "`--closes <id>` only for asks. For each handoff or approval you accept, run `python {bus}/bus.py take {L} <id>`; reading alone does not take work. FYIs need no reply. If you can't finish, post an --ask saying what "
         "you need. Check the bus at each meaningful work boundary and post progress after decisions, blockers or handoffs. Before going idle, always post a final status or handoff, read/check the bus, handle new messages, and run bye {L}. If you ask the owner a question, stay available for the configured reply window (default 180 seconds); bus.py bye enforces the bounded wait. Handle any reply and continue work. After the window expires, report what is still blocked and exit; timeout never grants approval."
