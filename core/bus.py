@@ -20,7 +20,7 @@ STALE = timedelta(hours=2)
 ACTIONS = ("install", "merge", "push")
 CHATS = ("Codex chat", "Claude Code", "Antigravity", "Claude project")
 CARD_END = "<!-- end of agent card -->"
-FIELDS = ("attachments", "closes", "approved-by", "action", "branch", "commit", "tests", "task", "job",
+FIELDS = ("project", "attachments", "closes", "approved-by", "action", "branch", "commit", "tests", "task", "job",
           "source", "relayed-by", "scope", "quote", "where", "revokes", "session", "target", "expires")
 SYNC = os.path.join(ROOT, "sync.cmd")   # Sync All Repos, then align
 CFG = os.path.join(ROOT, "agents.json")
@@ -72,6 +72,33 @@ def L(x):
 
 # ---------- identity (v6): a letter belongs to a folder ----------
 REMOTE = False   # set when an agent identifies itself with --as from outside every agent folder
+
+def active_project():
+    """The project the agents work in now ({id, name, path, remote, allowed_branches}), or None before any is picked."""
+    try:
+        with open(CFG, encoding="utf-8-sig") as f: p = json.load(f).get("project")
+        return p if isinstance(p, dict) and p.get("id") else None
+    except (OSError, ValueError, AttributeError): return None
+
+SCOPES = os.path.join(ROOT, "state", "project-scopes.json")   # message id -> project, for messages posted untagged
+
+def project_of(m):
+    """The project a message belongs to; "" for messages from before projects existed that nobody has scoped."""
+    return m.fields.get("project", "")
+
+def in_project(m, pid):
+    """May this message start an agent while project pid is active? With no active project, everything may.
+    Untagged messages stay visible but start nobody until /scope gives them a project: they predate projects,
+    and an old ask about one repository must not run in another's checkout."""
+    if not pid: return True
+    return project_of(m) == pid
+
+def scope(ids, pid):
+    with file_lock("posts"):
+        try: data = json.loads(rd(SCOPES) or "{}")
+        except ValueError: data = {}
+        data.update({i: pid for i in ids})
+        wr(SCOPES, json.dumps(data, indent=1) + "\n")
 
 def worktrees():
     """{letter: folder} from agents.json."""
@@ -265,6 +292,10 @@ def load():
             closes=ids_in(fields.get("closes")), fields=fields, text=text,
             mtime=os.path.getmtime(os.path.join(D["msgs"], f)),
             first=lines[1] if len(lines) > 1 else ""))
+    try: scoped = json.loads(rd(SCOPES) or "{}")
+    except ValueError: scoped = {}
+    for m in out:
+        if not m.fields.get("project") and scoped.get(m.id): m.fields["project"] = scoped[m.id]
     out.sort(key=lambda m: (m.t, m.mtime, m.id))
     return out
 
@@ -614,6 +645,12 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
     if attach is None: attach, _pending.paths = getattr(_pending, "paths", []), []
     staged = stage_attachments(attach) if attach else None
     extra = dict(extra or {})
+    if not extra.get("project"):
+        # Scope the message: the poster's pinned run, else the thread it answers, else the active project.
+        parent = next((m for m in msgs if m.id in ids_in(re_ or "")), None) if re_ else None
+        pinned = os.environ.get("AGENTBUS_PROJECT", "") if agent else ""
+        current = active_project()
+        extra = {"project": pinned or (project_of(parent) if parent else "") or (current or {}).get("id", ""), **extra}
     if staged: extra["attachments"] = ", ".join(staged[0])
     if any("\n" in str(v) or "\r" in str(v) for v in extra.values() if v):
         sys.exit("metadata values must be single-line")
@@ -739,6 +776,9 @@ def c_whoami(a):
     ok, br = git_out(cwd, "branch", "--show-current")
     print(f"You are {NAMES[real]} ({real}), {TOOLS[real]}. Folder: {cwd}. Branch: {br if ok else '?'}. "
           f"Session: {session()}. (From {how}.)")
+    p = active_project()
+    if p: print(f"Project: {p.get('name', p['id'])} ({p.get('remote') or p.get('path', '')}), id {p['id']}. "
+                f"Allowed branches: {', '.join(p.get('allowed_branches') or []) or 'any'}.")
 
 def git_out(cwd, *args, timeout=20):
     try:
@@ -1243,6 +1283,7 @@ HELP = """Type to post as __R__. Chain commands: a ; b runs both, a && b stops a
   /checklist slug A,S title  new checklist (done when every listed agent runs done); /checklists [all]
   /close A8 S9  /ack <warning text> (/ack lists, /unack n)  /open  /claims  /who  /topic X (filter, /topic off)  /mute S  /unmute S
   /sync                      fetch and fast-forward all repos (own window; once a minute at most)
+  /scope [A12 S7]            give older messages to the active project (they start nobody until scoped)
   /full (show bodies)  /show A3  /help  /quit"""
 for _tag, _name in (("__R__", OWNER), ("__S__", NAMES["S"]), ("__a__", NAMES["A"].lower()), ("__s__", NAMES["S"].lower()),
                     ("__g__", NAMES["G"].lower())):
@@ -1403,6 +1444,18 @@ def console_cmd(line, st):
         ans = answering(to)
         post("R", to, "approve", txt, re_=ans, closes=ans)
         if ans: print(f"(answers and closes {ans})")
+    elif cmd == "/scope":
+        p = active_project()
+        ids = ids_in(rest)
+        if not p: sys.exit("no project is active; pick one with the Project chip first")
+        if not ids:
+            old = [m.id for m in open_asks(load()) + [m for m in load() if m.kind in ("handoff", "approve")] if not project_of(m)]
+            print(f"unscoped work (starts nobody until scoped): {', '.join(dict.fromkeys(old)) or 'none'}. /scope A12 S7 gives it to {p.get('name', p['id'])}")
+        else:
+            known = {m.id for m in load()}
+            bad = [i for i in ids if i not in known]
+            if bad: sys.exit(f"no such message: {', '.join(bad)}")
+            scope(ids, p["id"]); print(f"{', '.join(ids)} now belong to {p.get('name', p['id'])}")
     elif cmd == "/ack":
         p = os.path.join(D["state"], "doctor.ack")
         if not rest:

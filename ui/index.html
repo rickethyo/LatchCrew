@@ -21,6 +21,9 @@
           <div class="brand-title-row">
             <span class="brand-name">LatchCrew</span>
             <span class="version-chip" id="mode-chip">v8 · Desktop</span>
+            <button type="button" class="project-chip" id="project-chip" title="Choose the repository the agents work in (Ctrl+O)">
+              <span class="project-chip-label">Project:</span> <span id="project-chip-name">None</span> <span aria-hidden="true">▾</span>
+            </button>
           </div>
           <span class="brand-sub" id="bus-path">Connecting to live crew bus…</span>
         </div>
@@ -385,7 +388,34 @@
     </div>
   </div>
 
+  <!-- Project picker: a full welcome page when no project is active, a modal when opened from the chip -->
+  <div class="modal-backdrop project-picker" id="project-modal" hidden>
+    <div class="modal-surface modal-wide" role="dialog" aria-modal="true" aria-labelledby="project-modal-title">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title" id="project-modal-title">Projects</h2>
+          <div class="modal-sub" id="project-modal-sub">Pick the repository your agents work in. Each agent gets its own worktree and branch.</div>
+        </div>
+        <button class="modal-close" data-close="project-modal" title="Close (Esc)">✕</button>
+      </div>
+      <div class="modal-body project-body">
+        <div class="project-actions">
+          <div class="project-section-title">Start</div>
+          <button type="button" class="btn btn-ghost project-action" id="btn-project-open">📂 Open folder…</button>
+          <button type="button" class="btn btn-ghost project-action" disabled title="Coming in the next update">⤓ Clone repository…</button>
+          <div class="project-hint">Opening a folder adds it to the list. Nothing changes for the agents until you press Switch.</div>
+        </div>
+        <div class="project-recents">
+          <input type="search" id="project-filter" class="form-control" placeholder="Type to filter recent projects" aria-label="Filter recent projects" />
+          <div class="project-list" id="project-list"></div>
+          <div class="project-detail" id="project-detail" hidden></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="turnhub-ambient.js"></script>
   <script src="app.js"></script>
+  <script src="projects.js"></script>
 </body>
 </html>

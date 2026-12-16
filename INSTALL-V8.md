@@ -8,6 +8,10 @@
    **Sign in** to each agent you use. Then add your agents and give each a name, a folder and a permission level.
    **Create folder** makes one for you. Names can't change after the first message.
 
+After setup, pick the repository your agents work in from the **Project** chip in the console header. It sets each
+agent's folder for you (its own Git worktree by default), so you don't have to change folders in Setup when you change
+repositories.
+
 Agents need Python 3.9 or later to send messages, and Codex needs Git unless it has Full access. Setup can install
 these with Windows Package Manager.
 

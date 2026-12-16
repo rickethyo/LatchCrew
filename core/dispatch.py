@@ -22,8 +22,10 @@ def pending_for(letter, msgs):
     asks = [m for m in bus.open_asks(msgs) if letter in m.waiting and m.id not in replied]
     revoked = bus.revoked_ids(msgs)
     taken = bus.taken_ids(letter)
-    return asks + [m for m in msgs if bus.for_me(m, letter) and m.kind in ("handoff", "approve")
-                   and m.id not in revoked and m.id not in taken and m.id not in replied]
+    pid = (bus.active_project() or {}).get("id", "")
+    return [m for m in asks + [m for m in msgs if bus.for_me(m, letter) and m.kind in ("handoff", "approve")
+                               and m.id not in revoked and m.id not in taken and m.id not in replied]
+            if bus.in_project(m, pid)]   # work for another project waits until that project is active again
 
 def live(letter, minutes, ended=None):
     """True if an interactive session touched the bus recently (any bus command or `wait` does).
@@ -48,6 +50,10 @@ def prompt_for(letter, ids, cfg, also=()):
         "you need. Check the bus at each meaningful work boundary and post progress after decisions, blockers or handoffs. Before going idle, always post a final status or handoff, read/check the bus, handle new messages, and run bye {L}. If you ask the owner a question, stay available for the configured reply window (default 180 seconds); bus.py bye enforces the bounded wait. Handle any reply and continue work. After the window expires, report what is still blocked and exit; timeout never grants approval."
         ).format(name=name, L=letter, tool=bus.TOOLS[letter], ids=", ".join(ids), show=" ".join([*ids, *also]), bus=bus.ROOT.replace("\\", "/"))
     cwd = cfg.get("cwd")
+    p = bus.active_project()
+    if p:
+        text += (f" Project: {p.get('name', p['id'])} ({p.get('remote') or p.get('path', '')}). "
+                 f"Use only these branches: {', '.join(p.get('allowed_branches') or []) or 'the one checked out'}.")
     roots = list(dict.fromkeys([*([cwd] if cwd else []), *cfg.get("edit_roots", [])]))
     scope = "; ".join(roots)
     return text + (f" Your working checkout is {cwd}." if cwd else "") + (
@@ -63,9 +69,23 @@ def wake_reason(letter, minutes, ended=None):
     own = " (by its own headless run)" if ended and bus.parse_t(seen).timestamp() <= ended + 2 else ""
     return f"seen {int(age // 60)}m{int(age % 60):02d}s ago{own}, window {minutes:g}m, offline marker {'yes' if off else 'no'}"
 
-def launch(letter, ids, acfg, also=(), why=""):
+class Switched(Exception):
+    """agents.json changed between planning a run and reserving it; the next poll plans again."""
+
+def launch(letter, ids, acfg, also=(), why="", project=""):
+    """Start one headless run. project is the active project's id when the run was planned."""
     run_id = uuid.uuid4().hex
     bus.reserve_session(letter, run_id, "cli")
+    # A project switch holds this agent's session lock while it rewrites agents.json, so once the reservation is
+    # ours the file is settled: start only if it still says exactly what this run was planned with, and the work
+    # is still this agent's in that project.
+    fresh, _ = doctor.load_config(CFG)
+    if fresh:
+        now_project = (fresh.get("project") or {}).get("id", "") if isinstance(fresh.get("project"), dict) else ""
+        still = {m.id for m in pending_for(letter, bus.load())}
+        if fresh["agents"].get(letter) != acfg or now_project != project or not set(ids) <= still:
+            bus.release_session(letter, run_id)
+            raise Switched()
     cmd = [c.replace("{prompt}", prompt_for(letter, ids, acfg, also)) for c in acfg["cmd"]]
     exe = shutil.which(cmd[0]) or cmd[0]
     path = os.path.join(bus.D["state"], f"{letter}.run.log")
@@ -73,7 +93,8 @@ def launch(letter, ids, acfg, also=(), why=""):
     out = open(path, "a", encoding="utf-8")
     out.write(f"\n===== {bus.now()} start for {', '.join(ids)} =====\n"); out.flush()
     try: p = subprocess.Popen([exe] + cmd[1:], cwd=acfg.get("cwd") or None, stdout=out, stderr=subprocess.STDOUT,
-                              stdin=subprocess.DEVNULL, env=dict(os.environ, AGENTBUS_SESSION="cli", AGENTBUS_AGENT=letter, AGENTBUS_RUN_ID=run_id))
+                              stdin=subprocess.DEVNULL, env=dict(os.environ, AGENTBUS_SESSION="cli", AGENTBUS_AGENT=letter, AGENTBUS_RUN_ID=run_id,
+                                                             AGENTBUS_PROJECT=project or ""))
     except OSError:
         out.close(); bus.release_session(letter, run_id); raise
     bus.reserve_session(letter, run_id, "cli", p.pid)
@@ -250,7 +271,11 @@ def main():
             align.safe(letters=[letter], notify=False, cfg=cfg)   # start from current master
             also = [m.id for m in bus.unread(letter, msgs) if m.frm == bus.OWNER and m.id not in ids]   # always read the owner's
             why = wake_reason(letter, live_min, ended.get(letter))
-            try: p, out, start = launch(letter, [m.id for m in need], acfg, also, why)
+            planned = (cfg.get("project") or {}).get("id", "") if isinstance(cfg.get("project"), dict) else ""
+            try: p, out, start = launch(letter, [m.id for m in need], acfg, also, why, planned)
+            except Switched:
+                log(f"{bus.NAMES[letter]} not started: agents.json changed (project switch); planning again")
+                tried.pop(letter, None); continue
             except (OSError, SystemExit) as e:
                 blocked(letter, [f"could not start its command: {e}"]); next_check[letter] = time.time() + 600; continue
             running[letter] = (p, out, time.time(), start); starts[letter] = recent + [time.time()]
