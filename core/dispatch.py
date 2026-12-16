@@ -79,13 +79,12 @@ def launch(letter, ids, acfg, also=(), why="", project=""):
     # A project switch holds this agent's session lock while it rewrites agents.json, so once the reservation is
     # ours the file is settled: start only if it still says exactly what this run was planned with, and the work
     # is still this agent's in that project.
-    fresh, _ = doctor.load_config(CFG)
-    if fresh:
-        now_project = (fresh.get("project") or {}).get("id", "") if isinstance(fresh.get("project"), dict) else ""
-        still = {m.id for m in pending_for(letter, bus.load())}
-        if fresh["agents"].get(letter) != acfg or now_project != project or not set(ids) <= still:
-            bus.release_session(letter, run_id)
-            raise Switched()
+    fresh, _ = doctor.load_config(CFG)   # unreadable now: don't start from a plan we can't confirm
+    now_project = (fresh.get("project") or {}).get("id", "") if fresh and isinstance(fresh.get("project"), dict) else ""
+    if (not fresh or fresh["agents"].get(letter) != acfg or now_project != project
+            or not set(ids) <= {m.id for m in pending_for(letter, bus.load())}):
+        bus.release_session(letter, run_id)
+        raise Switched()
     cmd = [c.replace("{prompt}", prompt_for(letter, ids, acfg, also)) for c in acfg["cmd"]]
     exe = shutil.which(cmd[0]) or cmd[0]
     path = os.path.join(bus.D["state"], f"{letter}.run.log")

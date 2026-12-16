@@ -91,6 +91,15 @@ class ProjectScopingTests(unittest.TestCase):
             with self.assertRaises(self.dispatch.Switched): self.dispatch.launch("S", [ask], planned, project="alpha")
             spawn.assert_not_called()
 
+    def test_launch_refuses_when_agents_json_is_unreadable(self):
+        self.activate("alpha")
+        planned = dict(self.cfg["agents"]["S"])
+        (self.root / "agents.json").write_text("{ half written")
+        with patch.object(self.dispatch.subprocess, "Popen") as spawn:
+            with self.assertRaises(self.dispatch.Switched): self.dispatch.launch("S", [], planned, project="alpha")
+            spawn.assert_not_called()
+        self.assertIsNone(self.bus.active_session("S"))
+
     def test_prompt_names_project_and_allowed_branches(self):
         self.activate("alpha")
         text = self.dispatch.prompt_for("S", ["S1"], self.cfg["agents"]["S"])
