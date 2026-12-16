@@ -64,6 +64,7 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(Path(cfg["agents"]["A"]["cwd"]), self.repo.parent / "app-Claude")
         self.assertEqual(cfg["agents"]["S"]["branch"], "codex/main")
         self.assertEqual(cfg["project"]["id"], p["id"])
+        self.assertEqual(cfg["project"]["legacy_id"], p["id"])   # the first project owns pre-project messages
         branches = {t["branch"] for t in projects.worktrees(self.repo)}
         self.assertTrue({"main", "claude/main", "codex/main"} <= branches)
         self.assertEqual(projects.recent(self.bus)["active"], p["id"])

@@ -18,8 +18,9 @@ class ProjectScopingTests(unittest.TestCase):
 
     def tearDown(self): self.fixture.tearDown()
 
-    def activate(self, pid):
-        self.cfg["project"] = {"id": pid, "name": pid, "path": str(self.root), "allowed_branches": ["main", "codex/main"]}
+    def activate(self, pid, legacy=""):
+        self.cfg["project"] = {"id": pid, "name": pid, "path": str(self.root), "allowed_branches": ["main", "codex/main"],
+                               "legacy_id": legacy}
         (self.root / "agents.json").write_text(json.dumps(self.cfg))
 
     def post(self, who="R", to="S", kind="ask", **kw):
@@ -51,6 +52,13 @@ class ProjectScopingTests(unittest.TestCase):
         self.activate("alpha")
         ids = {m.id for m in self.dispatch.pending_for("S", self.bus.load())}
         self.assertEqual(ids, {legacy, alpha})
+
+    def test_messages_from_before_projects_belong_to_the_first_project(self):
+        legacy = self.post()
+        self.activate("alpha", legacy="alpha")
+        self.assertEqual({m.id for m in self.dispatch.pending_for("S", self.bus.load())}, {legacy})
+        self.activate("beta", legacy="alpha")
+        self.assertEqual(self.dispatch.pending_for("S", self.bus.load()), [])   # an old ask can't start S in beta
 
     def test_launch_refuses_when_agents_json_changed_after_planning(self):
         self.activate("alpha")

@@ -22,10 +22,11 @@ def pending_for(letter, msgs):
     asks = [m for m in bus.open_asks(msgs) if letter in m.waiting and m.id not in replied]
     revoked = bus.revoked_ids(msgs)
     taken = bus.taken_ids(letter)
-    pid = (bus.active_project() or {}).get("id", "")
+    project = bus.active_project() or {}
+    pid, legacy = project.get("id", ""), project.get("legacy_id", "")
     return [m for m in asks + [m for m in msgs if bus.for_me(m, letter) and m.kind in ("handoff", "approve")
                                and m.id not in revoked and m.id not in taken and m.id not in replied]
-            if bus.in_project(m, pid)]   # work for another project waits until that project is active again
+            if bus.in_project(m, pid, legacy)]   # work for another project waits until that project is active again
 
 def live(letter, minutes, ended=None):
     """True if an interactive session touched the bus recently (any bus command or `wait` does).

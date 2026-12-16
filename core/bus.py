@@ -81,12 +81,16 @@ def active_project():
     except (OSError, ValueError, AttributeError): return None
 
 def project_of(m):
-    """The project a message belongs to; "" for messages from before projects existed (they belong to every project)."""
+    """The project a message belongs to; "" for messages from before projects existed."""
     return m.fields.get("project", "")
 
-def in_project(m, pid):
-    """Does this message concern the project? Untagged messages and a bus with no active project match everything."""
-    return not pid or not project_of(m) or project_of(m) == pid
+def in_project(m, pid, legacy=None):
+    """Does this message concern the project? Messages from before projects existed belong to the first project
+    ever activated (legacy), since that is the repository the bus was used with; with none recorded, to every one."""
+    if not pid: return True
+    tag = project_of(m)
+    if tag: return tag == pid
+    return not legacy or legacy == pid
 
 def worktrees():
     """{letter: folder} from agents.json."""

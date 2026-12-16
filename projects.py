@@ -270,6 +270,7 @@ def activate(bus_dir, pid, busy=lambda letter: False, lock=None):
     project = _find(data, pid) or project
     project["lastUsed"] = time.time()
     data["active"] = pid
+    data.setdefault("legacy", pid)
     save(bus_dir, data)
     return {"ok": True, "message": f"Agents now work in {project['name']}.", "placed": placed, "problems": []}
 
@@ -297,8 +298,11 @@ def _write(bus_dir, project, placed, busy):
         roots = (project.get("editRoots") or {}).get(letter, [])   # extra edit folders belong to a project too
         if roots: agents[letter]["edit_roots"] = roots
         else: agents[letter].pop("edit_roots", None)
+    # Messages posted before any project existed belong to the first one activated: the repository in use then.
+    legacy = (config.get("project") or {}).get("legacy_id") or load(bus_dir).get("legacy") or project["id"]
     config["project"] = {"id": project["id"], "name": project["name"], "path": project["path"],
-                         "remote": project.get("remote", ""), "allowed_branches": project.get("allowedBranches", [])}
+                         "remote": project.get("remote", ""), "allowed_branches": project.get("allowedBranches", []),
+                         "legacy_id": legacy}
     result = agent_setup.save_config(bus_dir, config, True, state["sha256"])
     if not result["ok"]:
         return {"ok": False, "message": "agents.json was not saved.", "problems": result["problems"], "placed": placed}
