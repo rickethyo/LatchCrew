@@ -19,5 +19,6 @@ through a shared file-based message bus. This is a **public** repository.
 - The product is for general users, not one PC. Don't hardcode paths, names or tools.
 - Versions: `app_version.py` and `installer/latchcrew.iss` must match, and rise for every release or installed copies won't be offered it.
 - Publish a release only when the owner asks, from the exact commit that passed tests and packaging checks. Attach `LatchCrew-v8-Setup.exe` and its `.sha256`. The installer is not code-signed yet.
+- Releases are built on the owner's own Windows machine with `tools/release.ps1`, never on GitHub Actions, and the repository has no self-hosted runner. The script builds `origin/main` and creates a draft release; `-DryRun` builds without publishing. Source checks stay on GitHub's runners.
 - Commit, push your branch and open pull requests freely. Never push directly to `main`. Merge and publish only when the owner asks; ask once, naming the action, and don't re-ask for what he approved.
 - Say what you did not test. Update `README.md` and `INSTALL-V8.md` when behavior they describe changes.

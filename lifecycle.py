@@ -42,14 +42,25 @@ def load_core(bus_dir):
     return bus, importlib.import_module("dispatch")
 
 
+def log_path(bus_dir, name):
+    """<bus>/Logs/<name>, moving a pre-8.8 copy (and its rotated .1-.3 files) over from state once."""
+    logs, state = Path(bus_dir) / "Logs", Path(bus_dir) / "state"
+    logs.mkdir(parents=True, exist_ok=True)
+    for old in [state / name, *state.glob(name + ".[0-9]")]:
+        if old.exists() and not (logs / old.name).exists():
+            with contextlib.suppress(OSError): os.replace(old, logs / old.name)
+    return logs / name
+
+
 def configure_logging(bus_dir, readonly=False):
     # Read-only previews never create files in the inspected bus.
-    root = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "LatchCrew" / "preview" if readonly else Path(bus_dir) / "state"
-    root.mkdir(parents=True, exist_ok=True)
+    preview = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "LatchCrew" / "preview"
+    if readonly: preview.mkdir(parents=True, exist_ok=True)
+    path = preview / "desktop.log" if readonly else log_path(bus_dir, "desktop.log")
     logger = logging.getLogger("latchcrew.desktop")
     logger.setLevel(logging.INFO)
     if not logger.handlers:
-        handler = RotatingFileHandler(root / "desktop.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+        handler = RotatingFileHandler(path, maxBytes=2_000_000, backupCount=3, encoding="utf-8")
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         logger.addHandler(handler)
     sys.excepthook = lambda kind, value, tb: logger.critical("unhandled exception", exc_info=(kind, value, tb))
@@ -122,7 +133,7 @@ class DispatcherController:
             env = {k: v for k, v in os.environ.items() if k not in ("LATCHCREW_AGENT", "LATCHCREW_SESSION", "AGENTBUS_AGENT", "AGENTBUS_SESSION", "CLAUDECODE") and not k.startswith("CLAUDE_CODE_")}
             env["PYTHONIOENCODING"] = "utf-8"
             env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-            with (self.bus_dir / "state" / "desktop-dispatch.log").open("a", encoding="utf-8") as output:
+            with log_path(self.bus_dir, "desktop-dispatch.log").open("a", encoding="utf-8") as output:
                 process = subprocess.Popen(self.command(), cwd=self.bus_dir, env=env, stdin=subprocess.DEVNULL,
                     stdout=output, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             # Retain/reap the child handle while this UI is alive; the shared service
@@ -153,7 +164,7 @@ def run_dispatcher(bus_dir):
     (Path(bus_dir) / "state" / "desktop-dispatch-runtime.json").write_text(
         json.dumps({"pid": os.getpid(), "runtime": str(getattr(sys, "_MEIPASS", ""))}), encoding="utf-8")
     # The frozen --windowed runtime may have None standard streams.
-    with (Path(bus_dir) / "state" / "desktop-dispatch.log").open("a", encoding="utf-8", buffering=1) as output:
+    with log_path(bus_dir, "desktop-dispatch.log").open("a", encoding="utf-8", buffering=1) as output:
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             dispatch.take_lock()
             try: dispatch.main()

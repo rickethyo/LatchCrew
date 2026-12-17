@@ -15,7 +15,7 @@ Compile `installer/latchcrew.iss` with Inno Setup 7, passing `/DPayloadDir=<abso
 Press **⚙ Settings** in the console header (or Ctrl+, or type `/settings`) for everything LatchCrew lets you change, in one place:
 
 - **Appearance:** the theme.
-- **Agents:** enable or remove agents, their permission level (saved right away, used from each agent's next run), and their run limits (runs per hour, and how long a run may take).
+- **Agents:** enable or remove agents, their permission level (saved right away, used from each agent's next run), and their run limits (runs per hour, and how long a run may take). The main view shows only the agents that are set up and enabled; one you left out in Setup or removed here stays hidden until you add it back.
 - **Dispatcher:** pause or resume it, and its timing: how often it checks the bus, how long it waits for a burst of messages to settle, how long an agent counts as live, how often it checks branches, the retry gap, the longest approval and how long agents wait for your reply.
 - **Names:** your name and the agents' names, until the bus has its first message.
 - **Projects, Sync, Updates, About:** the active project, the last sync, the installed and latest version, and the bus folder, with buttons to open the full Projects and Updates screens, sync, run Doctor or open the bus folder.
@@ -34,7 +34,10 @@ Press the **Project** chip in the console header (or Ctrl+O) to choose the repos
 
 Switching points every enabled agent at the project. By default each agent gets its own Git worktree next to the main checkout (`<repo>-<agent name>`) on its own branch, such as `claude/main`, `codex/main` and `gemini/main`; an existing worktree on that branch is reused. Each project keeps its own list of allowed branches, and Latch never creates a branch outside it. Choose **One shared folder** for a folder that isn't a Git repository or for one agent. Each agent's extra edit folders (`edit_roots`) stay as they are unless the project sets its own.
 
-A switch is refused while any agent is working or has a reserved run; retry once they are idle. Messages carry the project they were posted in, and the dispatcher only wakes agents for the active project's asks, handoffs and approvals. A **mini handoff** (`bus.py mini <L> <handoff id> "..."`) reports branch, commit and tests for work that answers a handoff; it reaches that handoff's sender and recipients but never wakes anyone. Messages from before projects existed stay visible but start nobody while a project is active; type `/scope` to list them and `/scope A12 S7` to give them to the active project. The project list lives in the bus folder's `projects.json`; removing a project from the list never deletes files or worktrees.
+A switch is refused while any agent is working or has a reserved run; retry once they are idle. Messages carry the project they were posted in, and the dispatcher only wakes agents for the active project's asks, handoffs and approvals. A **mini handoff** (`bus.py mini <L> <handoff id> "..."`) reports branch, commit and tests for work that answers a handoff; it reaches that handoff's sender and recipients but never wakes anyone. Messages from before projects existed stay visible but start nobody while a project is active; type `/scope` to list them and `/scope A12 S7` to give them to the active project. A post about another project names it with `--project <name>` (on `bus.py post`, `handoff` and `pr`); it then waits and starts agents in that project's folders once that project is active. `/scope A12 in <project>` moves a message that got the wrong project. The project list lives in the bus folder's `projects.json`; removing a project from the list never deletes files or worktrees.
+
+## Logs
+Every log is in the data folder's `Logs` folder: on a default install, `%LOCALAPPDATA%\LatchCrew\bus\Logs`. That holds `desktop.log`, `desktop-dispatch.log`, `dispatch.log`, `console.log` and one `<letter>.run.log` per agent. Logs that older versions wrote to `state` move to `Logs` the next time each one is written.
 
 ## Releases
 

@@ -38,6 +38,9 @@
   // Fallback display metadata before the first snapshot arrives; overwritten by get_snapshot().parties.
   const PARTY_ORDER = ["A", "S", "G", "R"];
   const AGENT_LETTERS = ["A", "S", "G"];
+  // Agents set up in agents.json (get_snapshot().shownAgents). The others stay out of the main view.
+  let shownAgents = AGENT_LETTERS.slice();
+  const isShown = (l) => !AGENT_LETTERS.includes(l) || shownAgents.includes(l);
   const AGENT_STYLE = {
     A: { icon: "◆", color: "#F59E0B", name: "Claude" },
     S: { icon: "▲", color: "#38BDF8", name: "Codex" },
@@ -70,10 +73,13 @@
         }
       }
     }
+    if (snap && Array.isArray(snap.shownAgents)) {
+      shownAgents = AGENT_LETTERS.filter((l) => snap.shownAgents.includes(l));
+    }
     const sig = ["A", "S", "G", "R", "D"].map((l) => {
       const p = AGENT_STYLE[l];
       return `${l}:${p.name}:${p.color}:${p.icon}`;
-    }).join("|");
+    }).join("|") + "|shown:" + shownAgents.join("");
     if (sig !== state.lastPartiesSig) {
       state.lastPartiesSig = sig;
       renderPartiesChrome();
@@ -83,12 +89,12 @@
   function renderPartiesChrome() {
     const filterWrap = $("agent-filters");
     if (filterWrap) {
-      const validNames = new Set(PARTY_ORDER.map((l) => AGENT_STYLE[l].name));
+      const validNames = new Set(PARTY_ORDER.filter(isShown).map((l) => AGENT_STYLE[l].name));
       if (state.filterAgent && !validNames.has(state.filterAgent)) {
         state.filterAgent = "";
       }
       const chips = [`<button class="chip${state.filterAgent === "" ? " active" : ""}" data-agent="">All</button>`];
-      for (const l of PARTY_ORDER) {
+      for (const l of PARTY_ORDER.filter(isShown)) {
         const p = AGENT_STYLE[l];
         const active = state.filterAgent === p.name ? " active" : "";
         chips.push(`<button class="chip${active}" data-agent="${esc(p.name)}"><span style="color:${esc(p.color)}">${esc(p.icon)}</span> ${esc(p.name)}</button>`);
@@ -97,8 +103,11 @@
     }
 
     const runTabs = $("run-subtabs");
+    if (shownAgents.length && !shownAgents.includes(state.activeRunAgent)) {
+      state.activeRunAgent = shownAgents[0];
+    }
     if (runTabs) {
-      runTabs.innerHTML = AGENT_LETTERS.map((l) => {
+      runTabs.innerHTML = shownAgents.map((l) => {
         const p = AGENT_STYLE[l];
         const active = l === state.activeRunAgent ? " active" : "";
         return `<button class="run-pill${active}" data-run="${l}"><span style="color:${esc(p.color)}">${esc(p.icon)}</span> ${esc(p.name)}</button>`;
@@ -107,7 +116,7 @@
 
     const quickMentions = $("quick-mentions");
     if (quickMentions) {
-      quickMentions.innerHTML = AGENT_LETTERS.map((l) => {
+      quickMentions.innerHTML = shownAgents.map((l) => {
         const p = AGENT_STYLE[l];
         const handle = `@${p.name.toLowerCase()}`;
         return `<button class="quick-chip" data-insert="${esc(handle)} "><span style="color:${esc(p.color)}">${esc(p.icon)}</span> ${esc(handle)}</button>`;
@@ -116,8 +125,9 @@
 
     const cmdInput = $("cmd-input");
     if (cmdInput) {
-      const aLow = AGENT_STYLE.A.name.toLowerCase();
-      const sLow = AGENT_STYLE.S.name.toLowerCase();
+      const [first, second] = shownAgents.length ? [shownAgents[0], shownAgents[1] || shownAgents[0]] : ["A", "S"];
+      const aLow = AGENT_STYLE[first].name.toLowerCase();
+      const sLow = AGENT_STYLE[second].name.toLowerCase();
       cmdInput.placeholder = `Message all · @all wakes everyone · @${sLow} ask · !fyi @${aLow} note · /approve @${sLow} merge PR 42 · /t 6 ${sLow} both · a ; b`;
     }
   }
@@ -1404,7 +1414,7 @@
       : { rootId, ...defaultThreadReplyTarget(root, replies), text: "", closeIds: [] };
     const checkedSet = new Set(draft.closeIds || []);
     const openAsksInThread = [root, ...replies].filter((m) => m.isOpenAsk);
-    const agentOpts = AGENT_LETTERS.map((l) => {
+    const agentOpts = AGENT_LETTERS.filter((l) => shownAgents.includes(l) || l === draft.letter).map((l) => {
       const p = AGENT_STYLE[l] || { icon: "•", name: l };
       return `<option value="${l}"${l === draft.letter ? " selected" : ""}>${p.icon} ${esc(p.name)}</option>`;
     }).join("");

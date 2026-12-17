@@ -168,7 +168,7 @@ def detail_for(key, msgs, doctor_lines=()):
         return "Doctor", None, [Text(l)], f"you ({bus.OWNER})", why, btn
     if kind == "agent":
         x = v; name = bus.NAMES[x]
-        hist = [Text(l, style=th.MUTED) for l in bus.rd(os.path.join(bus.D["state"], "dispatch.log")).splitlines() if name in l][-15:]
+        hist = [Text(l, style=th.MUTED) for l in bus.rd(bus.log_file("dispatch.log", create=False)).splitlines() if name in l][-15:]
         return name, None, hist, f"you ({bus.OWNER})", "paused, signed out or not starting; resume once the cause is fixed", [("Resume", f"/resume {name.lower()}")]
     if kind == "list":
         k = next((t for t in bus.all_tasks(msgs, include_done=True) if t.slug == v), None)
@@ -306,7 +306,7 @@ class BusUI(App):
         except Exception: pass
 
     # ---- runs pane ----
-    def run_path(self, x): return os.path.join(bus.D["state"], f"{x}.run.log")
+    def run_path(self, x): return bus.log_file(f"{x}.run.log", create=False)
 
     def prime_run(self, x):
         p = self.run_path(x); log = self.query_one(f"#run-{x}", RichLog)
@@ -338,7 +338,7 @@ class BusUI(App):
         """From the dispatcher's own log: an agent's status text changes while it works, so it can't tell us."""
         if not self.dispatcher_on(): return False
         state = False
-        for l in bus.rd(os.path.join(bus.D["state"], "dispatch.log")).splitlines():
+        for l in bus.rd(bus.log_file("dispatch.log", create=False)).splitlines():
             msg = l[21:]
             if msg.startswith("dispatcher up"): state = False
             elif msg.startswith(f"started {bus.NAMES[x]} "): state = True
