@@ -115,6 +115,7 @@ def run_window(args, bus_dir, instance, logger):
     if args.setup:
         from setup_bridge import SetupBridge
         bridge = SetupBridge(bus_dir)
+        bridge.check_updates()   # an old installer must not lead a new user through an old setup
     else:
         bridge = BusBridge(bus_dir, readonly=args.readonly)
         if args.readonly: bridge.start_doctor()

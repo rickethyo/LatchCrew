@@ -1,14 +1,21 @@
 """Small installation API. Never starts agents or the dispatcher."""
+from datetime import datetime, timezone
+import hashlib
 from pathlib import Path
 import os
 import subprocess
 import sys
 import copy
+import threading
 import agent_models
 import agent_permissions
 import agent_setup
 import agent_tools
 import party_names
+from app_version import VERSION
+from core import updater as release_updater
+
+RELEASES_URL = "https://github.com/rickethyo/LatchCrew/releases"
 
 
 class SetupBridge:
@@ -17,6 +24,11 @@ class SetupBridge:
         self._versions = {}
         self._configs = {}
         self._window = None
+        self._update_lock = threading.Lock()
+        self._update_info = None
+        self._update_file = None
+        self._update = {"current_version": VERSION, "latest_version": None, "update_available": False, "phase": "idle",
+                        "progress": 0, "error": "", "notes": "", "release_url": RELEASES_URL}
 
     def get_initial_state(self):
         state = self.inspect_bus_dir(str(self._bus_dir))
@@ -145,3 +157,56 @@ class SetupBridge:
             return {"ok": True, "message": "Setup complete."}
         except (OSError, ValueError) as error:
             return {"ok": False, "message": str(error)}
+
+    # ---- release updates: setup offers a newer LatchCrew before the user configures an old one ----
+    def get_update_status(self):
+        with self._update_lock: return dict(self._update)
+
+    def _update_worker(self, phase, action):
+        with self._update_lock:
+            if self._update["phase"] in ("checking", "downloading", "installing"):
+                return {"ok": False, "message": "An update operation is already running."}
+            self._update.update(phase=phase, error="", progress=0)
+        def run():
+            try: action()
+            except Exception as error:
+                with self._update_lock: self._update.update(phase="error", error=str(error))
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "phase": phase}
+
+    def check_updates(self):
+        def check():
+            info = release_updater.check_for_update(VERSION)
+            with self._update_lock:
+                self._update_info, self._update_file = info, None
+                self._update.update(phase="available" if info else "up_to_date", update_available=bool(info),
+                    latest_version=info.version if info else VERSION, notes=info.notes if info else "",
+                    release_url=(info.page_url or RELEASES_URL) if info else RELEASES_URL,
+                    can_install=bool(info and info.sha256), checked_at=datetime.now(timezone.utc).isoformat())
+        return self._update_worker("checking", check)
+
+    def download_update(self):
+        with self._update_lock: info = self._update_info
+        if info is None: return {"ok": False, "message": "Check for an available update first."}
+        def download():
+            def progress(done, total):
+                with self._update_lock: self._update["progress"] = round(done * 100 / total, 1) if total > 0 else 0
+            path = release_updater.download_verified(info, self._bus_dir / "state" / "updates", progress=progress)
+            with self._update_lock:
+                self._update_file = path
+                self._update.update(phase="downloaded", progress=100)
+        return self._update_worker("downloading", download)
+
+    def install_update(self, confirmed=False):
+        """Run the verified installer and close setup so it can replace files; the new installer reopens setup."""
+        if confirmed is not True: return {"ok": False, "message": "Install requires your explicit confirmation."}
+        with self._update_lock: path, info = self._update_file, self._update_info
+        if not path or not info: return {"ok": False, "message": "Download and verify the installer first."}
+        def install():
+            # Recheck at the point of execution; do not trust an earlier download receipt.
+            if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != info.sha256:
+                raise release_updater.UpdateError("Installer changed after download; download it again.")
+            release_updater.install_update(path, confirmed=True)
+            with self._update_lock: self._update.update(phase="installer_started")
+            if self._window: self._window.destroy()
+        return self._update_worker("installing", install)

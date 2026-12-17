@@ -1098,3 +1098,14 @@ html[data-theme="christmas"] .setup-footer {
   background: linear-gradient(180deg, rgba(50, 25, 32, 0.56) 0%, rgba(12, 28, 22, 0.92) 100%);
   border-top: 1px solid rgba(245, 199, 126, 0.30);
 }
+
+/* ---- Update notice (reuses the console's .update-banner look) ---- */
+.setup-update-banner {
+  /* sits below the theme's hanging header strand instead of under it */
+  margin: 22px 20px 0 20px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-md);
+}
+.setup-update-banner .update-banner-text {
+  white-space: normal;
+}

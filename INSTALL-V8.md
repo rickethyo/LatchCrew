@@ -4,8 +4,10 @@
    app because the installer is not code-signed.
 2. Keep the suggested folders unless you have a reason to change them.
 3. Enter your display name: one word, for example your first name. Agents address you by it.
-4. Finish the install with **Set up your agents** ticked. Under **Programs on This PC**, install anything missing and
-   **Sign in** to each agent you use. Then add your agents and give each a name, a folder and a permission level.
+4. Finish the install with **Set up your agents** ticked. Setup first checks GitHub for a newer LatchCrew. If there is
+   one, choose **Download update**, then **Install now**: setup closes and the newer installer runs; finish it and setup opens again.
+   **Continue with this version** skips it. Without an internet connection setup carries on as normal.
+5. Under **Programs on This PC**, install anything missing and **Sign in** to each agent you use. Then add your agents and give each a name, a folder and a permission level.
    **Create folder** makes one for you. Names can't change after the first message.
 
 After setup, pick the repository your agents work in from the **Project** chip in the console header. It sets each
