@@ -129,7 +129,7 @@ const document = {
   },
   querySelectorAll(sel) {
     if (sel === ".modal-backdrop") {
-      return ["detail-modal", "reply-modal", "approve-modal", "agents-modal", "update-modal"]
+      return ["detail-modal", "reply-modal", "approve-modal", "settings-modal", "update-modal"]
         .map((id) => elements.get(id)).filter(Boolean);
     }
     return [];

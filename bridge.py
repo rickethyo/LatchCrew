@@ -23,6 +23,7 @@ from core import updater as release_updater
 
 import agent_permissions
 import agent_setup
+import console_settings
 import projects
 from lifecycle import DispatcherController
 
@@ -992,6 +993,37 @@ class BusBridge:
                 return {"ok": True, "output": f"{self._bus.NAMES.get(letter, letter)}: {done}"}
             except (OSError, ValueError, AttributeError, TypeError) as e:
                 return {"ok": False, "output": str(e)}
+
+    # ---- Settings menu (values stay in agents.json and names.json; see console_settings) ----
+    def get_settings(self) -> dict:
+        try:
+            data = console_settings.read(self._bus_dir)
+        except (OSError, ValueError, AttributeError, TypeError) as e:
+            return {"ok": False, "output": f"Could not read settings: {e}"}
+        sync_last = self._bus_dir / "state" / "sync.last"
+        try: data["sync"]["lastRun"] = datetime.fromtimestamp(float(sync_last.read_text().strip()), timezone.utc).isoformat()
+        except (OSError, ValueError): data["sync"]["lastRun"] = ""
+        data.update(readonly=self.readonly, version=VERSION, updater=dict(self._update))
+        return data
+
+    def save_settings(self, changes: dict, expected_sha256: str | None = None) -> dict:
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode."}
+        with self._lock:
+            try:
+                result = console_settings.save(self._bus_dir, changes, expected_sha256)
+            except (OSError, ValueError, AttributeError, TypeError) as e:
+                return {"ok": False, "output": str(e)}
+        if not result["ok"]:
+            result["output"] = "Not saved: " + "; ".join(result["problems"])
+        elif "names" in result.get("saved", []):
+            # bus.NAMES is read once at import; names can only change before the first message, so updating it is safe
+            import party_names
+            self._bus.NAMES.update(party_names.load(self._bus_dir))
+        return result
+
+    def open_bus_folder(self) -> dict:
+        return console_settings.open_folder(str(self._bus_dir))
 
     # ---- projects (the repository the agents work in) ----
     def _agents_cfg(self) -> dict:

@@ -43,17 +43,10 @@
       </div>
 
       <div class="top-actions">
-        <select id="theme-select" class="theme-select" aria-label="Theme" title="Switch UI theme">
-          <option value="mardi_gras">⚜ Mardi Gras</option>
-          <option value="christmas">❄ Christmas</option>
-          <option value="obsidian">☾ Graphite Dark</option>
-          <option value="light">☀ Mica Light</option>
-          <option value="xp">⊞ XP Luna</option>
-        </select>
         <button class="btn btn-ghost" id="btn-doctor" title="Run Doctor checks (/doctor)">↻ Doctor</button>
         <button class="btn btn-ghost" id="btn-sync" title="Sync all repos (/sync)">⟳ Sync</button>
         <button class="btn btn-ghost btn-updates" id="btn-updates" title="Check for LatchCrew updates (/update)">↑ Updates</button>
-        <button class="btn btn-ghost" id="btn-agents-top" title="Manage agent permissions &amp; enable/disable (/agents)">⚙ Agents</button>
+        <button class="btn btn-ghost" id="btn-settings" title="Settings: theme, agents, dispatcher, names, projects, sync, updates (Ctrl+, or /settings)">⚙ Settings</button>
         <button class="btn btn-ghost" id="btn-tasks-top" title="Open Tasks menu (Ctrl+T)">☰ Tasks</button>
         <button class="btn btn-success" id="btn-approve" title="Issue structured approval (F2)">✓ Approve</button>
       </div>
@@ -126,7 +119,7 @@
             <span class="section-title">Agents</span>
             <div class="section-head-right">
               <span class="section-meta" id="disp-warn-banner" hidden></span>
-              <button class="btn-inline-manage" id="btn-agents-manage" type="button" title="Configure agent permissions &amp; enable/disable">⚙ Manage</button>
+              <button class="btn-inline-manage" id="btn-agents-manage" type="button" title="Agent settings: permissions, enable/disable, run limits">⚙ Manage</button>
             </div>
           </div>
           <div class="agent-grid" id="agent-grid"></div>
@@ -281,32 +274,121 @@
     </div>
   </div>
 
-  <!-- Agents & Permissions Management Modal (A97 / R80) -->
-  <div class="modal-backdrop" id="agents-modal" hidden>
-    <div class="modal-surface modal-wide" role="dialog" aria-modal="true" aria-labelledby="agents-modal-title">
+  <!-- Settings (one place for everything LatchCrew lets you change; values stay in agents.json / names.json) -->
+  <div class="modal-backdrop" id="settings-modal" hidden>
+    <div class="modal-surface modal-wide settings-surface" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
       <div class="modal-head">
         <div>
-          <h2 class="modal-title" id="agents-modal-title">Agents &amp; Permissions</h2>
-          <div class="modal-sub">Enable or remove agents and set CLI permission levels (applies from each agent's next run)</div>
+          <h2 class="modal-title" id="settings-modal-title">Settings</h2>
+          <div class="modal-sub" id="settings-modal-sub">LatchCrew settings for this bus folder</div>
         </div>
-        <button class="modal-close" data-close="agents-modal" title="Close (Esc)">✕</button>
+        <button class="modal-close" data-close="settings-modal" title="Close (Esc)">✕</button>
       </div>
-      <div class="modal-body agents-modal-body">
-        <div class="perm-readonly-banner" id="ag-perm-readonly" hidden>
-          Read-only preview mode — agent controls are disabled.
+      <div class="modal-body settings-body">
+        <nav class="settings-nav" id="settings-nav" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
+          <button type="button" class="settings-nav-item active" role="tab" data-section="general" aria-selected="true">🎨 Appearance</button>
+          <button type="button" class="settings-nav-item" role="tab" data-section="agents" aria-selected="false">⚙ Agents</button>
+          <button type="button" class="settings-nav-item" role="tab" data-section="dispatcher" aria-selected="false">⏱ Dispatcher</button>
+          <button type="button" class="settings-nav-item" role="tab" data-section="names" aria-selected="false">✎ Names</button>
+          <button type="button" class="settings-nav-item" role="tab" data-section="projects" aria-selected="false">📂 Projects</button>
+          <button type="button" class="settings-nav-item" role="tab" data-section="sync" aria-selected="false">⟳ Sync</button>
+          <button type="button" class="settings-nav-item" role="tab" data-section="updates" aria-selected="false">↑ Updates</button>
+          <button type="button" class="settings-nav-item" role="tab" data-section="about" aria-selected="false">ⓘ About</button>
+        </nav>
+        <div class="settings-panes">
+          <div class="perm-readonly-banner" id="settings-readonly" hidden>Read-only preview mode — settings can be viewed but not changed.</div>
+
+          <section class="settings-pane" data-pane="general" role="tabpanel">
+            <h3 class="settings-pane-title">Appearance</h3>
+            <label class="settings-row">
+              <span class="settings-row-text"><span class="settings-label">Theme</span>
+                <span class="settings-help">Applies right away on this computer. Setup uses the same theme.</span></span>
+              <select id="theme-select" class="form-control settings-control" aria-label="Theme">
+                <option value="mardi_gras">⚜ Mardi Gras</option>
+                <option value="christmas">❄ Christmas</option>
+                <option value="obsidian">☾ Graphite Dark</option>
+                <option value="light">☀ Mica Light</option>
+                <option value="xp">⊞ XP Luna</option>
+              </select>
+            </label>
+          </section>
+
+          <section class="settings-pane" data-pane="agents" role="tabpanel" hidden>
+            <h3 class="settings-pane-title">Agents &amp; permissions</h3>
+            <p class="settings-help">Enabling, removing and permission levels save right away and apply from each agent's next run. Run limits save with Save changes.</p>
+            <div class="perm-readonly-banner" id="ag-perm-readonly" hidden>
+              Read-only preview mode — agent controls are disabled.
+            </div>
+            <div class="perm-confirm-banner" id="ag-perm-confirm" hidden>
+              <div class="perm-confirm-head">⚠ Confirm Full Access Permission</div>
+              <div class="perm-confirm-text" id="ag-perm-confirm-text"></div>
+              <div class="perm-confirm-actions">
+                <button type="button" class="btn btn-ghost" id="btn-perm-confirm-cancel">Cancel</button>
+                <button type="button" class="btn btn-danger" id="btn-perm-confirm-yes">Confirm Full Access</button>
+              </div>
+            </div>
+            <div class="perm-agents-list" id="ag-perm-list"></div>
+            <h4 class="settings-subtitle">Run limits</h4>
+            <div class="settings-grid" id="settings-agent-limits"></div>
+          </section>
+
+          <section class="settings-pane" data-pane="dispatcher" role="tabpanel" hidden>
+            <h3 class="settings-pane-title">Dispatcher</h3>
+            <div class="settings-row">
+              <span class="settings-row-text"><span class="settings-label">Dispatcher</span>
+                <span class="settings-help" id="settings-disp-state">…</span></span>
+              <button type="button" class="btn btn-ghost settings-control" id="btn-settings-disp">Pause</button>
+            </div>
+            <h4 class="settings-subtitle">Timing</h4>
+            <div class="settings-grid" id="settings-timing"></div>
+          </section>
+
+          <section class="settings-pane" data-pane="names" role="tabpanel" hidden>
+            <h3 class="settings-pane-title">Names</h3>
+            <p class="settings-help" id="settings-names-note"></p>
+            <div class="settings-grid" id="settings-names"></div>
+          </section>
+
+          <section class="settings-pane" data-pane="projects" role="tabpanel" hidden>
+            <h3 class="settings-pane-title">Projects</h3>
+            <div id="settings-project"></div>
+            <div class="settings-actions">
+              <button type="button" class="btn btn-primary" id="btn-settings-projects">📂 Open Projects… (Ctrl+O)</button>
+            </div>
+          </section>
+
+          <section class="settings-pane" data-pane="sync" role="tabpanel" hidden>
+            <h3 class="settings-pane-title">Sync</h3>
+            <div id="settings-sync"></div>
+            <div class="settings-actions">
+              <button type="button" class="btn btn-ghost" id="btn-settings-sync">⟳ Sync now</button>
+            </div>
+          </section>
+
+          <section class="settings-pane" data-pane="updates" role="tabpanel" hidden>
+            <h3 class="settings-pane-title">Updates</h3>
+            <div id="settings-updates"></div>
+            <div class="settings-actions">
+              <button type="button" class="btn btn-ghost" id="btn-settings-update-check">↻ Check now</button>
+              <button type="button" class="btn btn-primary" id="btn-settings-update-open">Open Updates…</button>
+            </div>
+          </section>
+
+          <section class="settings-pane" data-pane="about" role="tabpanel" hidden>
+            <h3 class="settings-pane-title">About</h3>
+            <div id="settings-about"></div>
+            <div class="settings-actions">
+              <button type="button" class="btn btn-ghost" id="btn-settings-open-bus">Open bus folder</button>
+              <button type="button" class="btn btn-ghost" id="btn-settings-doctor">↻ Run Doctor</button>
+            </div>
+          </section>
         </div>
-        <div class="perm-confirm-banner" id="ag-perm-confirm" hidden>
-          <div class="perm-confirm-head">⚠ Confirm Full Access Permission</div>
-          <div class="perm-confirm-text" id="ag-perm-confirm-text"></div>
-          <div class="perm-confirm-actions">
-            <button type="button" class="btn btn-ghost" id="btn-perm-confirm-cancel">Cancel</button>
-            <button type="button" class="btn btn-danger" id="btn-perm-confirm-yes">Confirm Full Access</button>
-          </div>
-        </div>
-        <div class="perm-agents-list" id="ag-perm-list"></div>
       </div>
-      <div class="modal-foot">
-        <button class="btn btn-ghost" data-close="agents-modal">Done</button>
+      <div class="modal-foot settings-foot">
+        <span class="settings-status" id="settings-status" role="status" aria-live="polite"></span>
+        <button type="button" class="btn btn-ghost" id="btn-settings-revert" disabled>Revert</button>
+        <button type="button" class="btn btn-primary" id="btn-settings-save" disabled>Save changes</button>
+        <button type="button" class="btn btn-ghost" data-close="settings-modal">Close</button>
       </div>
     </div>
   </div>

@@ -1,6 +1,8 @@
 /* LatchCrew Desktop frontend controller (pywebview JS↔Python bridge). */
 (() => {
   const state = {
+    settings: null,           // what Settings shows (get_settings)
+    settingsSection: "general",
     snap: null,
     filterAgent: "",
     filterKind: "",
@@ -1921,8 +1923,8 @@
     }
   }
 
-  // ---- Agents & Permissions Panel (A97 / R80) ----
-  async function openAgentsModal() {
+  // ---- Agents & Permissions (the Agents section of Settings; A97 / R80) ----
+  async function loadAgentPerms() {
     state.pendingFullPerm = null;
     $("ag-perm-confirm").hidden = true;
     let data = window.__STATIC_PERMS__ || null;
@@ -1938,7 +1940,7 @@
       return;
     }
     renderAgentsPerms(data);
-    $("agents-modal").hidden = false;
+    return true;
   }
 
   function renderAgentsPerms(data) {
@@ -2004,7 +2006,7 @@
         const enabled = chk.checked;
         const res = await api().set_agent_enabled(letter, enabled);
         showToast((res && res.output) || (enabled ? "Agent enabled." : "Agent disabled."), !(res && res.ok));
-        await openAgentsModal();
+        await reloadSettings();
         refresh(false);
       });
     });
@@ -2024,9 +2026,281 @@
         state.pendingFullPerm = null;
         $("ag-perm-confirm").hidden = true;
         showToast((res && res.output) || "Permission updated.", !(res && res.ok));
-        await openAgentsModal();
+        await loadAgentPerms();
         refresh(false);
       });
+    });
+  }
+
+  // ---- Settings (one menu for what used to be spread over slash commands and config files) ----
+  const SETTINGS_SECTIONS = ["general", "agents", "dispatcher", "names", "projects", "sync", "updates", "about"];
+  const SETTINGS_ALIASES = { appearance: "general", theme: "general", timing: "dispatcher", project: "projects", update: "updates" };
+
+  function showSettingsSection(name) {
+    const want = String(name || "").toLowerCase();
+    const sec = SETTINGS_SECTIONS.includes(want) ? want : (SETTINGS_ALIASES[want] || "general");
+    state.settingsSection = sec;
+    const modal = $("settings-modal");
+    modal.querySelectorAll(".settings-nav-item").forEach((b) => {
+      const on = b.dataset.section === sec;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    modal.querySelectorAll(".settings-pane").forEach((p) => { p.hidden = p.dataset.pane !== sec; });
+    if (sec === "projects") renderSettingsProject();
+  }
+
+  async function openSettings(section = "") {
+    showSettingsSection(section || state.settingsSection || "general");
+    $("settings-modal").hidden = false;
+    await reloadSettings();
+  }
+
+  async function reloadSettings() {
+    let data = window.__STATIC_SETTINGS__ || null;
+    if (!data && api() && api().get_settings) data = await api().get_settings();
+    if (data && data.ok) {
+      state.settings = data;
+      renderSettings();
+    } else {
+      setSettingsStatus((data && data.output) || "Settings are unavailable in this preview.", true);
+    }
+    await loadAgentPerms();
+  }
+
+  function setSettingsStatus(text, isError = false) {
+    const el = $("settings-status");
+    el.textContent = text || "";
+    el.classList.toggle("is-error", Boolean(isError));
+  }
+
+  function settingsField(kind, key, letter, label, value, def, min, max, unit, help, readonly) {
+    const id = `set-${kind}-${letter || "x"}-${key}`;
+    const isDefault = Number(value) === Number(def);
+    return `
+      <label class="settings-field" for="${esc(id)}">
+        <span class="settings-label">${esc(label)}</span>
+        <span class="settings-input-row">
+          <input type="number" id="${esc(id)}" class="form-control settings-number" data-setting="${esc(kind)}"
+            data-key="${esc(key)}" data-letter="${esc(letter || "")}" data-saved="${esc(value)}" value="${esc(value)}"
+            min="${esc(min)}" max="${esc(max)}" step="any" ${readonly ? "disabled" : ""} />
+          ${unit ? `<span class="settings-unit">${esc(unit)}</span>` : ""}
+        </span>
+        <span class="settings-help">${help ? esc(help) + " " : ""}${isDefault ? "Default." : `Default ${esc(def)}.`}</span>
+      </label>`;
+  }
+
+  function renderSettings() {
+    const d = state.settings;
+    if (!d) return;
+    const ro = Boolean(d.readonly);
+    $("settings-readonly").hidden = !ro;
+    $("settings-modal-sub").textContent = d.busDir ? `Bus folder: ${d.busDir}` : "LatchCrew settings for this bus folder";
+    const noAgents = !d.configured;
+
+    $("settings-timing").innerHTML = noAgents
+      ? `<div class="empty-state">No agents are set up yet. Run LatchCrew Setup first.</div>`
+      : (d.timing || []).map((f) => settingsField("timing", f.key, "", f.label, f.value, f.default, f.min, f.max, f.unit, f.help, ro)).join("");
+
+    $("settings-agent-limits").innerHTML = (d.agents || []).length
+      ? d.agents.map((a) => `
+          <div class="settings-agent-limits">
+            <div class="settings-label">${esc(a.name)} <span class="settings-muted">(${esc(a.letter)})${a.enabled ? "" : " · removed"}</span></div>
+            ${(a.limits || []).map((f) => settingsField("limit", f.key, a.letter, f.label, f.value, f.default, f.min, f.max, "", "", ro)).join("")}
+          </div>`).join("")
+      : `<div class="empty-state">No agents configured yet.</div>`;
+
+    const locked = Boolean(d.namesLocked);
+    $("settings-names-note").textContent = locked
+      ? "Names can't change once the bus has messages: earlier messages are filed under the old names."
+      : `Each name is ${d.nameRule || "one word"}. Restart LatchCrew after renaming so the dispatcher uses the new names.`;
+    const nameLabels = { R: "Your name", A: "Agent A", S: "Agent S", G: "Agent G" };
+    $("settings-names").innerHTML = ["R", "A", "S", "G"].map((x) => {
+      const v = (d.names || {})[x] || "";
+      return `
+        <label class="settings-field" for="set-name-${x}">
+          <span class="settings-label">${esc(nameLabels[x])}</span>
+          <input type="text" id="set-name-${x}" class="form-control" data-setting="name" data-key="${x}" data-letter="${x}"
+            data-saved="${esc(v)}" value="${esc(v)}" maxlength="20" ${ro || locked ? "disabled" : ""} />
+        </label>`;
+    }).join("");
+
+    const sync = d.sync || {};
+    const lastSync = sync.lastRun ? formatEtDateTime(sync.lastRun) : "never from this console";
+    $("settings-sync").innerHTML = `
+      <div class="settings-kv"><span>Sync script</span><span>${sync.script ? "sync.cmd in the bus folder" : "not installed (add sync.cmd to the bus folder)"}</span></div>
+      <div class="settings-kv"><span>Last sync</span><span>${esc(lastSync)}</span></div>
+      <p class="settings-help">Sync fetches and fast-forwards every repo, then realigns agent branches. Same as /sync; at most once a minute.</p>`;
+    $("btn-settings-sync").disabled = ro || !sync.script;
+
+    renderSettingsLive();
+    $("settings-about").innerHTML = `
+      <div class="settings-kv"><span>Version</span><span>${esc(formatVersion(d.version))}</span></div>
+      <div class="settings-kv"><span>Bus folder</span><span class="settings-mono">${esc(d.busDir || "")}</span></div>
+      <div class="settings-kv"><span>Configuration</span><span class="settings-mono">agents.json, names.json, projects.json</span></div>
+      <p class="settings-help">Saving here keeps a backup of agents.json in state/config-backups.</p>`;
+    $("btn-settings-open-bus").disabled = !d.busDir;
+
+    $("settings-modal").querySelectorAll("[data-setting]").forEach((inp) => {
+      inp.addEventListener("input", updateSettingsDirty);
+      inp.addEventListener("change", updateSettingsDirty);
+    });
+    updateSettingsDirty();
+  }
+
+  function formatEtDateTime(raw) {
+    const dt = parseUtcDate(raw);
+    return dt ? ET_DATE_TIME.format(dt) : String(raw || "");
+  }
+
+  // Parts of Settings that follow the live snapshot (dispatcher, updates)
+  function renderSettingsLive() {
+    if (!state.settings || $("settings-modal").hidden) return;
+    const snap = state.snap || {};
+    const disp = snap.dispatcher || {};
+    const ro = Boolean(state.settings.readonly);
+    $("settings-disp-state").textContent = !disp.running
+      ? "Stopped. Start it to have agents pick up work."
+      : (disp.paused ? "Paused: no agent is started until you resume." : "Running: wakes agents for new asks, handoffs and approvals.");
+    const dbtn = $("btn-settings-disp");
+    dbtn.textContent = !disp.running ? "Start" : (disp.paused ? "Resume" : "Pause");
+    dbtn.disabled = ro;
+
+    const u = normalizeUpdater(snap);
+    const status = u.phase === "available" ? `Update available: ${formatVersion(u.latestVersion)}`
+      : (u.phase === "up_to_date" ? "Up to date" : (u.phase === "error" ? `Last check failed: ${u.error}` : (u.phase || "Not checked")));
+    $("settings-updates").innerHTML = `
+      <div class="settings-kv"><span>Installed</span><span>${esc(formatVersion(u.currentVersion || state.settings.version))}</span></div>
+      <div class="settings-kv"><span>Latest release</span><span>${esc(u.latestVersion ? formatVersion(u.latestVersion) : "—")}</span></div>
+      <div class="settings-kv"><span>Status</span><span>${esc(status)}</span></div>
+      <div class="settings-kv"><span>Last checked</span><span>${esc(u.checkedAt ? formatEtDateTime(u.checkedAt) : "Never")}</span></div>
+      <p class="settings-help">LatchCrew checks GitHub Releases each time it opens. Nothing installs until you confirm it in Updates.</p>`;
+    $("btn-settings-update-check").disabled = ro || ["checking", "downloading", "installing"].includes(u.phase);
+  }
+
+  async function renderSettingsProject() {
+    const box = $("settings-project");
+    if (!api() || !api().list_projects) {
+      box.innerHTML = `<p class="settings-help">Projects are unavailable in this preview.</p>`;
+      return;
+    }
+    const res = await api().list_projects();
+    if (!res || !res.ok) {
+      box.innerHTML = `<p class="settings-help">${esc((res && res.output) || "Could not read the project list.")}</p>`;
+      return;
+    }
+    const list = res.projects || [];
+    const p = list.find((x) => x.id === res.active);
+    box.innerHTML = p ? `
+      <div class="settings-kv"><span>Active project</span><span>${esc(p.name)}</span></div>
+      <div class="settings-kv"><span>Folder</span><span class="settings-mono">${esc(p.path)}</span></div>
+      <div class="settings-kv"><span>Agents work in</span><span>${p.layout === "shared" ? "One shared folder" : "Their own worktree each"}</span></div>
+      <div class="settings-kv"><span>Allowed branches</span><span class="settings-mono">${esc((p.allowedBranches || []).join(", ") || "none set")}</span></div>
+      <div class="settings-kv"><span>Recent projects</span><span>${list.length}</span></div>
+      <p class="settings-help">Switch projects, change the layout or the allowed branches in Projects.</p>`
+      : `<p class="settings-help">No project is active. Open Projects to choose the repository the agents work in.</p>`;
+  }
+
+  function collectSettingsChanges() {
+    const changes = { timing: {}, agents: {}, names: {} };
+    let count = 0;
+    let bad = "";
+    $("settings-modal").querySelectorAll("[data-setting]").forEach((inp) => {
+      if (inp.disabled) return;
+      const kind = inp.dataset.setting;
+      const raw = String(inp.value ?? "").trim();
+      if (raw === String(inp.dataset.saved ?? "")) return;
+      if (kind === "name") {
+        changes.names[inp.dataset.key] = raw;
+        count += 1;
+        return;
+      }
+      const n = Number(raw);
+      const lo = Number(inp.getAttribute("min"));
+      const hi = Number(inp.getAttribute("max"));
+      if (raw === "" || !Number.isFinite(n) || n < lo || n > hi) {
+        bad = bad || `Enter a number from ${lo} to ${hi}.`;
+        inp.classList.add("is-invalid");
+        return;
+      }
+      inp.classList.remove("is-invalid");
+      if (n === Number(inp.dataset.saved)) return;
+      if (kind === "timing") changes.timing[inp.dataset.key] = n;
+      else (changes.agents[inp.dataset.letter] = changes.agents[inp.dataset.letter] || {})[inp.dataset.key] = n;
+      count += 1;
+    });
+    return { changes, count, bad };
+  }
+
+  function updateSettingsDirty() {
+    const { count, bad } = collectSettingsChanges();
+    const ro = Boolean(state.settings && state.settings.readonly);
+    $("btn-settings-save").disabled = ro || !count || Boolean(bad);
+    $("btn-settings-revert").disabled = !count && !bad;
+    setSettingsStatus(bad || (count ? `${count} unsaved change${count === 1 ? "" : "s"}` : ""), Boolean(bad));
+    return count;
+  }
+
+  async function saveSettings() {
+    const { changes, count, bad } = collectSettingsChanges();
+    if (bad || !count || !api() || !api().save_settings) return;
+    $("btn-settings-save").disabled = true;
+    setSettingsStatus("Saving…");
+    const res = await api().save_settings(changes, state.settings && state.settings.sha256);
+    showToast((res && res.output) || "Settings saved.", !(res && res.ok));
+    if (res && res.ok) {
+      await reloadSettings();
+      refresh(false);
+    } else {
+      setSettingsStatus((res && res.output) || "Not saved.", true);
+      $("btn-settings-save").disabled = false;
+    }
+  }
+
+  function closeSettings() {
+    $("settings-modal").hidden = true;
+  }
+
+  function wireSettings() {
+    const modal = $("settings-modal");
+    modal.querySelectorAll(".settings-nav-item").forEach((b) => {
+      b.addEventListener("click", () => showSettingsSection(b.dataset.section));
+    });
+    $("btn-settings").addEventListener("click", () => openSettings());
+    $("btn-agents-manage").addEventListener("click", () => openSettings("agents"));
+    $("btn-settings-save").addEventListener("click", () => saveSettings());
+    $("btn-settings-revert").addEventListener("click", () => { renderSettings(); setSettingsStatus("Changes discarded."); });
+    $("btn-settings-disp").addEventListener("click", async () => {
+      $("btn-dispatcher").click();
+      setTimeout(() => renderSettingsLive(), 900);
+    });
+    $("btn-settings-projects").addEventListener("click", () => {
+      closeSettings();
+      $("project-chip").click();
+    });
+    $("btn-settings-sync").addEventListener("click", async () => {
+      const res = await api().run_command("/sync");
+      showToast((res && res.output) || "Sync started.", !(res && res.ok));
+      setTimeout(() => reloadSettings(), 1200);
+    });
+    $("btn-settings-update-check").addEventListener("click", async () => {
+      const caps = getUpdaterApi();
+      if (!caps.check) return;
+      await caps.check();
+      setTimeout(() => refresh(false), 600);
+    });
+    $("btn-settings-update-open").addEventListener("click", () => {
+      closeSettings();
+      openUpdateModal(false);
+    });
+    $("btn-settings-open-bus").addEventListener("click", async () => {
+      if (!api() || !api().open_bus_folder) return;
+      const res = await api().open_bus_folder();
+      showToast((res && res.output) || "", !(res && res.ok));
+    });
+    $("btn-settings-doctor").addEventListener("click", () => {
+      closeSettings();
+      $("btn-doctor").click();
     });
   }
 
@@ -2050,6 +2324,7 @@
       syncPartiesFromSnapshot(snap);
       renderTopbar(snap);
       renderUpdater(snap);
+      renderSettingsLive();
       renderAgents(snap);
       renderNeeds(snap);
       renderTopicSelect(snap);
@@ -2190,8 +2465,7 @@
     const btnUpdConfirmYes = $("btn-upd-confirm-yes");
     if (btnUpdConfirmYes) btnUpdConfirmYes.addEventListener("click", () => confirmAndInstallUpdate());
 
-    $("btn-agents-top").addEventListener("click", () => openAgentsModal());
-    $("btn-agents-manage").addEventListener("click", () => openAgentsModal());
+    wireSettings();
 
     $("btn-perm-confirm-cancel").addEventListener("click", () => {
       state.pendingFullPerm = null;
@@ -2204,7 +2478,7 @@
       $("ag-perm-confirm").hidden = true;
       const res = await api().set_agent_permission(pending.letter, pending.level, true);
       showToast((res && res.output) || "Full access enabled.", !(res && res.ok));
-      await openAgentsModal();
+      await loadAgentPerms();
       refresh(false);
     });
 
@@ -2257,7 +2531,11 @@
         return true;
       }
       if (low === "/agents") {
-        openAgentsModal();
+        openSettings("agents");
+        return true;
+      }
+      if (low === "/settings" || low.startsWith("/settings ")) {
+        openSettings(line.slice(9).trim());
         return true;
       }
       if (low === "/update" || low === "/updates") {
@@ -2452,6 +2730,9 @@
       } else if (e.key === "F2") {
         e.preventDefault();
         openApproveModal();
+      } else if (e.ctrlKey && e.key === ",") {
+        e.preventDefault();
+        openSettings();
       } else if (e.ctrlKey && e.key.toLowerCase() === "t") {
         e.preventDefault();
         state.activeSideTab = "tasks";

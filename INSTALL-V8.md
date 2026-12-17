@@ -14,6 +14,8 @@ After setup, pick the repository your agents work in from the **Project** chip i
 agent's folder for you (its own Git worktree by default), so you don't have to change folders in Setup when you change
 repositories.
 
+To change agents, permission levels, timing, names or the theme later, press **⚙ Settings** in the console header.
+
 Agents need Python 3.9 or later to send messages, and Codex needs Git unless it has Full access. Setup can install
 these with Windows Package Manager.
 
