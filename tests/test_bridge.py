@@ -206,6 +206,20 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(self.bridge.set_agent_enabled("A", True)["ok"])
         self.assertFalse(self.bridge.set_agent_enabled("G", True)["ok"])
 
+    def test_main_view_hides_agents_that_are_not_set_up(self):
+        snap = self.bridge.get_snapshot()   # nothing set up yet: every agent shows
+        self.assertEqual(snap["shownAgents"], ["A", "S", "G"])
+        self.configure()                    # Ann and Ben set up, Gemini left out
+        snap = self.bridge.get_snapshot()
+        self.assertEqual(snap["shownAgents"], ["A", "S"])
+        self.assertEqual([a["letter"] for a in snap["agents"]], ["A", "S", "R"])
+        self.assertEqual([a["letter"] for a in self.bridge.approval_context()["agents"]], ["A", "S"])
+        self.assertTrue(self.bridge.set_agent_enabled("A", False)["ok"])
+        self.assertEqual(self.bridge.get_snapshot()["shownAgents"], ["S"])
+        self.assertTrue(self.bridge.set_agent_enabled("A", True)["ok"])
+        self.assertEqual(self.bridge.get_snapshot()["shownAgents"], ["A", "S"])
+        self.assertEqual(len(self.bridge.get_snapshot()["messages"]), 2)   # their messages still show
+
     def test_readonly_cannot_change_agents(self):
         self.configure()
         before = self.config()
