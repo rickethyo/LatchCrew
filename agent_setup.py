@@ -20,6 +20,7 @@ def validate_config(data, previous=None):
     if not isinstance(data, dict): return ["configuration must be an object"]
     agents = data.get("agents")
     if not isinstance(agents, dict) or not agents: return ["configure at least one agent"]
+    agent_tools.refresh_path()   # a program installed since setup opened counts
     previous_agents = previous.get("agents", {}) if isinstance(previous, dict) else {}
     if not isinstance(previous_agents, dict): previous_agents = {}
     enabled = 0

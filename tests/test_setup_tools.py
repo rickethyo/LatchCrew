@@ -16,10 +16,46 @@ class ToolTests(unittest.TestCase):
 
     def test_install_runs_winget_in_a_window_and_accepts_nothing_for_the_owner(self):
         seen = []
-        with mock.patch.object(agent_tools, "_in_window", seen.append), mock.patch("shutil.which", return_value="winget"):
+        window = mock.Mock(**{"poll.return_value": None})
+        self.addCleanup(agent_tools._jobs.clear)
+        with mock.patch.object(agent_tools, "_install_window", lambda c: seen.append(c) or window), \
+                mock.patch("shutil.which", return_value="winget"):
             self.assertTrue(agent_tools.install("codex")["ok"])
+            self.assertIn("still installing", agent_tools.install("codex")["message"])   # no second window
             self.assertFalse(agent_tools.install("anything else")["ok"])
         self.assertEqual(seen, [["winget", "install", "--id", "OpenAI.Codex", "--exact", "--source", "winget"]])
+
+    def test_setup_reports_how_an_install_ended(self):
+        self.addCleanup(agent_tools._jobs.clear)
+        for code, found, ok, words in ((None, False, None, None), (0, True, True, "is installed"),
+                                       (0, False, False, "can't find"), (0x8A150011, False, False, "0x8A150011")):
+            agent_tools._jobs["codex"] = {"process": mock.Mock(**{"poll.return_value": code})}
+            with mock.patch.object(agent_tools, "installed", return_value=found):
+                row = next(t for t in agent_tools.status() if t["key"] == "codex")
+            self.assertEqual(row["installing"], code is None)
+            if ok is None: self.assertIsNone(row["notice"]); continue
+            self.assertEqual(row["notice"]["ok"], ok); self.assertIn(words, row["notice"]["message"])
+            self.assertNotIn("codex", agent_tools._jobs)   # reported once
+
+    def test_new_path_entries_go_ahead_of_the_store_placeholder(self):
+        store = r"C:\Users\Ann\AppData\Local\Microsoft\WindowsApps"
+        with mock.patch.dict("os.environ", {"PATH": rf"C:\Windows\system32;{store};C:\Tools"}):
+            agent_tools._insert([r"C:\Users\Ann\AppData\Local\Programs\Python\Python312", "C:\\Windows\\System32\\",
+                                 r"C:\Users\Ann\AppData\Local\Microsoft\WinGet\Links"])
+            self.assertEqual(agent_tools.os.environ["PATH"].split(";"), [
+                r"C:\Windows\system32", r"C:\Users\Ann\AppData\Local\Programs\Python\Python312",
+                r"C:\Users\Ann\AppData\Local\Microsoft\WinGet\Links", store, r"C:\Tools"])
+        with mock.patch.dict("os.environ", {"PATH": r"C:\Windows"}):
+            agent_tools._insert([r"C:\Git\cmd"])
+            self.assertEqual(agent_tools.os.environ["PATH"], r"C:\Windows;C:\Git\cmd")
+
+    def test_the_store_python_placeholder_does_not_count(self):
+        placeholder = r"C:\Users\Ann\AppData\Local\Microsoft\WindowsApps\python.exe"
+        with mock.patch("shutil.which", return_value=placeholder), mock.patch.object(Path, "stat", side_effect=OSError):
+            self.assertFalse(agent_tools.installed("python"))
+            self.assertTrue(agent_tools.installed("codex"))
+        with mock.patch("shutil.which", return_value=str(self.tmp / "python.exe")):
+            self.assertTrue(agent_tools.installed("python"))
 
     @unittest.skipUnless(shutil.which("git"), "needs Git")
     def test_prepare_folder_creates_it_and_makes_a_repository_once(self):
