@@ -56,7 +56,7 @@ class AttachmentTests(unittest.TestCase):
     def test_cli_post_accepts_attach(self):
         r = subprocess.run([sys.executable, "-B", str(self.bus_dir / "bus.py"), "post", "A", "R", "--fyi", "see this",
                             "--attach", str(self.photo)], capture_output=True, text=True, cwd=self.bus_dir,
-                           env={**os.environ, "AGENTBUS_AGENT": "A"})
+                           env={**os.environ, "LATCHCREW_AGENT": "A"})
         self.assertIn("posted A1", r.stdout, r.stdout + r.stderr)
         self.assertTrue((self.bus_dir / "attachments" / "A1").is_dir())
 

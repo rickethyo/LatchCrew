@@ -44,9 +44,9 @@ def load_core(bus_dir):
 
 def configure_logging(bus_dir, readonly=False):
     # Read-only previews never create files in the inspected bus.
-    root = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "AgentBus" / "preview" if readonly else Path(bus_dir) / "state"
+    root = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "LatchCrew" / "preview" if readonly else Path(bus_dir) / "state"
     root.mkdir(parents=True, exist_ok=True)
-    logger = logging.getLogger("agentbus.desktop")
+    logger = logging.getLogger("latchcrew.desktop")
     logger.setLevel(logging.INFO)
     if not logger.handlers:
         handler = RotatingFileHandler(root / "desktop.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8")
@@ -67,7 +67,7 @@ class SingleInstance:
         self.handle = None
 
     def acquire(self):
-        if sys.platform != "win32": raise RuntimeError("AgentBus desktop requires Windows")
+        if sys.platform != "win32": raise RuntimeError("LatchCrew desktop requires Windows")
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.CreateMutexW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
         kernel.CreateMutexW.restype = wintypes.HANDLE
@@ -119,7 +119,7 @@ class DispatcherController:
         # Serializes spawn + lock publication between multiple desktop callers.
         with bus.file_lock("desktop-dispatch-start"):
             if self.status()["running"]: return {"ok": True, "output": "Dispatcher is already running.", **self.status()}
-            env = {k: v for k, v in os.environ.items() if k not in ("AGENTBUS_AGENT", "AGENTBUS_SESSION", "CLAUDECODE") and not k.startswith("CLAUDE_CODE_")}
+            env = {k: v for k, v in os.environ.items() if k not in ("LATCHCREW_AGENT", "LATCHCREW_SESSION", "AGENTBUS_AGENT", "AGENTBUS_SESSION", "CLAUDECODE") and not k.startswith("CLAUDE_CODE_")}
             env["PYTHONIOENCODING"] = "utf-8"
             env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
             with (self.bus_dir / "state" / "desktop-dispatch.log").open("a", encoding="utf-8") as output:
@@ -143,7 +143,7 @@ class DispatcherController:
         with bus.file_lock("desktop-dispatch-start"):
             path = self.bus_dir / "state" / "dispatch.paused"
             if path.exists(): path.unlink()
-            else: bus.wr(str(path), "paused from AgentBus Desktop\n")
+            else: bus.wr(str(path), "paused from LatchCrew Desktop\n")
             return {"ok": True, "output": "Dispatcher paused." if path.exists() else "Dispatcher resumed.", **self.status()}
 
 

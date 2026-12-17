@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for agentbus-desktop/bridge.py on an isolated copy of live agentbus."""
+"""Unit tests for the desktop bridge.py on an isolated copy of a live bus."""
 import json
 import os
 import shutil
@@ -32,10 +32,10 @@ class BridgeTests(unittest.TestCase):
             if mod in ("bus", "bus_actions", "receipt_store", "party_names", "dispatch", "doctor", "align", "limits"):
                 del sys.modules[mod]
         self.bridge = BusBridge(self.tmp, readonly=False)
-        os.environ["AGENTBUS_AGENT"] = "S"
+        os.environ["LATCHCREW_AGENT"] = "S"
         self.s1 = self.bridge._bus.post("S", "Sam", "ask", "Approve merge of PR 401?")
         self.s2 = self.bridge._bus.post("S", "Sam", "ask", "Keep ExampleProject bezel glow subtle?")
-        os.environ.pop("AGENTBUS_AGENT")
+        os.environ.pop("LATCHCREW_AGENT")
 
     def tearDown(self):
         if str(self.tmp) in sys.path:
@@ -130,9 +130,15 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(resolve_bus_dir(str(self.tmp)), self.tmp.resolve())
         with self.assertRaises(FileNotFoundError):
             resolve_bus_dir(str(self.tmp / "nope"))
-        os.environ["AGENTBUS_DIR"] = str(self.tmp / "nope")
+        os.environ["LATCHCREW_DIR"] = str(self.tmp / "nope")
         try:
             with self.assertRaises(FileNotFoundError):
+                resolve_bus_dir()
+        finally:
+            os.environ.pop("LATCHCREW_DIR")
+        os.environ["AGENTBUS_DIR"] = str(self.tmp / "nope")   # name from before the LatchCrew rename
+        try:
+            with self.assertRaisesRegex(FileNotFoundError, "AGENTBUS_DIR"):
                 resolve_bus_dir()
         finally:
             os.environ.pop("AGENTBUS_DIR")
@@ -227,9 +233,9 @@ class ReceiptBridgeTests(BridgeTests):
 
     def test_receipts_name_the_session_and_reading_is_not_taking(self):
         bus = self.bridge._bus
-        os.environ["AGENTBUS_AGENT"] = "S"
+        os.environ["LATCHCREW_AGENT"] = "S"
         h = bus.post("S", "Ann", "handoff", "Bridge is yours")
-        os.environ.pop("AGENTBUS_AGENT")
+        os.environ.pop("LATCHCREW_AGENT")
         self.assertTrue(self.card(h)["needsTake"])
         bus.mark_read("A", [h], how="inbox", session_id="run-1", session_kind="cli")
         card = self.card(h)
@@ -241,11 +247,11 @@ class ReceiptBridgeTests(BridgeTests):
         self.assertEqual(([t["name"] for t in card["taken"]], card["needsTake"]), (["Ann"], False))
 
     def test_a_reply_counts_as_taken(self):
-        os.environ["AGENTBUS_AGENT"] = "S"
+        os.environ["LATCHCREW_AGENT"] = "S"
         h = self.bridge._bus.post("S", "Ann", "handoff", "Please review")
-        os.environ["AGENTBUS_AGENT"] = "A"
+        os.environ["LATCHCREW_AGENT"] = "A"
         self.bridge._bus.post("A", "Ben", "fyi", "Reviewed, all fine", re_=h)
-        os.environ.pop("AGENTBUS_AGENT")
+        os.environ.pop("LATCHCREW_AGENT")
         self.assertFalse(self.card(h)["needsTake"])
 
 

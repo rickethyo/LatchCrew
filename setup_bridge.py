@@ -136,7 +136,7 @@ class SetupBridge:
             if errors: return {"ok": False, "errors": errors, "message": "Complete agent configuration first."}
             if launch_console:
                 command = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, str(Path(__file__).with_name("app.py"))]
-                env = {k: v for k, v in os.environ.items() if k not in ("AGENTBUS_AGENT", "AGENTBUS_SESSION", "CLAUDECODE") and not k.startswith("CLAUDE_CODE_")}
+                env = {k: v for k, v in os.environ.items() if k not in ("LATCHCREW_AGENT", "LATCHCREW_SESSION", "AGENTBUS_AGENT", "AGENTBUS_SESSION", "CLAUDECODE") and not k.startswith("CLAUDE_CODE_")}
                 env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
                 subprocess.Popen(command + ["--bus-dir", str(self._bus_dir)], cwd=self._bus_dir, env=env,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

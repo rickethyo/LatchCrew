@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AgentBus v7. Python 3 stdlib only. See PROTOCOL.md and V7-SPEC.md.
+"""LatchCrew bus (v7 protocol). Python 3 stdlib only. See PROTOCOL.md and V7-SPEC.md.
 Every file is written by exactly one party, so nothing is ever lost to a concurrent save."""
 import argparse, contextlib, fnmatch, json, ntpath, os, re, shutil, subprocess, sys, tempfile, threading, time, types, uuid
 from datetime import datetime, timezone, timedelta
@@ -26,6 +26,11 @@ SYNC = os.path.join(ROOT, "sync.cmd")   # Sync All Repos, then align
 CFG = os.path.join(ROOT, "agents.json")
 TASKS_JSON = os.path.join(ROOT, "tasks.json")
 ARCHIVE = "_archive"                     # finished checklists are moved here by task 15
+
+def env(name, default=""):
+    """LATCHCREW_<name>, else the pre-rename AGENTBUS_<name> that older agent scripts may still set."""
+    return os.environ.get("LATCHCREW_" + name) or os.environ.get("AGENTBUS_" + name) or default
+
 
 # v6 message rules
 HEAD_MAX = {"ask": 200}                  # first line; everything else 160
@@ -115,12 +120,12 @@ def folder_letter(path=None):
     return best[0] if best else None
 def real_letter():
     """(letter, how) of whoever is running this command, or (None, None) outside every agent folder."""
-    e = os.environ.get("AGENTBUS_AGENT", "").strip().upper()
-    if e in ("A", "S", "G"): return e, "AGENTBUS_AGENT (headless run)"
+    e = env("AGENT").strip().upper()
+    if e in ("A", "S", "G"): return e, "LATCHCREW_AGENT (headless run)"
     x = folder_letter()
     return (x, f"folder {os.getcwd()}") if x else (None, None)
 def where_from(real, how):
-    return f"a headless run for {NAMES[real]}" if how and how.startswith("AGENTBUS") else os.getcwd()
+    return f"a headless run for {NAMES[real]}" if how and how.startswith("LATCHCREW_AGENT") else os.getcwd()
 
 def identify(x, as_=None):
     """Check that the caller may use letter x. Agents may only use their own letter; R and D only from outside them."""
@@ -153,7 +158,7 @@ def me(a, attr="who"):
 
 def session():
     """cli = headless run (dispatch.py sets this); remote = an agent using --as from outside its folder; ide = otherwise."""
-    declared = os.environ.get("AGENTBUS_SESSION", "").strip().lower()
+    declared = env("SESSION").strip().lower()
     if declared in ("cli", "remote", "ide"): return declared
     return "remote" if REMOTE else "ide"
 
@@ -511,7 +516,7 @@ def resume(letter):
     set_status(letter, f"resumed by {OWNER}")
     return True
 
-RUN_ID = os.environ.get("AGENTBUS_RUN_ID") or uuid.uuid4().hex
+RUN_ID = env("RUN_ID") or uuid.uuid4().hex
 
 
 def _receipt_store():
@@ -663,7 +668,7 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
     if not extra.get("project"):
         # Scope the message: the poster's pinned run, else the thread it answers, else the active project.
         parent = next((m for m in msgs if m.id in ids_in(re_ or "")), None) if re_ else None
-        pinned = os.environ.get("AGENTBUS_PROJECT", "") if agent else ""
+        pinned = env("PROJECT") if agent else ""
         current = active_project()
         extra = {"project": pinned or (project_of(parent) if parent else "") or (current or {}).get("id", ""), **extra}
     if staged: extra["attachments"] = ", ".join(staged[0])
@@ -803,7 +808,7 @@ def git_out(cwd, *args, timeout=20):
     except (OSError, subprocess.TimeoutExpired) as e: return False, str(e)
 
 def c_join(a):
-    print(f"Run session: {RUN_ID} (reuse --session-id or AGENTBUS_RUN_ID across commands)")
+    print(f"Run session: {RUN_ID} (reuse --session-id or LATCHCREW_RUN_ID across commands)")
     x = identify(L(a.who), a.as_); reserve_session(x); touch(x)
     print(card())
     c_who(a)
@@ -1149,7 +1154,7 @@ def render(a=None, quiet=False):
     msgs = load(); t = datetime.now(timezone.utc)
     mine = [m for m in msgs if OWNER in m.to and m.id not in read_ids("R")]
     mine += [m for m in open_asks(msgs) if "all" in m.to and m not in mine]
-    o = ["# AgentBus (generated; do not edit)", "", f"Rendered {now()}. {len(msgs)} messages.", "", f"## For {OWNER}", ""]
+    o = ["# LatchCrew (generated; do not edit)", "", f"Rendered {now()}. {len(msgs)} messages.", "", f"## For {OWNER}", ""]
     o += [f"- **{m.id}** {m.frm} ({m.kind}): {m.first}" for m in mine] or ["- Nothing."]
     o += ["", "## Open checklists", ""]
     for k in all_tasks(msgs, include_done=False):
@@ -1520,8 +1525,8 @@ def main():
         q = s.add_parser(name); [q.add_argument(x) for x in args]; q.set_defaults(f=f)
         if ident: q.add_argument("--as", dest="as_", metavar="LETTER",
                                  help="your letter when running outside your own folder (tagged session: remote)")
-        q.add_argument("--session-kind", choices=("cli", "remote", "ide"), help="declared host type (or AGENTBUS_SESSION)")
-        q.add_argument("--session-id", help="stable UUID for this agent run (or AGENTBUS_RUN_ID)")
+        q.add_argument("--session-kind", choices=("cli", "remote", "ide"), help="declared host type (or LATCHCREW_SESSION)")
+        q.add_argument("--session-id", help="stable UUID for this agent run (or LATCHCREW_RUN_ID)")
         return q
     q = sp("take", c_take, "who"); q.add_argument("ids", nargs="+")
     q = sp("whoami", c_whoami)
@@ -1573,7 +1578,7 @@ def main():
     a = p.parse_args()
     global RUN_ID
     if getattr(a, "session_id", None): RUN_ID = a.session_id
-    if getattr(a, "session_kind", None): os.environ["AGENTBUS_SESSION"] = a.session_kind
+    if getattr(a, "session_kind", None): os.environ["LATCHCREW_SESSION"] = a.session_kind
     if not hasattr(a, "items"): a.items = None
     a.f(a)
 

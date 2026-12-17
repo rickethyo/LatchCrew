@@ -8,7 +8,7 @@ Use Python 3.12 on Windows. Install dependencies with `python -m pip install -r 
 
 Build a verified folder package with `python build_exe.py --mode onedir`, or a single executable with `--mode onefile`. Each output contains a source and payload SHA-256 manifest. The builder refuses to mix a new build into an existing output folder or certify sources that changed during compilation.
 
-Compile `installer/agentbus.iss` with Inno Setup 7, passing `/DPayloadDir=<absolute dist/v8-onedir/LatchCrew path>`. Setup preserves the bus data folder on upgrades and uninstall. See [installation instructions](INSTALL-V8.md).
+Compile `installer/latchcrew.iss` with Inno Setup 7, passing `/DPayloadDir=<absolute dist/v8-onedir/LatchCrew path>`. Setup preserves the bus data folder on upgrades and uninstall. See [installation instructions](INSTALL-V8.md).
 
 ## User replies and feed history
 

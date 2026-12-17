@@ -1,4 +1,4 @@
-"""AgentBus v7 console theme tokens — "AgentBus Slate" (Owner: Gemini, V7-SPEC section 3).
+"""LatchCrew terminal console theme tokens — "LatchCrew Slate" (Owner: Gemini, V7-SPEC section 3).
 
 Pure Rich style constants (no textual or rich imports) aligned with busui.tcss surfaces:
   canvas  #0E1117  |  surface  #161B22  |  panel  #1F2630

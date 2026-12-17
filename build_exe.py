@@ -44,7 +44,7 @@ def build(mode):
     from install_v8 import CORE_FILES
     core=HERE/'core';core.mkdir(exist_ok=True)
     for name in CORE_FILES:
-        source=(HERE/name) if (HERE/name).is_file() else HERE.parent/'agentbus'/name
+        source=(HERE/name) if (HERE/name).is_file() else next((d/name for d in (HERE.parent/'latchcrew',HERE.parent/'agentbus') if (d/name).is_file()),HERE.parent/'latchcrew'/name)
         import shutil
         if (HERE/name).is_file() or not (core/name).is_file(): shutil.copy2(source,core/name)
     # Compiled caches carry this machine's folder paths, so they never ship.
@@ -65,7 +65,7 @@ def build(mode):
 def benchmark(payload,bus_dir,samples=3):
     payload=Path(payload);data=verify_manifest(payload);results=[]
     for _ in range(samples):
-        with tempfile.TemporaryDirectory(prefix='agentbus-startup-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='latchcrew-startup-') as tmp:
             report=Path(tmp)/'startup.json';began=time.perf_counter()
             proc=subprocess.Popen([str(payload/data['entry']),'--readonly','--bus-dir',str(bus_dir),'--startup-report',str(report),'--smoke-launch'],cwd=tmp)
             try:

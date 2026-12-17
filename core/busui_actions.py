@@ -1,4 +1,4 @@
-"""AgentBus v7 console behaviour: reply picker, approval form, message filter, thread view.
+"""LatchCrew terminal console behaviour: reply picker, approval form, message filter, thread view.
 busui.py imports this; styling lives in busui.tcss (Gemini). Everything posts through bus.post, so the same rules apply
 as for typed commands. Nothing here closes an ask unless the owner picked it."""
 import types

@@ -23,7 +23,7 @@ jobs:
           $compiler = @("${env:ProgramFiles}\Inno Setup 7\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
           if (-not $compiler) { throw 'Inno Setup compiler was not found' }
           $payload = (Resolve-Path 'dist/v8-onedir/LatchCrew').Path
-          & $compiler "/DPayloadDir=$payload" installer/agentbus.iss
+          & $compiler "/DPayloadDir=$payload" installer/latchcrew.iss
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed' }
       - name: Create checksum
         shell: pwsh

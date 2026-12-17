@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AgentBus health checks: `bus.py doctor`, /doctor, and dispatch.py before it starts an agent. Changes nothing."""
+"""LatchCrew health checks: `bus.py doctor`, /doctor, and dispatch.py before it starts an agent. Changes nothing."""
 import json, os, re, shutil, subprocess, sys
 from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

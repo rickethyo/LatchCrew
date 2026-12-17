@@ -1,4 +1,4 @@
-"""Console rules shared by every AgentBus front end: replies, approvals, message filter.
+"""Console rules shared by every LatchCrew front end: replies, approvals, message filter.
 No UI imports, so the terminal console (busui_actions.py) and the desktop app (bridge.py) use one copy.
 Everything posts through bus.post. A reply closes only the asks the owner picked."""
 import re

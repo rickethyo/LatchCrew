@@ -38,7 +38,7 @@ class ProjectScopingTests(unittest.TestCase):
         self.activate("beta")
         reply = self.post("S", "R", "fyi", re_=ask)
         self.assertEqual(self.project(reply), "alpha")   # the thread it answers wins over the active project
-        with patch.dict(os.environ, {"AGENTBUS_PROJECT": "gamma"}):
+        with patch.dict(os.environ, {"LATCHCREW_PROJECT": "gamma"}):
             self.assertEqual(self.project(self.post("S", "R", "fyi")), "gamma")   # a pinned run keeps its project
 
     def test_dispatcher_only_wakes_for_active_project(self):

@@ -28,7 +28,7 @@ class GeneralTests(unittest.TestCase):
 
     def tearDown(self):
         os.chdir(self.cwd)
-        os.environ.pop("AGENTBUS_AGENT", None)
+        os.environ.pop("LATCHCREW_AGENT", None)
         self.forget()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
@@ -41,9 +41,9 @@ class GeneralTests(unittest.TestCase):
         bridge = BusBridge(self.bus)
         bus = bridge._bus
         self.assertEqual(bus.NAMES, {"A": "Claude", "S": "Codex", "G": "Gemini", "R": "Priya", "D": "Dispatcher"})
-        os.environ["AGENTBUS_AGENT"] = "S"
+        os.environ["LATCHCREW_AGENT"] = "S"
         ask = bus.post("S", "Priya", "ask", "May I rename the module?")
-        os.environ.pop("AGENTBUS_AGENT")
+        os.environ.pop("LATCHCREW_AGENT")
         snap = bridge.get_snapshot()
         self.assertEqual(snap["parties"]["R"]["name"], "Priya")
         self.assertEqual([n["id"] for n in snap["needs"]], [ask])

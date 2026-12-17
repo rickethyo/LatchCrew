@@ -1,4 +1,4 @@
-/* AgentBus v7 console stylesheet — "AgentBus Slate" (Owner: Gemini, V7-SPEC section 3).
+/* LatchCrew terminal console stylesheet — "LatchCrew Slate" (Owner: Gemini, V7-SPEC section 3).
  * Verified WCAG 2.1 AA/AAA palette (all text >= 5.9:1, primary >= 13.7:1).
  * Calm 3-step dark slate elevation (#0E1117 canvas -> #161B22 surface -> #1F2630 panel),
  * hairline inactive borders (#2D3748), crisp blue focus rings (#60A5FA), and semantic alerts.
