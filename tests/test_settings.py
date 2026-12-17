@@ -55,6 +55,13 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(cfg["agents"]["S"], self.cfg["agents"]["S"])
         self.assertTrue(list((self.root / "state" / "config-backups").iterdir()))
 
+    def test_a_turned_off_agent_without_a_folder_does_not_block_a_run_limit_change(self):
+        self.cfg["agents"]["G"] = {"cmd": ["agy", "-p", "{prompt}"], "cwd": "", "enabled": False, "max_runs_per_hour": 4}
+        self.write(self.cfg)
+        r = cs.save(self.root, {"agents": {"A": {"max_runs_per_hour": 12}}}, cs.read(self.root)["sha256"])
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(self.saved()["agents"]["A"]["max_runs_per_hour"], 12)
+
     def test_unchanged_values_write_nothing(self):
         before = (self.root / "agents.json").read_bytes()
         r = cs.save(self.root, {"timing": {"poll_seconds": 20, "live_minutes": 5}})

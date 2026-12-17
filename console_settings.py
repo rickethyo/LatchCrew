@@ -139,7 +139,8 @@ def save(bus_dir, changes, expected_sha256=None):
         if not isinstance(agent, dict): return {"ok": False, "problems": [f"no agent {letter} is configured"]}
         for key, value in limits.items():
             n = _number(value)
-            if agent.get(key, _LIMITS[key][2]) != n:
+            # Written even when it equals today's default: a dispatcher from an older version may assume another one.
+            if key not in agent or agent[key] != n:
                 agent[key] = n; changed = True
     if changed:
         result = agent_setup.save_config(root, cfg, True, state["sha256"])

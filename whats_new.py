@@ -6,6 +6,10 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("9.0.1", (
+        "Changing an agent's runs per hour in Settings is no longer refused because of a turned-off agent with no folder.",
+        "The dispatcher log says which run limit it applied when an agent waits for the hourly limit.",
+    )),
     ("9.0.0", (
         "What's new: this window opens once after each update. Find it again any time under Settings > About.",
         "Your messages are numbered with a letter from your name (Mia: M1, M2). Buses that already use R keep it.",
