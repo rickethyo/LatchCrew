@@ -351,7 +351,7 @@
   {
    "n": 14,
    "name": "Sync all repos",
-   "help": "fetch and fast-forward; once a minute at most",
+   "help": "fetch and fast-forward every repo and backup (/sync settings); once a minute at most",
    "args": [],
    "steps": [
     {

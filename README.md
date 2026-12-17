@@ -24,6 +24,20 @@ Switching points every enabled agent at the project. By default each agent gets 
 
 A switch is refused while any agent is working or has a reserved run; retry once they are idle. Messages carry the project they were posted in, and the dispatcher only wakes agents for the active project's asks, handoffs and approvals. A **mini handoff** (`bus.py mini <L> <handoff id> "..."`) reports branch, commit and tests for work that answers a handoff; it reaches that handoff's sender and recipients but never wakes anyone. Messages from before projects existed stay visible but start nobody while a project is active; type `/scope` to list them and `/scope A12 S7` to give them to the active project. The project list lives in the bus folder's `projects.json`; removing a project from the list never deletes files or worktrees.
 
+## Repo sync
+
+**⟳ Sync** in the console header (or `/sync`, task 14, or `python bus.py sync` in the bus folder) fetches every Git checkout and fast-forwards the ones that are safe to update: clean, on a branch with an upstream, and not diverged. It never switches branches, merges, rebases, resets, stashes or forces. The sync runs in the background, posts a one-line summary to the feed, and `/sync status` shows each checkout's result. Every run keeps a receipt with each checkout's commit before and after in the bus's `state/sync/` folder (the last 50 runs).
+
+With no settings, the sync covers every project in the Project list and every agent's folder. To sync whole folders of repositories instead, and to keep backup copies level:
+
+- `/sync add D:\Work` syncs every checkout under that folder (4 levels deep; `/sync depth N` changes it).
+- `/sync backup E:\Work for D:\Work` adds a backup folder that holds separate clones of the same repositories, for example on a second drive or a server. A backup folder that can't be reached is reported as offline, not as a failure.
+- `/sync mirror on` also clones each repository under `D:\Work` that has no copy in its backup folder yet, to the same place under the backup folder. It only ever creates a new folder, and leaves an existing one alone.
+- `/sync protect data/local` skips any update that would delete files under that path, so a person can check it first.
+- `/sync remove D:\Work` stops syncing a folder, and `/sync settings` shows them all.
+
+Settings live in the bus folder's `sync.json`. Its `script` setting runs your own sync script instead of the built-in one; a bus folder that already has a `sync.cmd` keeps running it until sync settings are saved.
+
 ## Releases
 
 GitHub Releases in this repository will host Windows installers and their checksums. Release publication and signing are separate from source validation. Do not publish an installer until its matching source revision and Windows package checks pass.

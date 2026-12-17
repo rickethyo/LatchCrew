@@ -22,7 +22,6 @@ CHATS = ("Codex chat", "Claude Code", "Antigravity", "Claude project")
 CARD_END = "<!-- end of agent card -->"
 FIELDS = ("project", "attachments", "closes", "approved-by", "action", "branch", "commit", "tests", "task", "job",
           "source", "relayed-by", "scope", "quote", "where", "revokes", "session", "target", "expires")
-SYNC = os.path.join(ROOT, "sync.cmd")   # Sync All Repos, then align
 CFG = os.path.join(ROOT, "agents.json")
 TASKS_JSON = os.path.join(ROOT, "tasks.json")
 ARCHIVE = "_archive"                     # finished checklists are moved here by task 15
@@ -1257,7 +1256,7 @@ def local_status_report(vals, step):
                      f"{len(dirty.splitlines()) if ok else '?'} uncommitted · PRs {prs} · claims {', '.join(cl) or 'none'}")
     print("\n".join(lines) or "no agent folders in agents.json")
 
-def local_sync(vals, step): console_cmd("/sync", types.SimpleNamespace(topic=None, mute=set(), full=False))
+def local_sync(vals, step): sync_command("")
 
 def local_close_clear(vals, step):
     """Task 15: close asks every addressee has replied to (re:) without closing; archive complete checklists."""
@@ -1307,7 +1306,8 @@ HELP = """Type to post as __R__. Chain commands: a ; b runs both, a && b stops a
   /doctor                    check agents, folders, branches and the dispatcher
   /checklist slug A,S title  new checklist (done when every listed agent runs done); /checklists [all]
   /close A8 S9  /ack <warning text> (/ack lists, /unack n)  /open  /claims  /who  /topic X (filter, /topic off)  /mute S  /unmute S
-  /sync                      fetch and fast-forward all repos (own window; once a minute at most)
+  /sync                      fetch and fast-forward every repo and backup; /sync status, /sync settings
+  /sync add|backup|remove F  sync folder F, back up to F (backup F for G), stop syncing F; /sync mirror on|off
   /scope [A12 S7]            give older messages to the active project (they start nobody until scoped)
   /full (show bodies)  /show A3  /help  /quit"""
 for _tag, _name in (("__R__", OWNER), ("__S__", NAMES["S"]), ("__a__", NAMES["A"].lower()), ("__s__", NAMES["S"].lower()),
@@ -1398,6 +1398,76 @@ def sync_ok():
         sys.exit(f"sync ran {int(time.time() - float(last))} s ago; wait a minute between syncs")
     wr(p, str(time.time()))
 
+def sync_command(rest, background=True):
+    """/sync and `bus.py sync`: run the repo sync (repo_sync.py) or change its settings (sync.json)."""
+    import repo_sync
+    cfg, bad = repo_sync.load()
+    if bad: sys.exit(bad)
+    sub, _, arg = rest.strip().partition(" ")
+    sub, arg = sub.lower(), arg.strip().strip('"')
+    if sub in ("", "now", "run"):
+        script = repo_sync.legacy_script(cfg, os.path.exists(repo_sync.CONFIG))
+        if repo_sync.running(): sys.exit("a sync is already running; /sync status shows the last result")
+        sync_ok()
+        if script:   # the owner's own script, in its own window as before
+            if not os.path.exists(script): sys.exit(f"not found: {script}")
+            try: subprocess.Popen(["cmd", "/c", script] if os.name == "nt" else [script], cwd=os.path.dirname(script),
+                                  creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+            except OSError as e: sys.exit(f"could not start sync: {e}")
+            post("R", "all", "fyi", f"Started {os.path.basename(script)}; clean checkouts may move to newer commits", "sync")
+            return
+        def done(receipt, err):
+            text = repo_sync.summary(receipt) if receipt else f"Sync stopped: {err}"
+            try: post("R", "all", "fyi", text, "sync")
+            except (Exception, SystemExit): pass
+            if not background: print(("\n" + repo_sync.table(receipt) + "\n\n" if receipt else "") + text)
+        if not background:
+            receipt, err = None, None
+            try: receipt = repo_sync.run(cfg)
+            except Exception as e: err = str(e) or repr(e)
+            done(receipt, err)
+            if err or receipt["counts"].get("FAILED"): sys.exit(1)
+            return
+        repo_sync.start(done)
+        print("Sync started: fetching every repo and backup; the result posts here when it finishes (/sync status)")
+    elif sub in ("status", "last"):
+        r = repo_sync.last()
+        if not r: print("no sync has run yet"); return
+        print(f"last sync {r['started']}{' (running now)' if repo_sync.running() else ''}\n{repo_sync.table(r)}\n{repo_sync.summary(r)}")
+    elif sub in ("settings", "config"): print(repo_sync.describe(cfg))
+    elif sub in ("add", "backup", "remove", "mirror", "depth", "protect", "unprotect"):
+        if not arg: sys.exit(f"usage: /sync {sub} {'on|off' if sub == 'mirror' else 'N' if sub == 'depth' else 'PATH' if 'protect' in sub else 'FOLDER'}")
+        if not cfg["roots"]: cfg["roots"] = repo_sync.default_roots()   # keep what was synced so far
+        if sub == "add":
+            if not os.path.isabs(arg): sys.exit("give the whole folder path, e.g. D:\\Work")
+            if any(repo_sync.same(arg, r) for r in cfg["roots"]): sys.exit(f"already synced: {arg}")
+            cfg["roots"].append(arg)
+        elif sub == "backup":
+            m = re.match(r"(.+?)\s+for\s+(.+)$", arg, re.I)
+            path, of = (m.group(1), m.group(2)) if m else (arg, "")
+            path, of = path.strip().strip('"'), of.strip().strip('"')
+            if not os.path.isabs(path) or (of and not os.path.isabs(of)): sys.exit("usage: /sync backup T:\\Work [for D:\\Work] (whole folder paths)")
+            cfg["backups"] = [b for b in cfg["backups"] if not repo_sync.same(b["path"], path)] + [{"path": path, "of": of}]
+        elif sub == "remove":
+            before = len(cfg["roots"]) + len(cfg["backups"])
+            cfg["roots"] = [r for r in cfg["roots"] if not repo_sync.same(r, arg)]
+            cfg["backups"] = [b for b in cfg["backups"] if not repo_sync.same(b["path"], arg)]
+            if before == len(cfg["roots"]) + len(cfg["backups"]): sys.exit(f"not a sync or backup folder: {arg}")
+        elif sub == "mirror":
+            if arg.lower() not in ("on", "off"): sys.exit("usage: /sync mirror on|off")
+            cfg["mirror_missing"] = arg.lower() == "on"
+        elif sub == "depth":
+            if not arg.isdigit(): sys.exit("usage: /sync depth N (0 to 8)")
+            cfg["depth"] = int(arg)
+        elif sub == "protect": cfg["protected_paths"] = [p for p in cfg["protected_paths"] if p != arg] + [arg]
+        else: cfg["protected_paths"] = [p for p in cfg["protected_paths"] if p != arg]
+        try: repo_sync.save(cfg)
+        except ValueError as e: sys.exit(str(e))
+        print(repo_sync.describe(repo_sync.load()[0]))
+    else: sys.exit("usage: /sync [status|settings|add F|backup F [for G]|remove F|mirror on|off|depth N|protect P|unprotect P]")
+
+def c_sync(a): sync_command(" ".join(a.rest), background=False)
+
 def answering(to):
     """Compatibility helper: addressing an agent never closes asks implicitly."""
     return None
@@ -1430,14 +1500,7 @@ def console_cmd(line, st):
             if m.id == rest: show(m, True)
     elif cmd == "/claims":
         for c in claim_list(): print(f"{c.slug}: {c.owner} since {c.since:%H:%M} {c.repo} {', '.join(c.paths)}")
-    elif cmd == "/sync":
-        # Fetch + fast-forward of clean checkouts only, so it can't overwrite uncommitted work.
-        if not os.path.exists(SYNC): sys.exit(f"not found: {SYNC}")
-        sync_ok()
-        try: subprocess.Popen(["cmd", "/c", SYNC], cwd=os.path.dirname(SYNC),
-                              creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
-        except OSError as e: sys.exit(f"could not start sync: {e}")
-        post("R", "all", "fyi", "Started Sync All Repos; clean checkouts may move to newer commits", "sync")
+    elif cmd == "/sync": sync_command(rest)
     elif cmd == "/reply":
         ask_id, _, text = rest.partition(" ")
         if not text.strip(): sys.exit("usage: /reply <ask-id> <answer>")
@@ -1568,6 +1631,7 @@ def main():
     q.add_argument("--repo", default=""); q.add_argument("--note", default="")
     sp("release", c_release, "who", "slug")
     q = sp("align", c_align, ident=False); q.add_argument("who", nargs="*")
+    q = sp("sync", c_sync, ident=False); q.add_argument("rest", nargs="*")
     sp("who", c_who, ident=False); sp("open", c_open, ident=False); sp("render", render, ident=False)
     q = sp("console", c_console, ident=False); q.add_argument("--last", type=int, default=15); q.add_argument("--interval", type=float, default=2)
     a = p.parse_args()
