@@ -51,7 +51,10 @@ def validate_config(data, previous=None):
                 and (argv != old_argv or old.get("cwd") != cwd or activating)
                 and Path(cwd).is_dir() and not agent_tools.in_git_repo(cwd) and not set(SKIPS_GIT_CHECK) & set(argv)):
             problems.append(f"{letter}: Codex only runs in a Git repository folder; use Make Git repository in agent setup")
-        if not isinstance(cwd, str) or not Path(cwd).is_absolute() or ((old.get("cwd") != cwd or activating) and not Path(cwd).is_dir()):
+        # A turned-off agent that was saved without a folder never runs, so it can't block saving other settings.
+        unplaced = not agent.get("enabled", True) and not cwd and not old.get("cwd")
+        if unplaced: pass
+        elif not isinstance(cwd, str) or not Path(cwd).is_absolute() or ((old.get("cwd") != cwd or activating) and not Path(cwd).is_dir()):
             problems.append(f"{letter}: choose an existing absolute working folder")
         elif agent.get("branch") and (old.get("branch") != agent.get("branch") or old.get("cwd") != cwd or activating):
             result = subprocess.run(["git", "-C", cwd, "branch", "--show-current"], capture_output=True, text=True,

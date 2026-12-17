@@ -176,6 +176,21 @@ def worktrees():
         with open(CFG, encoding="utf-8-sig") as f: cfg = json.load(f)
         return {x: a["cwd"] for x, a in cfg.get("agents", {}).items() if isinstance(a, dict) and a.get("cwd")}
     except (OSError, ValueError, AttributeError): return {}
+_ACTIVE = (None, "ASG")
+def active_agents():
+    """Letters of the agents set up and turned on in agents.json, so @all waits only on them.
+    All agents when agents.json is missing, unreadable or lists none (nothing is set up to go by)."""
+    global _ACTIVE
+    try: st = os.stat(CFG); stamp = (st.st_mtime_ns, st.st_size)
+    except OSError: return "ASG"
+    if _ACTIVE[0] == stamp: return _ACTIVE[1]
+    try:
+        with open(CFG, encoding="utf-8-sig") as f: agents = json.load(f).get("agents", {})
+        found = "".join(x for x in "ASG" if isinstance(agents.get(x), dict) and agents[x].get("enabled", True) is not False)
+        active = found if agents else "ASG"
+    except (OSError, ValueError, AttributeError): active = "ASG"
+    _ACTIVE = (stamp, active)
+    return active
 def norm(p): return os.path.normcase(os.path.abspath(p)).rstrip("\\/")
 def folder_letter(path=None):
     p, best = norm(path or os.getcwd()), None
@@ -378,8 +393,8 @@ def load():
     return out
 
 def addressees(m):
-    """Letters an ask waits on: the named parties, or every agent but the sender for 'all'."""
-    if "all" in [t.lower() for t in m.to]: return [x for x in "ASG" if NAMES[x] != m.frm]
+    """Letters an ask waits on: the named parties, or every set-up agent but the sender for 'all'."""
+    if "all" in [t.lower() for t in m.to]: return [x for x in active_agents() if NAMES[x] != m.frm]
     return [LETTER[n.lower()] for n in m.to if n.lower() in LETTER]
 
 def open_asks(msgs):
@@ -455,7 +470,8 @@ def needs(m, msgs):
             [(f"Remind {NAMES[x]}", f"@{NAMES[x].lower()} please answer {m.id}") for x in w] + [("Close", f"/close {m.id}")])
 
 def for_me(m, letter):
-    return m.frm != NAMES[letter] and (NAMES[letter] in m.to or "all" in [t.lower() for t in m.to])
+    to_all = "all" in [t.lower() for t in m.to] and (letter not in "ASG" or letter in active_agents())
+    return m.frm != NAMES[letter] and (NAMES[letter] in m.to or to_all)
 
 # ---------- approvals ----------
 def revoked_ids(msgs): return {i for m in msgs if m.frm == OWNER for i in ids_in(m.fields.get("revokes"))}

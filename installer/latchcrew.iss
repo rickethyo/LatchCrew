@@ -5,7 +5,7 @@
   #error PayloadDir must identify the verified onedir payload
 #endif
 #define AppName "LatchCrew"
-#define AppVersion "9.0.0"
+#define AppVersion "9.0.1"
 #define AppExe "LatchCrew.exe"
 
 [Setup]
