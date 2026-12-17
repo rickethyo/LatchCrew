@@ -378,6 +378,7 @@
             <h3 class="settings-pane-title">About</h3>
             <div id="settings-about"></div>
             <div class="settings-actions">
+              <button type="button" class="btn btn-ghost" id="btn-settings-whats-new">What's new</button>
               <button type="button" class="btn btn-ghost" id="btn-settings-open-bus">Open bus folder</button>
               <button type="button" class="btn btn-ghost" id="btn-settings-doctor">↻ Run Doctor</button>
             </div>
@@ -389,6 +390,23 @@
         <button type="button" class="btn btn-ghost" id="btn-settings-revert" disabled>Revert</button>
         <button type="button" class="btn btn-primary" id="btn-settings-save" disabled>Save changes</button>
         <button type="button" class="btn btn-ghost" data-close="settings-modal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- What's new: opens once after an update, and from Settings > About -->
+  <div class="modal-backdrop" id="whats-new-modal" hidden>
+    <div class="modal-surface" role="dialog" aria-modal="true" aria-labelledby="whats-new-title">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title" id="whats-new-title">What's new in LatchCrew</h2>
+          <div class="modal-sub" id="whats-new-sub"></div>
+        </div>
+        <button class="modal-close" data-close="whats-new-modal" title="Close (Esc)">✕</button>
+      </div>
+      <div class="modal-body whats-new-body" id="whats-new-body"></div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-primary" data-close="whats-new-modal">Got it</button>
       </div>
     </div>
   </div>

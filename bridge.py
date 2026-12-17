@@ -25,6 +25,7 @@ import agent_permissions
 import agent_setup
 import console_settings
 import projects
+import whats_new
 from lifecycle import DispatcherController
 
 AGENTS = "ASG"
@@ -1042,6 +1043,23 @@ class BusBridge:
             import party_names
             self._bus.NAMES.update(party_names.load(self._bus_dir))
         return result
+
+    # ---- What's new (once after an update, and from Settings > About) ----
+    def get_whats_new(self) -> dict:
+        try:
+            data = whats_new.status(self._bus_dir, VERSION)
+        except OSError as e:
+            return {"ok": False, "output": str(e), "show": False, "entries": whats_new.entries()}
+        if self.readonly: data["show"] = False
+        return data
+
+    def mark_whats_new_seen(self) -> dict:
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode."}
+        try:
+            return whats_new.mark_seen(self._bus_dir, VERSION)
+        except OSError as e:
+            return {"ok": False, "output": str(e)}
 
     def open_bus_folder(self) -> dict:
         return console_settings.open_folder(str(self._bus_dir))

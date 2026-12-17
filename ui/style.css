@@ -4791,3 +4791,8 @@ html[data-theme="xp"] .settings-agent-limits { background: #FFFFFF; border-color
   .settings-body { flex-direction: column; }
   .settings-nav { flex: 0 0 auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); }
 }
+
+/* What's new */
+.whats-new-body { max-height: min(60vh, 520px); overflow-y: auto; }
+.whats-new-release + .whats-new-release { margin-top: 14px; }
+.whats-new-release ul { margin: 6px 0 0; padding-left: 20px; line-height: 1.5; }
