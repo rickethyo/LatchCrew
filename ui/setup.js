@@ -728,6 +728,7 @@
     $(`effort-${letter}`).value = info.effort;
   }
 
+  let toolsTimer = null;
   async function renderTools() {
     if (!api() || !api().get_tools) return;
     const res = await api().get_tools();
@@ -735,17 +736,22 @@
     list.innerHTML = res.tools.map((t) => `
       <div class="tool-row">
         <span>${esc(t.label)}</span>
-        <span class="token-pill ${t.installed ? "ok" : "warn"}">${t.installed ? "✓ Installed" : "Not installed"}</span>
+        <span class="token-pill ${t.installed ? "ok" : "warn"}">${t.installed ? "✓ Installed" : t.installing ? "Installing…" : "Not installed"}</span>
         <span class="tool-actions">${t.installed
           ? (t.canSignIn ? `<button type="button" class="btn btn-ghost btn-sm" data-sign-in="${t.key}">Sign in</button>` : "")
-          : `<button type="button" class="btn btn-ghost btn-sm" data-install="${t.key}">Install</button>`}</span>
+          : t.installing ? "" : `<button type="button" class="btn btn-ghost btn-sm" data-install="${t.key}">Install</button>`}</span>
       </div>`).join("");
+    res.tools.filter((t) => t.notice).forEach((t) => showToast(t.notice.message, !t.notice.ok));
     list.querySelectorAll("[data-install], [data-sign-in]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const out = btn.dataset.install ? await api().install_tool(btn.dataset.install) : await api().sign_in_tool(btn.dataset.signIn);
         showToast(out.message, !out.ok);
+        if (btn.dataset.install) await renderTools();
       });
     });
+    // While an install window is open, check every few seconds so the row turns Installed by itself.
+    clearTimeout(toolsTimer);
+    if (res.tools.some((t) => t.installing)) toolsTimer = setTimeout(renderTools, 3000);
   }
 
   function renderStep3() {

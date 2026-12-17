@@ -17,35 +17,107 @@ TOOLS = {   # key (program name) -> label, winget package id, command that start
 AGENT_TOOL = {"A": "claude", "S": "codex", "G": "agy"}
 
 
-def refresh_path():
-    """Add PATH entries written since this process started, so a fresh install is found without a restart."""
-    if sys.platform != "win32": return
-    import winreg
-    current = os.environ.get("PATH", "")
-    have = {p.rstrip("\\").casefold() for p in current.split(";") if p}
+_STORE_DIR = "\\microsoft\\windowsapps"   # where Windows keeps its "python" placeholder that only opens the Store
+_jobs = {}   # key -> {"process": Popen} for an install started from setup
+
+
+def _key(entry): return entry.strip().strip('"').rstrip("\\").casefold()
+
+
+def _insert(entries):
+    """Put new PATH entries ahead of the Store placeholder folder, the order a fresh terminal sees, so a newly
+    installed Python wins over the placeholder. Entries already on PATH stay where they are."""
+    current = [p for p in os.environ.get("PATH", "").split(";") if p]
+    have = {_key(p) for p in current}
     added = []
+    for entry in entries:
+        if entry and _key(entry) not in have: have.add(_key(entry)); added.append(entry)
+    if not added: return
+    store = next((i for i, p in enumerate(current) if _key(p).endswith(_STORE_DIR)), len(current))
+    os.environ["PATH"] = ";".join(current[:store] + added + current[store:])
+
+
+def _registry_path():
+    import winreg
+    entries = []
     for hive, key in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
                       (winreg.HKEY_CURRENT_USER, "Environment")):
         try:
             with winreg.OpenKey(hive, key) as handle: value = winreg.QueryValueEx(handle, "Path")[0]
         except OSError: continue
-        for entry in os.path.expandvars(value).split(";"):
-            if entry and entry.rstrip("\\").casefold() not in have:
-                have.add(entry.rstrip("\\").casefold()); added.append(entry)
-    if added: os.environ["PATH"] = ";".join([current.rstrip(";"), *added])
+        entries += [e for e in winreg.ExpandEnvironmentStrings(value).split(";") if e.strip()]
+    return entries
+
+
+def _registered_pythons():
+    """Folders of Pythons registered with Windows (PEP 514), newest first; found even when the installer
+    did not add Python to PATH."""
+    import winreg
+    found = []
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try: root = winreg.OpenKey(hive, r"SOFTWARE\Python\PythonCore")
+        except OSError: continue
+        with root:
+            index = 0
+            while True:
+                try: version = winreg.EnumKey(root, index)
+                except OSError: break
+                index += 1
+                try:
+                    with winreg.OpenKey(root, version + r"\InstallPath") as handle: folder = winreg.QueryValueEx(handle, "")[0]
+                except OSError: continue
+                parts = version.split("-")[0].split(".")
+                if parts[0] == "3" and (Path(folder) / "python.exe").is_file():
+                    found.append(((3, int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0), folder))
+    return [folder for _, folder in sorted(found, key=lambda item: item[0], reverse=True)]
+
+
+def refresh_path():
+    """Add PATH entries written since this process started, so a fresh install is found without a restart."""
+    if sys.platform != "win32": return
+    _insert(_registry_path())
+    if not installed("python"):
+        for folder in _registered_pythons()[:1]: _insert([folder, str(Path(folder) / "Scripts")])
+
+
+def _placeholder(found):
+    if _STORE_DIR + "\\" not in str(found).casefold(): return False
+    try: return Path(found).stat().st_size == 0
+    except OSError: return True
 
 
 def installed(key):
     found = shutil.which(key)
     if not found: return False
     # Windows ships a "python" placeholder that only opens the Store.
-    return not (key == "python" and "\\windowsapps\\" in found.casefold() and Path(found).stat().st_size == 0)
+    return not (key == "python" and _placeholder(found))
+
+
+def _job_state(key):
+    """'installing' while the install window is open; else None, after reporting how a finished one went."""
+    job = _jobs.get(key)
+    if not job: return None, None
+    code = job["process"].poll()
+    if code is None: return "installing", None
+    _jobs.pop(key, None)
+    refresh_path()
+    label = TOOLS[key][0]
+    if installed(key): return None, {"ok": True, "message": f"{label} is installed."}
+    if code == 0:
+        return None, {"ok": False, "message": f"winget finished, but LatchCrew can't find {label}. Press Check again; "
+                                               "if it still shows Not installed, close setup and open it again."}
+    return None, {"ok": False, "message": f"{label} did not install (winget error 0x{code & 0xFFFFFFFF:08X}). "
+                                          "Press Install to try again; accept the terms and any Windows permission prompt."}
 
 
 def status():
     refresh_path()
-    return [{"key": key, "label": label, "installed": installed(key), "canSignIn": bool(sign_in)}
-            for key, (label, _, sign_in) in TOOLS.items()]
+    tools = []
+    for key, (label, _, sign_in) in TOOLS.items():
+        state, notice = _job_state(key)
+        tools.append({"key": key, "label": label, "installed": installed(key), "installing": state == "installing",
+                      "notice": notice, "canSignIn": bool(sign_in)})
+    return tools
 
 
 def _in_window(command):
@@ -54,13 +126,22 @@ def _in_window(command):
                      creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
 
 
+def _install_window(command):
+    # winget in its own window so the owner reads and accepts any terms; the window closes when winget is done,
+    # and setup reports the result from its exit code.
+    return subprocess.Popen(command, cwd=str(Path.home()), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+
+
 def install(key):
     if key not in TOOLS: return {"ok": False, "message": "Unknown program."}
     refresh_path()
+    if _job_state(key)[0] == "installing": return {"ok": True, "message": f"{TOOLS[key][0]} is still installing in its window."}
     if not shutil.which("winget"):
         return {"ok": False, "message": "Windows Package Manager (winget) was not found. Install 'App Installer' from the Microsoft Store, then try again."}
-    _in_window(["winget", "install", "--id", TOOLS[key][1], "--exact", "--source", "winget"])
-    return {"ok": True, "message": f"Installing {TOOLS[key][0]} in a new window. Press Check again when it finishes."}
+    try: process = _install_window(["winget", "install", "--id", TOOLS[key][1], "--exact", "--source", "winget"])
+    except OSError as error: return {"ok": False, "message": f"Could not start winget: {error}"}
+    _jobs[key] = {"process": process}
+    return {"ok": True, "message": f"Installing {TOOLS[key][0]} in a new window. Setup checks it when the window closes."}
 
 
 def sign_in(key):
