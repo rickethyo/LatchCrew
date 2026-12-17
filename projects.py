@@ -258,8 +258,10 @@ def make_worktree(project, folder, branch):
     else:
         start = next((r for r in (f"origin/{branch}", f"origin/{project.get('baseBranch')}", project.get("baseBranch"), "HEAD")
                       if r and _git(repo, "rev-parse", "--verify", "-q", r)[0]), "HEAD")
-        args = ["worktree", "add", "-b", branch, folder, start]
-        if start.startswith("origin/") and start == f"origin/{branch}": args = ["worktree", "add", "--track", "-b", branch, folder, start]
+        # Track origin/<branch> only. A new agent branch started from origin/main must not track main, or a plain
+        # `git push` from the agent's folder would offer to push straight to main.
+        track = "--track" if start == f"origin/{branch}" else "--no-track"
+        args = ["worktree", "add", track, "-b", branch, folder, start]
         ok, err = _git(repo, *args)
     return None if ok else (err.splitlines() or ["git worktree add failed"])[-1]
 
