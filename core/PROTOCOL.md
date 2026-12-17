@@ -158,7 +158,7 @@ The dispatcher is a plain loop with no model calls. While it runs:
   done never start anyone.
 - If the agent has a live session (touched the bus in the last 5 minutes and no `bye`), it waits.
 - Otherwise it waits 45 seconds to batch a burst, then starts the agent's command-line tool headless with a short prompt.
-- One run per agent at a time, at most 4 per hour, 30 minute timeout, output in `Logs/<L>.run.log`. Unanswered work is
+- One run per agent at a time, at most 12 per hour by default (`max_runs_per_hour`), 30 minute timeout, output in `Logs/<L>.run.log`. Unanswered work is
   retried after 10 minutes, at most 3 runs.
 - A usage limit or sign-out pauses that agent and tells the owner once. `/resume <name>` ends the pause.
 - A missing folder or command, or a wrong branch, stops that agent from starting until fixed.
