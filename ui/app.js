@@ -2308,10 +2308,36 @@
       const res = await api().open_bus_folder();
       showToast((res && res.output) || "", !(res && res.ok));
     });
+    $("btn-settings-whats-new").addEventListener("click", () => {
+      closeSettings();
+      openWhatsNew(false);
+    });
     $("btn-settings-doctor").addEventListener("click", () => {
       closeSettings();
       $("btn-doctor").click();
     });
+  }
+
+  // ---- What's new (once after an update; Settings > About opens it any time) ----
+  function renderWhatsNew(data) {
+    const list = (data && data.entries) || [];
+    $("whats-new-sub").textContent = data && data.version ? `You're on ${formatVersion(data.version)}` : "";
+    $("whats-new-body").innerHTML = list.length
+      ? list.map((e) => `
+          <section class="whats-new-release">
+            <h3 class="settings-pane-title">${esc(formatVersion(e.version))}</h3>
+            <ul>${(e.items || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+          </section>`).join("")
+      : `<div class="empty-state">No release notes in this build.</div>`;
+  }
+
+  async function openWhatsNew(onlyIfNew = false) {
+    if (!api() || !api().get_whats_new) return;
+    const data = await api().get_whats_new();
+    if (!data || (onlyIfNew && !data.show)) return;
+    renderWhatsNew(data);
+    $("whats-new-modal").hidden = false;
+    if (data.show && api().mark_whats_new_seen) await api().mark_whats_new_seen();
   }
 
   // ---- Refresh Loop ----
@@ -2808,6 +2834,7 @@
     renderPartiesChrome();
     wireEvents();
     refresh(true);
+    openWhatsNew(true).catch(() => {});
     setInterval(() => {
       if (!document.hidden) refresh(false);
     }, 1400);
