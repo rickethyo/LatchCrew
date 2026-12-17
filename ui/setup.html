@@ -58,6 +58,25 @@
       <canvas id="turnhub-strand-canvas" class="turnhub-strand-canvas" aria-hidden="true" hidden></canvas>
     </header>
 
+    <!-- Update notice: setup checks GitHub Releases first, so an old installer never configures an old version -->
+    <div class="update-banner setup-update-banner" id="setup-update" role="status" aria-live="polite" hidden>
+      <div class="update-banner-main">
+        <span class="update-banner-pill" id="setup-update-pill">UPDATE</span>
+        <span class="update-banner-text" id="setup-update-text"></span>
+        <div class="update-banner-progress" id="setup-update-progress" hidden>
+          <div class="upd-progress-track upd-progress-track-sm">
+            <div class="upd-progress-fill" id="setup-update-progress-fill"></div>
+          </div>
+          <span class="upd-progress-pct" id="setup-update-progress-pct"></span>
+        </div>
+      </div>
+      <div class="update-banner-actions">
+        <button type="button" class="btn btn-primary btn-xs" id="btn-setup-update" hidden>Download update</button>
+        <button type="button" class="btn btn-ghost btn-xs" id="btn-setup-update-skip" hidden>Continue with this version</button>
+        <button type="button" class="update-banner-dismiss" id="btn-setup-update-dismiss" title="Hide this notice">✕</button>
+      </div>
+    </div>
+
     <!-- Main 2-Column Onboarding Workspace -->
     <main class="setup-workspace">
       <!-- Left: Active Step Content -->
