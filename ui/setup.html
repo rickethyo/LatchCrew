@@ -161,6 +161,174 @@
             <div id="tools-list"></div>
           </div>
 
+          <!-- GitHub Access (Optional, gh default + Advanced unverified connector + non-blocking local-only) -->
+          <div class="panel-block setup-card github-card" id="github-access-card">
+            <div class="section-head">
+              <span class="section-title">GitHub Access <span class="section-meta-inline">(Optional)</span></span>
+              <div class="gh-head-actions">
+                <span class="token-pill neutral" id="gh-status-pill">Checking…</span>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-gh-refresh">↻ Refresh</button>
+              </div>
+            </div>
+            <p class="setup-intro">
+              Choose how agents access GitHub pull requests and repositories, or skip GitHub for a local-only setup.
+              Setup never launches agents and never pushes or creates pull requests.
+            </p>
+
+            <div class="gh-mode-choices" id="gh-mode-choices" role="radiogroup" aria-label="GitHub access method">
+              <label class="mode-card gh-mode-card selected" id="gh-mode-card-gh">
+                <input type="radio" name="gh-mode" value="gh" id="gh-mode-gh" checked />
+                <div class="mode-copy">
+                  <div class="mode-title">GitHub CLI (<code>gh</code>) <span class="rec-badge">Recommended</span></div>
+                  <div class="mode-desc">Default path for Windows. Detects <code>gh</code>, shows your signed-in account, and runs read-only repository permission checks.</div>
+                </div>
+              </label>
+              <label class="mode-card gh-mode-card" id="gh-mode-card-none">
+                <input type="radio" name="gh-mode" value="none" id="gh-mode-none" />
+                <div class="mode-copy">
+                  <div class="mode-title">Local-only (Skip GitHub)</div>
+                  <div class="mode-desc">Work in local folders without GitHub CLI or a connector. Never blocks finishing Setup.</div>
+                </div>
+              </label>
+            </div>
+
+            <!-- gh CLI Panel -->
+            <div class="gh-panel" id="gh-panel">
+              <div class="detect-banner" id="gh-access-banner">Checking GitHub CLI status…</div>
+
+              <div class="gh-git-notice" id="gh-git-notice" hidden>
+                <span>⚠ <strong>Git</strong> is not installed yet. Install Git above to clone repositories locally or run Codex in a Git folder.</span>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-gh-install-git">Install Git</button>
+              </div>
+
+              <div class="field gh-repo-section" id="gh-repo-section">
+                <label class="form-label" for="gh-repo-input">Repository Access Check (optional · read-only)</label>
+                <div class="path-row">
+                  <input
+                    type="text"
+                    id="gh-repo-input"
+                    class="form-control mono-input"
+                    placeholder="owner/repo or https://github.com/owner/repo"
+                    autocomplete="off"
+                  />
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-gh-check-repo">Check access</button>
+                </div>
+                <span class="field-hint">Leave blank if you don't have a GitHub repository yet — you can still finish Setup and work locally. Read-only check never pushes or opens a PR.</span>
+                <div class="gh-repo-result" id="gh-repo-result" hidden></div>
+              </div>
+            </div>
+
+            <!-- Local-only Panel -->
+            <div class="gh-local-panel" id="gh-local-panel" hidden>
+              <div class="detect-banner ok" id="gh-local-banner">
+                <strong>Local-only mode active.</strong> No GitHub provider will be saved to <code>agents.json</code>. You can finish Setup now and configure GitHub anytime later.
+              </div>
+              <div class="gh-inline-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-gh-enable-from-local">Use GitHub CLI (gh) instead</button>
+              </div>
+            </div>
+
+            <!-- Advanced: Existing GitHub Connector (Explicitly Unverified) -->
+            <details class="github-advanced-drawer" id="gh-connector-drawer">
+              <summary class="advanced-summary">
+                <span>Advanced: Existing GitHub Connector</span>
+                <span class="token-pill warn" id="gh-connector-pill">Unverified in Setup</span>
+              </summary>
+              <div class="advanced-body">
+                <div class="detect-banner warn" id="gh-connector-warning">
+                  <strong>Connector status is unverified in Setup.</strong> Setup does not launch agents or test remote writes, and a readable Git remote does not prove connector write access. If a connector fails later, switch explicitly to GitHub CLI (<code>gh</code>).
+                </div>
+
+                <div id="gh-connector-inactive">
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-gh-use-connector">Use Existing Connector (Unverified)</button>
+                </div>
+
+                <div class="gh-connector-active" id="gh-connector-active" hidden>
+                  <div class="gh-connector-status-row" id="gh-connector-active-banner">
+                    <span class="token-pill warn">⚠ Connector selected · Unverified</span>
+                    <span class="field-hint">Saved as explicit preference (<code>github.method = "connector"</code>) with no silent fallback.</span>
+                  </div>
+                  <div class="field">
+                    <label class="form-label" for="gh-connector-repo-input">Repository (optional, not verified in Setup)</label>
+                    <input
+                      type="text"
+                      id="gh-connector-repo-input"
+                      class="form-control mono-input"
+                      placeholder="owner/repo (optional)"
+                      autocomplete="off"
+                    />
+                  </div>
+                  <div class="gh-inline-actions">
+                    <button type="button" class="btn btn-primary btn-sm" id="btn-gh-switch-to-gh">Switch back to GitHub CLI (gh) · Recommended</button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="btn-gh-switch-to-local">Use Local-only instead</button>
+                  </div>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- Starting Repository (separate from GitHub Access; calls prepare_starting_repository on explicit button click) -->
+          <div class="panel-block setup-card starter-folder-card" id="starter-folder-card">
+            <div class="section-head">
+              <span class="section-title">Starting Repository</span>
+              <span class="section-meta" id="starter-folder-status">Optional · open, clone, or create a local repo</span>
+            </div>
+            <p class="setup-intro">
+              Don't have a local checkout yet? Open an existing Git checkout, clone one from GitHub, or initialize a new local repository.
+              Nothing runs until you press the button below; the prepared folder fills blank agent working folders.
+            </p>
+
+            <div class="starter-mode-tabs" id="starter-mode-tabs" role="radiogroup" aria-label="Starting repository action">
+              <label class="starter-mode-pill selected" id="starter-mode-pill-open">
+                <input type="radio" name="starter-mode" value="open" id="starter-mode-open" checked />
+                <span>Open existing</span>
+              </label>
+              <label class="starter-mode-pill" id="starter-mode-pill-clone">
+                <input type="radio" name="starter-mode" value="clone" id="starter-mode-clone" />
+                <span>Clone from GitHub</span>
+              </label>
+              <label class="starter-mode-pill" id="starter-mode-pill-create">
+                <input type="radio" name="starter-mode" value="create" id="starter-mode-create" />
+                <span>Create local repo</span>
+              </label>
+            </div>
+
+            <div class="field" id="starter-repo-field" hidden>
+              <label class="form-label" for="starter-repo-input">GitHub Repository to Clone</label>
+              <input
+                type="text"
+                id="starter-repo-input"
+                class="form-control mono-input"
+                placeholder="owner/repo or https://github.com/owner/repo"
+                autocomplete="off"
+              />
+              <span class="field-hint">Uses GitHub CLI (<code>gh</code>) and checks read access before cloning.</span>
+            </div>
+
+            <div class="field">
+              <label class="form-label" for="starter-folder-input" id="starter-folder-label">Existing Checkout Folder</label>
+              <div class="path-row">
+                <input
+                  type="text"
+                  id="starter-folder-input"
+                  class="form-control mono-input"
+                  placeholder="C:\Users\you\Projects\my-repo"
+                  autocomplete="off"
+                />
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-starter-browse">Browse…</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-starter-run">Open checkout</button>
+              </div>
+              <div class="starter-folder-controls">
+                <span class="field-hint" id="starter-folder-note">Point to an existing local Git checkout, or switch to Clone / Create above.</span>
+                <div class="gh-inline-actions">
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-starter-apply-blank">Fill blank agent folders</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="btn-starter-apply-all">Apply to all agents</button>
+                </div>
+              </div>
+              <div class="gh-repo-result" id="starter-repo-result" hidden></div>
+            </div>
+          </div>
+
           <div class="panel-block add-agent-bar">
             <div class="add-agent-copy">
               <div class="add-agent-title">Configured Agents</div>
@@ -218,6 +386,10 @@
                 <span class="safety-icon">⏸</span>
                 <span>No agent runs during setup. Opening the console afterwards starts the dispatcher, which wakes agents when they are asked something.</span>
               </div>
+              <div class="safety-item" id="safety-github-item">
+                <span class="safety-icon">⎇</span>
+                <span id="safety-github-text">GitHub access is optional and never blocks finishing Setup.</span>
+              </div>
             </div>
 
             <div class="json-preview-head">
@@ -249,6 +421,10 @@
           <div class="summary-block">
             <div class="summary-label">Your Display Name</div>
             <div class="summary-value mono-text" id="sum-owner">—</div>
+          </div>
+          <div class="summary-block">
+            <div class="summary-label">GitHub Access</div>
+            <div class="summary-value" id="sum-github">GitHub CLI (checking…)</div>
           </div>
           <div class="summary-block">
             <div class="summary-label">Agent Roster</div>

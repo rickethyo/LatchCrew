@@ -10,6 +10,10 @@ Build a verified folder package with `python build_exe.py --mode onedir`, or a s
 
 Compile `installer/latchcrew.iss` with Inno Setup 7, passing `/DPayloadDir=<absolute dist/v8-onedir/LatchCrew path>`. Setup preserves the bus data folder on upgrades and uninstall. See [installation instructions](INSTALL-V8.md).
 
+## Setup & GitHub Access
+
+First-time Setup installs missing local CLI tools with Windows Package Manager and keeps agent launches off during onboarding. **GitHub Access** defaults to the **GitHub CLI (`gh`)** with account status and optional read-only repository permission checks (no pushes, pull requests, or agent runs). An existing agent GitHub connector is available under **Advanced** as explicitly **Unverified in Setup** with a clear switch back to `gh`, and **Local-only** mode lets users finish Setup without GitHub. A separate **Starting Repository** section lets users open an existing checkout, clone from GitHub with `gh`, or initialize a new local repository (keeping Setup usable before the first commit) to fill blank agent folders. See [installation instructions](INSTALL-V8.md).
+
 ## Settings
 
 Press **⚙ Settings** in the console header (or Ctrl+, or type `/settings`) for everything LatchCrew lets you change, in one place:
@@ -17,7 +21,7 @@ Press **⚙ Settings** in the console header (or Ctrl+, or type `/settings`) for
 - **Appearance:** the theme.
 - **Agents:** enable or remove agents, their permission level (saved right away, used from each agent's next run), and their run limits (runs per hour, and how long a run may take). The main view shows only the agents that are set up and enabled; one you left out in Setup or removed here stays hidden until you add it back. Messages to `@all` go only to the agents that are set up, so a hidden agent never shows as one an ask is waiting on.
 - **Dispatcher:** pause or resume it, and its timing: how often it checks the bus, how long it waits for a burst of messages to settle, how long an agent counts as live, how often it checks branches, the retry gap, the longest approval and how long agents wait for your reply.
-- **Names:** your name and the agents' names, until the bus has its first message.
+- **Names:** update your display name, agent display names, and message letters anytime; existing message IDs and history stay intact, and upgrades preserve `names.json` and any existing `message-prefixes.json`.
 - **Projects, Sync, Updates, About:** the active project, the last sync, the installed and latest version, and the bus folder, with buttons to open the full Projects and Updates screens, sync, run Doctor or open the bus folder.
 
 Settings writes the same files as before (`agents.json` with a backup in `state/config-backups`, and `names.json`), so editing them by hand still works. It refuses to save over an `agents.json` that changed since Settings opened. `/agents` opens the Agents section.

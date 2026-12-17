@@ -7,8 +7,12 @@
 4. Finish the install with **Set up your agents** ticked. Setup first checks GitHub for a newer LatchCrew. If there is
    one, choose **Download update**, then **Install now**: setup closes and the newer installer runs; finish it and setup opens again.
    **Continue with this version** skips it. Without an internet connection setup carries on as normal.
-5. Under **Programs on This PC**, install anything missing and **Sign in** to each agent you use. Then add your agents and give each a name, a folder and a permission level.
-   **Create folder** makes one for you. Names can't change after the first message.
+5. Under **Programs on This PC**, install anything missing and **Sign in** to each agent you use.
+6. Under **GitHub Access (Optional)**, choose how agents work with GitHub pull requests and repositories:
+   - **GitHub CLI (`gh`) (Recommended):** the default path on Windows. Setup checks whether `gh` is installed and signed in, lets you **Install** or **Sign in** (`gh auth login`), shows your signed-in account, and offers an optional **read-only** repository access check (`owner/repo`) that reports read access and write permission without pushing, opening a PR, or launching any agent.
+   - **Local-only (Skip GitHub):** skip GitHub setup completely and work in local folders. GitHub status never blocks finishing Setup.
+   - **Advanced: Existing GitHub Connector:** available under the advanced drawer if an agent CLI already has its own GitHub connector. Because Setup never launches agents or mutates remote repositories, connector status is explicitly shown as **Unverified in Setup** (a readable Git remote does not prove connector write access), with a one-click option to switch back to `gh`.
+7. If you don't have a local repository yet, use **Starting Repository** to **Open existing** checkout, **Clone from GitHub** (using `gh` after checking read access), or **Create local repo** (initializes `main` without inventing a Git commit identity) and fill blank agent folders. A brand-new local repository with no commits yet keeps Setup usable; add your first commit before creating linked agent worktrees. Then add your agents and give each a name, a folder and a permission level. Per-agent **Create folder** is still available too. You can update display names and message letters later from **⚙ Settings** in the console without breaking existing message IDs.
 
 After setup, pick the repository your agents work in from the **Project** chip in the console header. It sets each
 agent's folder for you (its own Git worktree by default), so you don't have to change folders in Setup when you change
@@ -17,7 +21,7 @@ repositories.
 To change agents, permission levels, timing, names or the theme later, press **⚙ Settings** in the console header.
 
 Agents need Python 3.9 or later to send messages, and Codex needs Git unless it has Full access. Agents that open
-pull requests use the GitHub CLI; **Sign in** next to it runs `gh auth login`. Setup can install all of these with
+pull requests use the GitHub CLI (`gh`) by default; **Sign in** runs `gh auth login`, and Setup shows the signed-in account and optional read-only repository permission checks. If you prefer an existing agent connector, select it under **Advanced: Existing GitHub Connector** (shown as unverified in Setup), or choose **Local-only** to work without GitHub. Setup can install these programs with
 Windows Package Manager. Each install opens its own window: accept any terms there, and any Windows
 permission prompt (Codex installs the Visual C++ runtime, and the GitHub CLI installs for all users). When the window closes, setup checks the program and marks it
 installed, or says why it failed; you don't need to restart setup. A Python installed without "Add to PATH" is found too.
@@ -28,5 +32,5 @@ Permission levels for agents running unattended:
 - **Edit files:** Claude and Codex change files and reply. Gemini stops if it tries any other command.
 - **Full access:** no prompts and no sandbox. The agent can run any command on your computer.
 
-Upgrading: run the newer setup program. Your messages and settings are kept.
+Upgrading: run the newer setup program. Your messages, settings, `names.json`, and any existing `message-prefixes.json` are kept.
 Uninstalling keeps the data folder; delete it yourself if you don't want it.
