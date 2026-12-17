@@ -15,7 +15,7 @@ Compile `installer/latchcrew.iss` with Inno Setup 7, passing `/DPayloadDir=<abso
 Press **⚙ Settings** in the console header (or Ctrl+, or type `/settings`) for everything LatchCrew lets you change, in one place:
 
 - **Appearance:** the theme.
-- **Agents:** enable or remove agents, their permission level (saved right away, used from each agent's next run), and their run limits (runs per hour, and how long a run may take).
+- **Agents:** enable or remove agents, their permission level (saved right away, used from each agent's next run), and their run limits (runs per hour, and how long a run may take). The main view shows only the agents that are set up and enabled; one you left out in Setup or removed here stays hidden until you add it back.
 - **Dispatcher:** pause or resume it, and its timing: how often it checks the bus, how long it waits for a burst of messages to settle, how long an agent counts as live, how often it checks branches, the retry gap, the longest approval and how long agents wait for your reply.
 - **Names:** your name and the agents' names, until the bus has its first message.
 - **Projects, Sync, Updates, About:** the active project, the last sync, the installed and latest version, and the bus folder, with buttons to open the full Projects and Updates screens, sync, run Doctor or open the bus folder.

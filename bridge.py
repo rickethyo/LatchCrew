@@ -250,9 +250,23 @@ class BusBridge:
             "expires": m.fields.get("expires", ""),
         }
 
-    def _serialize_agents(self, msgs, now: datetime, running: dict[str, bool]) -> list[dict]:
+    def _shown_agents(self, running: dict[str, bool]) -> str:
+        """Agents the main view shows: the ones set up and turned on in agents.json, plus any still running.
+        With no readable agents.json, or none in it yet, all agents show (nothing is set up to go by)."""
+        try:
+            configured = agent_setup.read_config(self._bus_dir)["config"].get("agents", {})
+        except (OSError, ValueError, AttributeError, TypeError):
+            return AGENTS
+        if not configured:
+            return AGENTS
+        return "".join(x for x in AGENTS if running.get(x) or (
+            isinstance(configured.get(x), dict) and configured[x].get("enabled", True) is not False))
+
+    def _serialize_agents(self, msgs, now: datetime, running: dict[str, bool], shown: str = AGENTS) -> list[dict]:
         out = []
         for x in ALL_PARTIES:
+            if x != "R" and x not in shown:
+                continue
             name = self._bus.NAMES[x]
             meta = self._meta(name)
             seen = self._bus.rd(os.path.join(self._bus.D["state"], f"{x}.seen")).strip()
@@ -550,7 +564,8 @@ class BusBridge:
             serialized_msgs = self._attach_receipts([self._serialize_msg(m, open_ids, revoked) for m in feed[-limit:]], msgs)
             threads = self._conversations(serialized_msgs, msgs, open_ids, revoked)
             topics = sorted({m["topic"] for m in serialized_msgs if m["topic"]})
-            agents = self._serialize_agents(msgs, now, running)
+            shown = self._shown_agents(running)
+            agents = self._serialize_agents(msgs, now, running, shown)
             needs = self._serialize_needs(msgs)
 
             other_asks = []
@@ -617,6 +632,7 @@ class BusBridge:
                     "warn": disp_warn,
                 },
                 "agents": agents,
+                "shownAgents": list(shown),
                 "parties": self._parties(),
                 "needs": needs,
                 "openAsks": other_asks,
@@ -882,13 +898,15 @@ class BusBridge:
         with self._lock:
             msgs = self._bus.load()
             matching = {}
+            shown = self._shown_agents(self._running_map())
             for x in AGENTS:
                 ask = self._acts.approval_ask(x, msgs)
                 if ask:
                     m = next(m for m in msgs if m.id == ask)
                     matching[x] = {"id": m.id, "subject": re.sub(r"^ASK:\s*", "", m.first, flags=re.I)}
             return {
-                "agents": [{"letter": x, "name": self._bus.NAMES[x], "icon": LOOKS[x]["icon"]} for x in AGENTS],
+                "agents": [{"letter": x, "name": self._bus.NAMES[x], "icon": LOOKS[x]["icon"]}
+                           for x in AGENTS if x in shown or x == letter],
                 "actions": list(self._bus.ACTIONS),
                 "expiry": [{"label": lbl, "hours": h} for lbl, h in self._acts.EXPIRY],
                 "matchingAsk": matching,
