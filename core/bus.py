@@ -6,6 +6,17 @@ from datetime import datetime, timezone, timedelta
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 D = {k: os.path.join(ROOT, k) for k in ("msgs", "claims", "state", "tasks")}
+D["logs"] = os.path.join(ROOT, "Logs")   # every log file, named so people can find it; older buses kept them in state
+
+def log_file(name, create=True):
+    """Path of a log in Logs. Writers (create=True) make the folder and move a pre-8.8 copy over from state once;
+    readers (create=False) never touch the disk."""
+    new, old = os.path.join(D["logs"], name), os.path.join(D["state"], name)
+    if create:
+        os.makedirs(D["logs"], exist_ok=True)
+        if os.path.exists(old) and not os.path.exists(new):
+            with contextlib.suppress(OSError): os.replace(old, new)
+    return new
 sys.path.append(ROOT)
 import party_names
 NAMES = party_names.load(ROOT)
@@ -400,7 +411,7 @@ def history(i, msgs):
 def log_lines(ids, limit=12):
     """Dispatcher and align lines that name any of ids."""
     pat = re.compile(r"\b(" + "|".join(map(re.escape, ids)) + r")\b") if ids else None
-    out = [l for l in rd(os.path.join(D["state"], "dispatch.log")).splitlines() if pat and pat.search(l)]
+    out = [l for l in rd(log_file("dispatch.log", create=False)).splitlines() if pat and pat.search(l)]
     return out[-limit:]
 
 def needs(m, msgs):
@@ -1383,13 +1394,13 @@ def split_chain(line):
 
 def console_log(cmd, result):
     try:
-        with open(os.path.join(D["state"], "console.log"), "a", encoding="utf-8") as f:
+        with open(log_file("console.log"), "a", encoding="utf-8") as f:
             f.write(f"{now()} | {cmd} | {' '.join(str(result).split())[:400]}\n")
     except OSError: pass
 
 def run_line(line, st, out=print):
     """Run one console line, which may chain commands with ; and &&. Every command and its result goes to
-    state/console.log. Returns True if the last command that ran succeeded. Raises SystemExit('quit')."""
+    Logs/console.log. Returns True if the last command that ran succeeded. Raises SystemExit('quit')."""
     cmds, seps = split_chain(line); last_ok = True
     for i, cmd in enumerate(cmds):
         cmd = cmd.strip()

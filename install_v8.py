@@ -43,7 +43,7 @@ def initialize_bus(destination, core, owner_name=None):
         raise ValueError("choose an empty folder or an existing LatchCrew bus")
     destination.mkdir(parents=True, exist_ok=True)
     copy_core(core, destination)
-    for name in ("msgs", "claims", "state", "tasks"): (destination / name).mkdir(exist_ok=True)
+    for name in ("msgs", "claims", "state", "tasks", "Logs"): (destination / name).mkdir(exist_ok=True)
     if owner_name:
         import party_names
         found = party_names.save(destination, {"R": owner_name})

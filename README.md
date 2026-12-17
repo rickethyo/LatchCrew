@@ -36,6 +36,9 @@ Switching points every enabled agent at the project. By default each agent gets 
 
 A switch is refused while any agent is working or has a reserved run; retry once they are idle. Messages carry the project they were posted in, and the dispatcher only wakes agents for the active project's asks, handoffs and approvals. A **mini handoff** (`bus.py mini <L> <handoff id> "..."`) reports branch, commit and tests for work that answers a handoff; it reaches that handoff's sender and recipients but never wakes anyone. Messages from before projects existed stay visible but start nobody while a project is active; type `/scope` to list them and `/scope A12 S7` to give them to the active project. A post about another project names it with `--project <name>` (on `bus.py post`, `handoff` and `pr`); it then waits and starts agents in that project's folders once that project is active. `/scope A12 in <project>` moves a message that got the wrong project. The project list lives in the bus folder's `projects.json`; removing a project from the list never deletes files or worktrees.
 
+## Logs
+Every log is in the data folder's `Logs` folder: on a default install, `%LOCALAPPDATA%\LatchCrew\bus\Logs`. That holds `desktop.log`, `desktop-dispatch.log`, `dispatch.log`, `console.log` and one `<letter>.run.log` per agent. Logs that older versions wrote to `state` move to `Logs` the next time each one is written.
+
 ## Releases
 
 GitHub Releases in this repository will host Windows installers and their checksums. Release publication and signing are separate from source validation. Do not publish an installer until its matching source revision and Windows package checks pass.
