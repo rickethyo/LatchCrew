@@ -14,7 +14,8 @@ class ProjectScopingTests(unittest.TestCase):
         self.fixture = test_receipts.ReceiptTests()
         self.fixture.setUp()
         self.bus, self.dispatch, self.root = self.fixture.bus, self.fixture.dispatch, self.fixture.root
-        self.cfg = {"agents": {"S": {"cmd": ["unused", "{prompt}"], "cwd": str(self.root)}}}
+        self.cfg = {"agents": {"S": {"cmd": ["unused", "{prompt}"], "cwd": str(self.root)},
+                               "A": {"cmd": ["unused", "{prompt}"], "cwd": str(self.root / "ann")}}}
 
     def tearDown(self): self.fixture.tearDown()
 

@@ -182,6 +182,13 @@ class AtAllTests(unittest.TestCase):
                 msgs = bus.load()
                 self.assertEqual([m.kind for m in msgs], ["ask", "fyi", "fyi"])
                 self.assertEqual(bus.open_asks(msgs)[0].waiting, ["A", "S", "G"])
+                # Only agents set up and turned on in agents.json are waited on (Ann removed, Gemini left out)
+                (Path(folder) / "agents.json").write_text(json.dumps({"agents": {
+                    "A": {"enabled": False, "cwd": folder}, "S": {"enabled": True, "cwd": folder}}}))
+                self.assertEqual(bus.open_asks(msgs)[0].waiting, ["S"])
+                self.assertEqual([bus.for_me(msgs[0], x) for x in "ASGR"], [False, True, False, False])   # Sam sent it
+                bus.run_line(f"@{bus.NAMES['A'].lower()} just you", state, out=lambda *a: None)   # named directly still counts
+                self.assertEqual(bus.open_asks(bus.load())[-1].waiting, ["A"])
             finally:
                 sys.path.remove(folder)
                 sys.modules.pop("bus", None)
