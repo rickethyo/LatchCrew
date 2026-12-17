@@ -55,12 +55,12 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(data["ok"])
         json.dumps(data)
         self.assertEqual(data["names"]["R"], "Sam")
-        self.assertTrue(data["namesLocked"])          # the bus has messages
+        self.assertFalse(data["namesLocked"])
         self.assertEqual(data["sync"]["lastRun"], "")
         res = self.bridge.save_settings({"names": {"R": "Pat"}}, data["sha256"])
-        self.assertFalse(res["ok"])
-        self.assertIn("Not saved", res["output"])
-        self.assertEqual(self.bridge._bus.NAMES["R"], "Sam")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(self.bridge._bus.NAMES["R"], "Pat")
+        self.assertEqual(self.bridge._bus.L("Sam"), "R")
         self.bridge.readonly = True
         self.assertFalse(self.bridge.save_settings({"timing": {"poll_seconds": 30}})["ok"])
 

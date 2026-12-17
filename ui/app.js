@@ -2121,9 +2121,7 @@
       : `<div class="empty-state">No agents configured yet.</div>`;
 
     const locked = Boolean(d.namesLocked);
-    $("settings-names-note").textContent = locked
-      ? "Names can't change once the bus has messages: earlier messages are filed under the old names."
-      : `Each name is ${d.nameRule || "one word"}. Restart LatchCrew after renaming so the dispatcher uses the new names.`;
+    $("settings-names-note").textContent = "Names and message letters apply to new posts. Earlier messages keep their IDs and replies.";
     const nameLabels = { R: "Your name", A: "Agent A", S: "Agent S", G: "Agent G" };
     $("settings-names").innerHTML = ["R", "A", "S", "G"].map((x) => {
       const v = (d.names || {})[x] || "";
@@ -2132,6 +2130,11 @@
           <span class="settings-label">${esc(nameLabels[x])}</span>
           <input type="text" id="set-name-${x}" class="form-control" data-setting="name" data-key="${x}" data-letter="${x}"
             data-saved="${esc(v)}" value="${esc(v)}" maxlength="20" ${ro || locked ? "disabled" : ""} />
+        </label>
+        <label class="settings-field" for="set-prefix-${x}">
+          <span class="settings-label">${esc(nameLabels[x])} message letter</span>
+          <input type="text" id="set-prefix-${x}" class="form-control" data-setting="prefix" data-key="${x}"
+            data-saved="${esc((d.prefixes || {})[x] || x)}" value="${esc((d.prefixes || {})[x] || x)}" maxlength="1" ${ro || locked ? "disabled" : ""} />
         </label>`;
     }).join("");
 
@@ -2212,7 +2215,7 @@
   }
 
   function collectSettingsChanges() {
-    const changes = { timing: {}, agents: {}, names: {} };
+    const changes = { timing: {}, agents: {}, names: {}, prefixes: {} };
     let count = 0;
     let bad = "";
     $("settings-modal").querySelectorAll("[data-setting]").forEach((inp) => {
@@ -2220,8 +2223,13 @@
       const kind = inp.dataset.setting;
       const raw = String(inp.value ?? "").trim();
       if (raw === String(inp.dataset.saved ?? "")) return;
-      if (kind === "name") {
-        changes.names[inp.dataset.key] = raw;
+      if (kind === "name" || kind === "prefix") {
+        if (kind === "prefix" && !/^[a-z]$/i.test(raw)) {
+          bad = bad || "Enter one letter for each message prefix.";
+          inp.classList.add("is-invalid");
+          return;
+        }
+        (kind === "name" ? changes.names : changes.prefixes)[inp.dataset.key] = kind === "prefix" ? raw.toUpperCase() : raw;
         count += 1;
         return;
       }

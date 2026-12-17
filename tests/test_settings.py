@@ -87,16 +87,16 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(party_names.load(self.root)["R"], "Ann")
         self.assertEqual(party_names.load(self.root)["A"], "Ben")
 
-    def test_bad_or_late_names_change_nothing(self):
+    def test_valid_names_can_change_with_existing_messages(self):
         r = cs.save(self.root, {"names": {"A": "Codex"}, "timing": {"poll_seconds": 30}})   # same as agent S
         self.assertFalse(r["ok"])
         self.assertEqual(self.saved()["poll_seconds"], 20)
         (self.root / "msgs").mkdir()
         (self.root / "msgs" / "R1.md").write_text("hi", encoding="utf-8")
         r = cs.save(self.root, {"names": {"R": "Sam"}, "timing": {"poll_seconds": 30}})
-        self.assertFalse(r["ok"])
-        self.assertEqual(self.saved()["poll_seconds"], 20)
-        self.assertTrue(cs.read(self.root)["namesLocked"])
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(self.saved()["poll_seconds"], 30)
+        self.assertFalse(cs.read(self.root)["namesLocked"])
 
     def test_without_agents_only_names_can_change(self):
         (self.root / "agents.json").unlink()

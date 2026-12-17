@@ -22,7 +22,8 @@ import party_names
 NAMES = party_names.load(ROOT)
 OWNER = NAMES["R"]
 TOOLS = {"A": "Claude Code", "S": "Codex", "G": "Antigravity", "R": "the human", "D": "the dispatcher"}
-LETTER = {v.lower(): k for k, v in NAMES.items()}
+LETTER = party_names.aliases(ROOT, NAMES)
+_loaded_names = dict(NAMES)
 KINDS = ("ask", "fyi", "handoff", "mini", "done", "approve")   # mini: a handoff-style report that answers a handoff; wakes nobody
 LEGACY = {"open": "ask", "info": "fyi"}
 HEADER = re.compile(r"^### (\w+) \| (.+?) > (.+?) \| re: (.*?) \| (.*?) \| (\w+) \| (.+)$")
@@ -80,7 +81,19 @@ def wr(p, text, exclusive=False):
         tmp = f"{p}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f: f.write(text)
         patiently(lambda: os.replace(tmp, p))
+def refresh_names():
+    global OWNER, _loaded_names
+    saved = party_names.load(ROOT)
+    if saved != _loaded_names:
+        NAMES.update(saved)
+        OWNER = NAMES["R"]
+        LETTER.clear()
+        LETTER.update(party_names.aliases(ROOT, NAMES))
+        _loaded_names = saved
+
+
 def L(x):
+    refresh_names()
     x = x.strip().lstrip("@")
     if x.upper() in NAMES: return x.upper()
     if x.lower() in LETTER: return LETTER[x.lower()]
@@ -330,7 +343,13 @@ def attachment_path(mid, name):
 
 # ---------- messages ----------
 def load():
+    refresh_names()
     out = []
+
+    def current_name(name):
+        name = name.strip()
+        key = LETTER.get(name.casefold())
+        return NAMES[key] if key else name
     for f in sorted(os.listdir(D["msgs"])) if os.path.isdir(D["msgs"]) else []:
         if not f.endswith(".md"): continue
         text = rd(os.path.join(D["msgs"], f)); lines = text.splitlines()
@@ -344,7 +363,9 @@ def load():
             k, sep, v = ln.partition(":")
             if sep and k.strip().lower() in FIELDS:
                 fields[k.strip().lower()] = v.strip()
-        out.append(types.SimpleNamespace(id=mid, frm=frm.strip(), to=[t.strip() for t in to.split(",")],
+        if fields.get("relayed-by"):
+            fields["relayed-by"] = current_name(fields["relayed-by"])
+        out.append(types.SimpleNamespace(id=mid, frm=current_name(frm), to=[current_name(t) for t in to.split(",")],
             re=ids_in(re_), topic=topic.strip(), kind=kind, when=when.strip(), t=parse_t(when),
             closes=ids_in(fields.get("closes")), fields=fields, text=text,
             mtime=os.path.getmtime(os.path.join(D["msgs"], f)),
@@ -627,8 +648,8 @@ def blocking_unread(letter, msgs):
     return pending
 
 def id_prefix(letter):
-    """Agents and the dispatcher number messages by their letter; the owner by a letter from the owner's name."""
-    return party_names.owner_id_prefix(ROOT, D["msgs"]) if letter == "R" else letter
+    """Prefix used for new messages. Historical IDs remain exactly as written."""
+    return party_names.prefixes(ROOT, D["msgs"])[letter]
 
 def next_id(letter):
     prefix = id_prefix(letter)
