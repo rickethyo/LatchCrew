@@ -60,6 +60,9 @@ class SetupBridge:
         if not isinstance(data, dict): return data
         result = copy.deepcopy(self._configs.get(str(Path(bus_dir).resolve()), {}))
         result.update(data)
+        # Setup sends a full form. Omitting github is the explicit local-only choice.
+        if "github" not in data:
+            result.pop("github", None)
         # Removed agent IDs remain removed; retained agents keep unedited advanced keys.
         if isinstance(data.get("agents"), dict):
             previous = self._configs.get(str(Path(bus_dir).resolve()), {}).get("agents", {})

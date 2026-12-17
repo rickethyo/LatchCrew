@@ -1,8 +1,11 @@
 import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import github_access
+from setup_bridge import SetupBridge
 
 
 class GitHubAccessTests(unittest.TestCase):
@@ -32,3 +35,13 @@ class GitHubAccessTests(unittest.TestCase):
         result = github_access.check("example/sample")
         self.assertTrue(result["readable"])
         self.assertIsNone(result["writable"])
+
+    def test_switching_to_local_only_clears_the_previous_connector(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            config = {"agents": {}, "github": {"method": "connector", "repo": "example/sample"}}
+            (path / "agents.json").write_text(json.dumps(config))
+            bridge = SetupBridge(path)
+            bridge.inspect_bus_dir(tmp)
+            merged = bridge._merge(tmp, {"agents": {}})
+            self.assertNotIn("github", merged)
