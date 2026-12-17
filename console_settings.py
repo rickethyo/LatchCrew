@@ -29,7 +29,7 @@ TIMING = (
      "How long an agent stays available after asking you a question."),
 )
 AGENT_LIMITS = (
-    ("max_runs_per_hour", "Runs per hour", 4, 1, 60),
+    ("max_runs_per_hour", "Runs per hour", 12, 1, 60),
     ("timeout_minutes", "Stop a run after (minutes)", 30, 1, 1440),
 )
 _TIMING = {row[0]: row for row in TIMING}

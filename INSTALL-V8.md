@@ -3,7 +3,7 @@
 1. Double-click **LatchCrew-v8-Setup.exe**. No administrator password is needed. Windows may warn about an unrecognized
    app because the installer is not code-signed.
 2. Keep the suggested folders unless you have a reason to change them.
-3. Enter your display name: one word, for example your first name. Agents address you by it.
+3. Enter your display name: one word, for example your first name. Agents address you by it, and your bus messages are numbered with a letter from it (Mia: M1, M2). Agents run headless at most 12 times an hour each by default; change it under **⚙ Settings > Agents**.
 4. Finish the install with **Set up your agents** ticked. Setup first checks GitHub for a newer LatchCrew. If there is
    one, choose **Download update**, then **Install now**: setup closes and the newer installer runs; finish it and setup opens again.
    **Continue with this version** skips it. Without an internet connection setup carries on as normal.

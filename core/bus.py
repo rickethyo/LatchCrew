@@ -574,10 +574,15 @@ def blocking_unread(letter, msgs):
     if session() == "cli": pending = [m for m in pending if m.kind in ("ask", "handoff", "approve") or m.frm == OWNER]
     return pending
 
+def id_prefix(letter):
+    """Agents and the dispatcher number messages by their letter; the owner by a letter from the owner's name."""
+    return party_names.owner_id_prefix(ROOT, D["msgs"]) if letter == "R" else letter
+
 def next_id(letter):
+    prefix = id_prefix(letter)
     nums = [int(ID.match(f[:-3]).group(2)) for f in os.listdir(D["msgs"])
-            if f.endswith(".md") and ID.match(f[:-3]) and f[0] == letter]
-    return f"{letter}{max(nums, default=0) + 1}"
+            if f.endswith(".md") and ID.match(f[:-3]) and f[0] == prefix]
+    return f"{prefix}{max(nums, default=0) + 1}"
 
 def no_content(line):
     words = re.findall(r"[a-z]+", re.sub(r"\b[A-Z]\d+\b", " ", line).lower())
@@ -850,7 +855,7 @@ def fill(text):
     """Replace the {{...}} placeholders in the shipped rulebook with this bus's folder, names and agent folders."""
     folders = worktrees()
     rows = [f"| {x} | {NAMES[x]} ({TOOLS[x]}) | `{folders.get(x, 'not configured')}` |" for x in "ASG"]
-    for tag, value in (("{{BUS}}", ROOT), ("{{OWNER}}", OWNER), ("{{AGENTS}}", "\n".join(rows))):
+    for tag, value in (("{{BUS}}", ROOT), ("{{OWNER}}", OWNER), ("{{OWNER_ID}}", id_prefix("R")), ("{{AGENTS}}", "\n".join(rows))):
         text = text.replace(tag, value)
     return text
 
