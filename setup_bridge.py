@@ -11,6 +11,7 @@ import agent_models
 import agent_permissions
 import agent_setup
 import agent_tools
+import github_access
 import party_names
 from app_version import VERSION
 from core import updater as release_updater
@@ -76,6 +77,12 @@ class SetupBridge:
     # ---- programs, folders and permissions ----
     def get_tools(self):
         return {"ok": True, "tools": agent_tools.status()}
+
+    def get_github_access(self):
+        return github_access.access()
+
+    def check_github_repo(self, repo):
+        return github_access.check(repo)
 
     def install_tool(self, key):
         return agent_tools.install(key)

@@ -10,6 +10,7 @@ import uuid
 
 import agent_permissions
 import agent_tools
+import github_access
 import party_names
 
 SKIPS_GIT_CHECK = ("--dangerously-bypass-approvals-and-sandbox", "--yolo", "--skip-git-repo-check")
@@ -63,6 +64,11 @@ def validate_config(data, previous=None):
                 problems.append(f"{letter}: {key} must be positive")
     if not enabled: problems.append("enable at least one agent")
     problems += party_names.problems({**party_names.DEFAULTS, **config_names(data)})
+    github = data.get("github", {})
+    if not isinstance(github, dict) or github.get("method", "gh") not in ("gh", "connector"):
+        problems.append("choose GitHub CLI or an existing connector")
+    elif github.get("repo") and not github_access.repository(github["repo"]):
+        problems.append("enter the GitHub repository as owner/repo or a GitHub clone URL")
     for key in ("poll_seconds", "debounce_seconds", "live_minutes", "align_minutes", "retry_seconds", "approval_hours", "owner_reply_wait_seconds"):
         if key not in data: continue
         value = data[key]
