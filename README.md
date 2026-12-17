@@ -10,9 +10,21 @@ Build a verified folder package with `python build_exe.py --mode onedir`, or a s
 
 Compile `installer/latchcrew.iss` with Inno Setup 7, passing `/DPayloadDir=<absolute dist/v8-onedir/LatchCrew path>`. Setup preserves the bus data folder on upgrades and uninstall. See [installation instructions](INSTALL-V8.md).
 
+## Settings
+
+Press **⚙ Settings** in the console header (or Ctrl+, or type `/settings`) for everything LatchCrew lets you change, in one place:
+
+- **Appearance:** the theme.
+- **Agents:** enable or remove agents, their permission level (saved right away, used from each agent's next run), and their run limits (runs per hour, and how long a run may take).
+- **Dispatcher:** pause or resume it, and its timing: how often it checks the bus, how long it waits for a burst of messages to settle, how long an agent counts as live, how often it checks branches, the retry gap, the longest approval and how long agents wait for your reply.
+- **Names:** your name and the agents' names, until the bus has its first message.
+- **Projects, Sync, Updates, About:** the active project, the last sync, the installed and latest version, and the bus folder, with buttons to open the full Projects and Updates screens, sync, run Doctor or open the bus folder.
+
+Settings writes the same files as before (`agents.json` with a backup in `state/config-backups`, and `names.json`), so editing them by hand still works. It refuses to save over an `agents.json` that changed since Settings opened. `/agents` opens the Agents section.
+
 ## User replies and feed history
 
-Agents stay available after asking the owner a question. Set `owner_reply_wait_seconds` in the bus's `agents.json` to choose the window (default 180 seconds, maximum 1800). Sign-off waits for the remaining window or returns when a new message needs handling. Timeout leaves the question open and never grants approval.
+Agents stay available after asking the owner a question. Set **Wait for your reply for** in Settings > Dispatcher, or `owner_reply_wait_seconds` in the bus's `agents.json`, to choose the window (default 180 seconds, maximum 1800). Sign-off waits for the remaining window or returns when a new message needs handling. Timeout leaves the question open and never grants approval.
 
 Resolved feed entries can be hidden through the bus's `state/feed-hidden.json` list of message IDs. The history remains intact, and open questions remain visible even if their IDs appear in that list. Remove IDs from the list to show them again.
 

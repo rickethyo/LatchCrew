@@ -50,6 +50,20 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(len(snap["needs"]), 2)
         self.assertEqual(len(snap["messages"]), 2)
 
+    def test_settings_menu_reads_and_guards_saves(self):
+        data = self.bridge.get_settings()
+        self.assertTrue(data["ok"])
+        json.dumps(data)
+        self.assertEqual(data["names"]["R"], "Sam")
+        self.assertTrue(data["namesLocked"])          # the bus has messages
+        self.assertEqual(data["sync"]["lastRun"], "")
+        res = self.bridge.save_settings({"names": {"R": "Pat"}}, data["sha256"])
+        self.assertFalse(res["ok"])
+        self.assertIn("Not saved", res["output"])
+        self.assertEqual(self.bridge._bus.NAMES["R"], "Sam")
+        self.bridge.readonly = True
+        self.assertFalse(self.bridge.save_settings({"timing": {"poll_seconds": 30}})["ok"])
+
     def test_reply_picker_and_explicit_close(self):
         chk = self.bridge.check_reply_needed("@ben yes, keep it subtle")
         self.assertTrue(chk["needsPicker"])
