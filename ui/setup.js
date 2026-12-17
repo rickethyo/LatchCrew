@@ -3,6 +3,10 @@
  *   get_initial_state()
  *   pick_folder(initial_dir)
  *   inspect_bus_dir(bus_dir)
+ *   get_tools() / install_tool(key) / sign_in_tool(key)
+ *   get_github_access() / check_github_repo(repo)
+ *   prepare_starting_repository(mode, folder, repo)
+ *   describe_folder(path) / prepare_folder(path, name, git_repo)
  *   validate_config(bus_dir, data)
  *   save_config(bus_dir, data, replace)
  *   finish_setup(launch_console)
@@ -88,6 +92,20 @@
     saved: false,
     saveReceipt: null,
     toastTimer: null,
+    toolsByKey: {},
+    starterMode: "open", // "open" | "clone" | "create"
+    starterFolder: "",
+    starterRepo: "",
+    starterBusy: false,
+    starterResult: null, // { ok, path, repo, hasCommit, message }
+    github: {
+      mode: "gh",        // "gh" | "connector" | "none"
+      repo: "",
+      access: null,      // { installed, ok, login, message, apiSupported }
+      checkingAccess: false,
+      repoResult: null,  // { ok, repo, readable, writable, message, missingRepo? }
+      checkingRepo: false,
+    },
   };
 
   const $ = (id) => document.getElementById(id);
@@ -170,7 +188,7 @@
     return fromCfg || (state.names && state.names[letter]) || AGENT_META[letter].defaultName;
   }
 
-  function mergeConfig(base, incoming) {
+  function mergeConfig(base, incoming, isExisting = false) {
     const out = clone(base || DEFAULT_BASE);
     if (incoming && typeof incoming === "object") {
       for (const k of ["poll_seconds", "debounce_seconds", "live_minutes", "align_minutes", "retry_seconds", "approval_hours"]) {
@@ -180,6 +198,17 @@
         out.owner = incoming.owner.trim();
       } else {
         out.owner = state.names.R || "";
+      }
+      if (incoming.github && typeof incoming.github === "object"
+          && (incoming.github.method === "gh" || incoming.github.method === "connector")) {
+        out.github = {
+          method: incoming.github.method,
+          repo: String(incoming.github.repo || "").trim(),
+        };
+      } else if (isExisting) {
+        delete out.github;
+      } else if (!out.github) {
+        out.github = { method: "gh", repo: "" };
       }
       out.agents = {};
       const incAgents = incoming.agents || {};
@@ -199,8 +228,38 @@
       }
     } else {
       out.owner = state.names.R || "";
+      if (isExisting) {
+        delete out.github;
+      } else if (!out.github) {
+        out.github = { method: "gh", repo: "" };
+      }
     }
     return out;
+  }
+
+  function hydrateGithubFromConfig(cfg) {
+    const gh = cfg && cfg.github && typeof cfg.github === "object" ? cfg.github : null;
+    if (gh && (gh.method === "gh" || gh.method === "connector")) {
+      state.github.mode = gh.method;
+      state.github.repo = String(gh.repo || "").trim();
+    } else {
+      state.github.mode = "none";
+      state.github.repo = "";
+    }
+    state.github.repoResult = null;
+    const drawer = $("gh-connector-drawer");
+    if (drawer) drawer.open = state.github.mode === "connector";
+  }
+
+  function syncGithubConfig() {
+    if (state.github.mode === "gh" || state.github.mode === "connector") {
+      state.config.github = {
+        method: state.github.mode,
+        repo: String(state.github.repo || "").trim(),
+      };
+    } else {
+      delete state.config.github;
+    }
   }
 
   function configuredLetters() {
@@ -260,6 +319,8 @@
           else if (msgLow.includes("branch")) field = `agents.${letter}.branch`;
           else if (msgLow.includes("command") || msgLow.includes("executable") || msgLow.includes("prompt")) field = `agents.${letter}.cmd`;
           else field = `agents.${letter}`;
+        } else if (low.includes("github")) {
+          field = "github";
         } else if (low.includes("bus core") || low.includes("folder")) {
           field = "busDir";
         }
@@ -295,6 +356,11 @@
       else if (!a.cmd.some((t) => t.includes("{prompt}"))) errors.push(`${letter}: command must contain {prompt}`);
     }
     if (letters.length && !enabled) errors.push("Enable at least one agent.");
+    if (data && data.github !== undefined && data.github !== null) {
+      if (typeof data.github !== "object" || !["gh", "connector"].includes(data.github.method)) {
+        errors.push("github.method must be 'gh' or 'connector'.");
+      }
+    }
     return { ok: errors.length === 0, errors, warnings };
   }
 
@@ -409,6 +475,7 @@
           const l = btn.dataset.add;
           const preset = clone(AGENT_META[l].preset);
           preset.name = state.names[l] || AGENT_META[l].defaultName;
+          if (state.starterFolder) preset.cwd = state.starterFolder;
           state.config.agents[l] = preset;
           state.saved = false;
           state.validation = null;
@@ -616,6 +683,8 @@
     });
 
     bindFoldersAndPermissions(container);
+    renderGithubAccess();
+    renderStarterFolder();
 
     // Advanced timing fields
     $("cfg-poll").value = state.config.poll_seconds;
@@ -732,26 +801,609 @@
   async function renderTools() {
     if (!api() || !api().get_tools) return;
     const res = await api().get_tools();
+    const tools = Array.isArray(res && res.tools) ? res.tools : [];
+    const prevGhInstalling = Boolean(state.toolsByKey.gh && state.toolsByKey.gh.installing);
+    state.toolsByKey = {};
+    tools.forEach((t) => { state.toolsByKey[t.key] = t; });
     const list = $("tools-list");
-    list.innerHTML = res.tools.map((t) => `
-      <div class="tool-row">
-        <span>${esc(t.label)}</span>
-        <span class="token-pill ${t.installed ? "ok" : "warn"}">${t.installed ? "✓ Installed" : t.installing ? "Installing…" : "Not installed"}</span>
-        <span class="tool-actions">${t.installed
-          ? (t.canSignIn ? `<button type="button" class="btn btn-ghost btn-sm" data-sign-in="${t.key}">Sign in</button>` : "")
-          : t.installing ? "" : `<button type="button" class="btn btn-ghost btn-sm" data-install="${t.key}">Install</button>`}</span>
-      </div>`).join("");
-    res.tools.filter((t) => t.notice).forEach((t) => showToast(t.notice.message, !t.notice.ok));
-    list.querySelectorAll("[data-install], [data-sign-in]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const out = btn.dataset.install ? await api().install_tool(btn.dataset.install) : await api().sign_in_tool(btn.dataset.signIn);
-        showToast(out.message, !out.ok);
-        if (btn.dataset.install) await renderTools();
+    if (list) {
+      list.innerHTML = tools.map((t) => `
+        <div class="tool-row">
+          <span>${esc(t.label)}</span>
+          <span class="token-pill ${t.installed ? "ok" : "warn"}">${t.installed ? "✓ Installed" : t.installing ? "Installing…" : "Not installed"}</span>
+          <span class="tool-actions">${t.installed
+            ? (t.canSignIn ? `<button type="button" class="btn btn-ghost btn-sm" data-sign-in="${t.key}">Sign in</button>` : "")
+            : t.installing ? "" : `<button type="button" class="btn btn-ghost btn-sm" data-install="${t.key}">Install</button>`}</span>
+        </div>`).join("");
+      list.querySelectorAll("[data-install], [data-sign-in]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const out = btn.dataset.install ? await api().install_tool(btn.dataset.install) : await api().sign_in_tool(btn.dataset.signIn);
+          if (out && out.message) showToast(out.message, !out.ok);
+          if (btn.dataset.install) {
+            await renderTools();
+            if (btn.dataset.install === "gh") await refreshGithubAccess();
+          }
+        });
       });
-    });
+    }
+    tools.filter((t) => t.notice).forEach((t) => showToast(t.notice.message, !t.notice.ok));
+    if (prevGhInstalling && !(state.toolsByKey.gh && state.toolsByKey.gh.installing)) {
+      await refreshGithubAccess();
+    } else {
+      renderGithubAccess();
+    }
     // While an install window is open, check every few seconds so the row turns Installed by itself.
     clearTimeout(toolsTimer);
-    if (res.tools.some((t) => t.installing)) toolsTimer = setTimeout(renderTools, 3000);
+    if (tools.some((t) => t.installing)) toolsTimer = setTimeout(renderTools, 3000);
+  }
+
+  // ---- GitHub Access (gh default + Advanced unverified connector + non-blocking local-only) ----
+  function effectiveGithubAccess() {
+    if (state.github.access) return state.github.access;
+    const ghTool = state.toolsByKey.gh;
+    if (ghTool) {
+      return {
+        installed: Boolean(ghTool.installed),
+        ok: false,
+        login: "",
+        message: ghTool.installed
+          ? "GitHub CLI is installed. Press Refresh or Sign in to check your account."
+          : "GitHub CLI (gh) is not installed yet.",
+        apiSupported: Boolean(api() && api().get_github_access),
+      };
+    }
+    return null;
+  }
+
+  function setGithubMode(mode) {
+    if (state.mode === "reuse") return;
+    const normalized = (mode === "gh" || mode === "connector") ? mode : "none";
+    state.github.mode = normalized;
+    if (normalized !== "gh") state.github.repoResult = null;
+    syncGithubConfig();
+    state.saved = false;
+    state.validation = null;
+    const drawer = $("gh-connector-drawer");
+    if (drawer) drawer.open = normalized === "connector";
+    renderGithubAccess();
+    renderSummary();
+    if (state.step === 3) renderStep3();
+  }
+
+  async function refreshGithubAccess() {
+    const gh = state.github;
+    if (!api() || !api().get_github_access) {
+      const ghTool = state.toolsByKey.gh;
+      gh.access = {
+        installed: Boolean(ghTool && ghTool.installed),
+        ok: false,
+        login: "",
+        message: ghTool && ghTool.installed
+          ? "GitHub CLI is installed. Account check is unavailable until backend support is loaded."
+          : "GitHub CLI (gh) was not detected.",
+        apiSupported: false,
+      };
+      renderGithubAccess();
+      renderSummary();
+      if (state.step === 3) renderStep3();
+      return;
+    }
+    gh.checkingAccess = true;
+    renderGithubAccess();
+    try {
+      const res = await api().get_github_access();
+      gh.access = {
+        installed: Boolean(res && res.installed),
+        ok: Boolean(res && res.ok),
+        login: String((res && res.login) || "").trim(),
+        message: String((res && res.message) || "").trim(),
+        apiSupported: true,
+      };
+    } catch (err) {
+      gh.access = {
+        installed: Boolean(state.toolsByKey.gh && state.toolsByKey.gh.installed),
+        ok: false,
+        login: "",
+        message: `Could not check GitHub CLI status: ${err}`,
+        apiSupported: true,
+      };
+    } finally {
+      gh.checkingAccess = false;
+    }
+    renderGithubAccess();
+    renderSummary();
+    if (state.step === 3) renderStep3();
+  }
+
+  async function runGithubRepoCheck() {
+    if (state.github.mode !== "gh") return;
+    const repo = String(state.github.repo || "").trim();
+    if (!repo) {
+      state.github.repoResult = {
+        ok: false,
+        repo: "",
+        readable: false,
+        writable: null,
+        message: "Enter owner/repo or a GitHub URL to verify access, or leave blank if you don't have a GitHub repository yet.",
+        missingRepo: true,
+      };
+      renderGithubAccess();
+      return;
+    }
+    if (!api() || !api().check_github_repo) {
+      state.github.repoResult = {
+        ok: false,
+        repo,
+        readable: false,
+        writable: null,
+        message: "Read-only repository check is not available in this build yet.",
+      };
+      renderGithubAccess();
+      return;
+    }
+    state.github.checkingRepo = true;
+    renderGithubAccess();
+    try {
+      const res = await api().check_github_repo(repo);
+      state.github.repoResult = {
+        ok: Boolean(res && res.ok),
+        repo: String((res && res.repo) || repo),
+        readable: Boolean(res && res.readable),
+        writable: res && typeof res.writable === "boolean" ? res.writable : null,
+        message: String((res && res.message) || "").trim(),
+      };
+    } catch (err) {
+      state.github.repoResult = {
+        ok: false,
+        repo,
+        readable: false,
+        writable: null,
+        message: `Repository check failed: ${err}`,
+      };
+    } finally {
+      state.github.checkingRepo = false;
+    }
+    renderGithubAccess();
+    renderSummary();
+    if (state.step === 3) renderStep3();
+  }
+
+  function renderGithubAccess() {
+    const card = $("github-access-card");
+    if (!card) return;
+    const isReuse = state.mode === "reuse";
+    const mode = state.github.mode;
+    const access = effectiveGithubAccess();
+    const ghTool = state.toolsByKey.gh;
+    const gitTool = state.toolsByKey.git;
+    const ghInstalling = Boolean(ghTool && ghTool.installing);
+
+    // Radio selection & cards
+    const rGh = $("gh-mode-gh");
+    const rNone = $("gh-mode-none");
+    if (rGh) { rGh.checked = mode === "gh"; rGh.disabled = isReuse; }
+    if (rNone) { rNone.checked = mode === "none"; rNone.disabled = isReuse; }
+    const cardGh = $("gh-mode-card-gh");
+    const cardNone = $("gh-mode-card-none");
+    if (cardGh) cardGh.classList.toggle("selected", mode === "gh");
+    if (cardNone) cardNone.classList.toggle("selected", mode === "none");
+
+    // Panels
+    const ghPanel = $("gh-panel");
+    const localPanel = $("gh-local-panel");
+    if (ghPanel) ghPanel.hidden = mode !== "gh";
+    if (localPanel) localPanel.hidden = mode !== "none";
+
+    // Header status pill
+    const pill = $("gh-status-pill");
+    if (pill) {
+      if (mode === "none") {
+        pill.className = "token-pill neutral";
+        pill.textContent = "Local-only";
+      } else if (mode === "connector") {
+        pill.className = "token-pill warn";
+        pill.textContent = "⚠ Connector · Unverified";
+      } else if (state.github.checkingAccess) {
+        pill.className = "token-pill neutral";
+        pill.textContent = "Checking…";
+      } else if (ghInstalling) {
+        pill.className = "token-pill warn";
+        pill.textContent = "Installing gh…";
+      } else if (access && access.installed && access.ok) {
+        pill.className = "token-pill ok";
+        pill.textContent = access.login ? `✓ @${access.login}` : "✓ Signed in";
+      } else if (access && access.installed) {
+        pill.className = "token-pill warn";
+        pill.textContent = "Not signed in";
+      } else {
+        pill.className = "token-pill warn";
+        pill.textContent = "gh not installed";
+      }
+    }
+
+    // gh status banner
+    const banner = $("gh-access-banner");
+    if (banner) {
+      const dis = isReuse ? "disabled" : "";
+      if (state.github.checkingAccess) {
+        banner.className = "detect-banner";
+        banner.innerHTML = "Checking GitHub CLI (<code>gh</code>) installation and signed-in account…";
+      } else if (ghInstalling) {
+        banner.className = "detect-banner warn";
+        banner.innerHTML = `
+          <div><strong>Installing GitHub CLI (<code>gh</code>) in a separate window…</strong></div>
+          <div class="gh-banner-sub">Accept any Windows prompt in that window. Setup will automatically re-check when it closes.</div>
+        `;
+      } else if (!access || !access.installed) {
+        const msg = (access && access.message) || "GitHub CLI (gh) is not installed on this PC.";
+        banner.className = "detect-banner warn";
+        banner.innerHTML = `
+          <div><strong>GitHub CLI (<code>gh</code>) not found.</strong> ${esc(msg)}</div>
+          <div class="gh-banner-sub">Install <code>gh</code> via Windows Package Manager, or install manually from <code>cli.github.com</code> and press Refresh. You can also skip GitHub and work locally.</div>
+          <div class="gh-inline-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-gh-install" ${dis}>Install GitHub CLI</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-gh-skip-missing" ${dis}>Skip GitHub (Local-only)</button>
+          </div>
+        `;
+      } else if (!access.ok) {
+        const msg = access.message || "GitHub CLI is installed, but no account is signed in (or sign-in expired).";
+        banner.className = "detect-banner warn";
+        banner.innerHTML = `
+          <div><strong>GitHub CLI installed — sign in required.</strong> ${esc(msg)}</div>
+          <div class="gh-banner-sub">Sign in runs <code>gh auth login</code> in its own window. Setup checks your account automatically when you return.</div>
+          <div class="gh-inline-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-gh-signin" ${dis}>Sign in to GitHub</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-gh-skip-auth" ${dis}>Skip GitHub (Local-only)</button>
+          </div>
+        `;
+      } else {
+        const who = access.login ? `<strong>@${esc(access.login)}</strong>` : "your GitHub account";
+        const redundant = access.login && access.message && access.message.toLowerCase().includes(`@${access.login.toLowerCase()}`);
+        const extra = (access.message && !redundant) ? ` · ${esc(access.message)}` : "";
+        banner.className = "detect-banner ok";
+        banner.innerHTML = `
+          <div class="gh-banner-row">
+            <div><strong>GitHub CLI ready:</strong> signed in as ${who}${extra}</div>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-gh-signin" ${dis}>Re-sign in</button>
+          </div>
+        `;
+      }
+
+      const btnInstall = $("btn-gh-install");
+      if (btnInstall) {
+        btnInstall.addEventListener("click", async () => {
+          if (!api() || !api().install_tool) {
+            showToast("Installing tools requires the desktop app window.", true);
+            return;
+          }
+          const out = await api().install_tool("gh");
+          if (out && out.message) showToast(out.message, !out.ok);
+          await renderTools();
+          await refreshGithubAccess();
+        });
+      }
+      const btnSignin = $("btn-gh-signin");
+      if (btnSignin) {
+        btnSignin.addEventListener("click", async () => {
+          if (!api() || !api().sign_in_tool) {
+            showToast("Sign-in requires the desktop app window.", true);
+            return;
+          }
+          const out = await api().sign_in_tool("gh");
+          if (out && out.message) showToast(out.message, !out.ok);
+        });
+      }
+      const btnSkipMissing = $("btn-gh-skip-missing");
+      if (btnSkipMissing) btnSkipMissing.addEventListener("click", () => setGithubMode("none"));
+      const btnSkipAuth = $("btn-gh-skip-auth");
+      if (btnSkipAuth) btnSkipAuth.addEventListener("click", () => setGithubMode("none"));
+    }
+
+    // Missing Git notice inside gh panel
+    const gitNotice = $("gh-git-notice");
+    if (gitNotice) {
+      gitNotice.hidden = !(gitTool && !gitTool.installed && !gitTool.installing);
+    }
+
+    // Repo input & check button
+    const repoInput = $("gh-repo-input");
+    if (repoInput) {
+      if (repoInput.value !== state.github.repo) repoInput.value = state.github.repo;
+      repoInput.disabled = isReuse;
+    }
+    const btnCheckRepo = $("btn-gh-check-repo");
+    if (btnCheckRepo) {
+      btnCheckRepo.disabled = state.github.checkingRepo;
+      btnCheckRepo.textContent = state.github.checkingRepo ? "Checking…" : "Check access";
+    }
+
+    // Repo check readout
+    const repoBox = $("gh-repo-result");
+    if (repoBox) {
+      const r = state.github.repoResult;
+      if (!r) {
+        repoBox.hidden = true;
+        repoBox.innerHTML = "";
+      } else {
+        repoBox.hidden = false;
+        const readPill = r.readable
+          ? `<span class="token-pill ok">✓ Read access</span>`
+          : `<span class="token-pill err">✕ No read access</span>`;
+        let writePill = `<span class="token-pill neutral">• Write unknown</span>`;
+        if (r.writable === true) writePill = `<span class="token-pill ok">✓ Write reported</span>`;
+        else if (r.writable === false) writePill = `<span class="token-pill warn">✕ Read-only (no write)</span>`;
+
+        const healthy = r.ok && r.readable && r.writable !== false;
+        repoBox.className = "gh-repo-result " + (r.missingRepo ? "neutral" : (healthy ? "ok" : "warn"));
+        const dis = isReuse ? "disabled" : "";
+        const recovery = (!r.missingRepo && !healthy) ? `
+          <div class="gh-inline-actions" style="margin-top:8px">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-gh-repo-resignin" ${dis}>Re-sign in (gh)</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-gh-repo-use-connector" ${dis}>Try Existing Connector (Unverified)</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-gh-repo-local" ${dis}>Continue Local-only</button>
+          </div>
+        ` : "";
+        repoBox.innerHTML = r.missingRepo
+          ? `<div>${esc(r.message)}</div>`
+          : `
+            <div class="gh-repo-result-head">
+              <span class="mono-text"><strong>${esc(r.repo || state.github.repo)}</strong></span>
+              <span class="gh-repo-pills">${readPill}${writePill}</span>
+            </div>
+            ${r.message ? `<div class="gh-repo-msg">${esc(r.message)}</div>` : ""}
+            ${recovery}
+          `;
+        const bResign = $("btn-gh-repo-resignin");
+        if (bResign) {
+          bResign.addEventListener("click", async () => {
+            if (api() && api().sign_in_tool) {
+              const out = await api().sign_in_tool("gh");
+              if (out && out.message) showToast(out.message, !out.ok);
+            }
+          });
+        }
+        const bConn = $("btn-gh-repo-use-connector");
+        if (bConn) bConn.addEventListener("click", () => setGithubMode("connector"));
+        const bLoc = $("btn-gh-repo-local");
+        if (bLoc) bLoc.addEventListener("click", () => setGithubMode("none"));
+      }
+    }
+
+    // Local-only button
+    const btnEnableGh = $("btn-gh-enable-from-local");
+    if (btnEnableGh) btnEnableGh.disabled = isReuse;
+
+    // Advanced Connector drawer
+    const connInactive = $("gh-connector-inactive");
+    const connActive = $("gh-connector-active");
+    const btnUseConn = $("btn-gh-use-connector");
+    const connRepo = $("gh-connector-repo-input");
+    const btnToGh = $("btn-gh-switch-to-gh");
+    const btnToLocal = $("btn-gh-switch-to-local");
+    if (connInactive) connInactive.hidden = mode === "connector";
+    if (connActive) connActive.hidden = mode !== "connector";
+    if (btnUseConn) btnUseConn.disabled = isReuse;
+    if (connRepo) {
+      if (connRepo.value !== state.github.repo) connRepo.value = state.github.repo;
+      connRepo.disabled = isReuse;
+    }
+    if (btnToGh) btnToGh.disabled = isReuse;
+    if (btnToLocal) btnToLocal.disabled = isReuse;
+  }
+
+  // ---- Starting Repository (separate from GitHub Access; explicit open/clone/create via prepare_starting_repository) ----
+  function setStarterMode(mode) {
+    if (state.mode === "reuse") return;
+    state.starterMode = ["open", "clone", "create"].includes(mode) ? mode : "open";
+    if (state.starterMode === "clone" && !state.starterRepo && state.github.repo) {
+      state.starterRepo = state.github.repo;
+    }
+    state.starterResult = null;
+    renderStarterFolder();
+  }
+
+  function applyStarterFolder(overwriteAll, silentIfEmpty = false) {
+    if (state.mode === "reuse") return 0;
+    const path = String(state.starterFolder || "").trim();
+    if (!path) {
+      if (!silentIfEmpty) showToast("Choose or prepare a starting folder first.", true);
+      return 0;
+    }
+    const letters = configuredLetters();
+    if (!letters.length) {
+      if (!silentIfEmpty) showToast("Starter folder saved — new agents you add below will use it automatically.", false);
+      renderStarterFolder();
+      return 0;
+    }
+    let updated = 0;
+    for (const l of letters) {
+      const cfg = state.config.agents[l];
+      if (!cfg) continue;
+      if (overwriteAll || !String(cfg.cwd || "").trim()) {
+        cfg.cwd = path;
+        updated += 1;
+      }
+    }
+    if (updated > 0) {
+      state.saved = false;
+      state.validation = null;
+      showToast(`Applied folder to ${updated} agent${updated === 1 ? "" : "s"}.`, false);
+      renderStep2();
+      renderSummary();
+    } else if (!silentIfEmpty) {
+      showToast("All configured agents already have a working folder. Use 'Apply to all agents' to replace them.", false);
+    }
+    return updated;
+  }
+
+  async function runStarterRepository() {
+    if (state.mode === "reuse" || state.starterBusy) return;
+    const mode = state.starterMode;
+    const folder = String(state.starterFolder || "").trim();
+    const repo = mode === "clone" ? String(state.starterRepo || "").trim() : "";
+
+    if (!folder) {
+      state.starterResult = { ok: false, path: "", repo: "", hasCommit: null, message: "Enter or browse to a full folder path first." };
+      renderStarterFolder();
+      return;
+    }
+    if (mode === "clone" && !repo) {
+      state.starterResult = { ok: false, path: "", repo: "", hasCommit: null, message: "Enter a GitHub repository (owner/repo or URL) to clone." };
+      renderStarterFolder();
+      return;
+    }
+
+    state.starterBusy = true;
+    renderStarterFolder();
+    let res = null;
+    try {
+      if (api() && api().prepare_starting_repository) {
+        res = await api().prepare_starting_repository(mode, folder, repo);
+      } else if (mode === "create" && api() && api().prepare_folder) {
+        const out = await api().prepare_folder(folder, "workspace", true);
+        res = { ok: Boolean(out && out.ok), path: (out && out.path) || folder, repo: "", hasCommit: false, message: (out && out.message) || "" };
+      } else if (mode === "open" && api() && api().describe_folder) {
+        const info = await api().describe_folder(folder);
+        res = info && info.exists
+          ? { ok: true, path: folder, repo: "", hasCommit: null, message: info.git ? "Existing Git folder ready." : "Existing local folder ready." }
+          : { ok: false, path: "", repo: "", hasCommit: null, message: "That working folder could not be found." };
+      } else {
+        res = { ok: false, path: "", repo: "", hasCommit: null, message: "Starting repository action is not available in this build yet." };
+      }
+    } catch (err) {
+      res = { ok: false, path: "", repo: "", hasCommit: null, message: `Could not prepare repository: ${err}` };
+    } finally {
+      state.starterBusy = false;
+    }
+
+    state.starterResult = {
+      ok: Boolean(res && res.ok),
+      path: String((res && res.path) || ""),
+      repo: String((res && res.repo) || "").trim(),
+      hasCommit: res && typeof res.hasCommit === "boolean" ? res.hasCommit : null,
+      message: String((res && res.message) || "").trim(),
+    };
+
+    if (state.starterResult.message) showToast(state.starterResult.message, !state.starterResult.ok);
+
+    if (state.starterResult.ok && state.starterResult.path) {
+      state.starterFolder = state.starterResult.path;
+      if (state.starterResult.repo && !state.github.repo) {
+        state.github.repo = state.starterResult.repo;
+        syncGithubConfig();
+        renderGithubAccess();
+      }
+      applyStarterFolder(false, true);
+    }
+    renderStarterFolder();
+    renderSummary();
+  }
+
+  function renderStarterFolder() {
+    const card = $("starter-folder-card");
+    if (!card) return;
+    const isReuse = state.mode === "reuse";
+    const mode = state.starterMode;
+
+    for (const m of ["open", "clone", "create"]) {
+      const radio = $(`starter-mode-${m}`);
+      const pill = $(`starter-mode-pill-${m}`);
+      if (radio) { radio.checked = mode === m; radio.disabled = isReuse || state.starterBusy; }
+      if (pill) pill.classList.toggle("selected", mode === m);
+    }
+
+    const repoField = $("starter-repo-field");
+    const repoInput = $("starter-repo-input");
+    if (repoField) repoField.hidden = mode !== "clone";
+    if (repoInput) {
+      if (repoInput.value !== state.starterRepo) repoInput.value = state.starterRepo;
+      repoInput.disabled = isReuse || state.starterBusy;
+    }
+
+    const folderLabel = $("starter-folder-label");
+    const input = $("starter-folder-input");
+    const btnBrowse = $("btn-starter-browse");
+    const btnRun = $("btn-starter-run");
+    const btnBlank = $("btn-starter-apply-blank");
+    const btnAll = $("btn-starter-apply-all");
+    const note = $("starter-folder-note");
+    const status = $("starter-folder-status");
+    const resultBox = $("starter-repo-result");
+
+    const modeCopy = {
+      open: {
+        label: "Existing Checkout Folder",
+        placeholder: "C:\\Users\\you\\Projects\\my-repo",
+        button: state.starterBusy ? "Checking…" : "Open checkout",
+        note: "Select an existing local Git checkout. Setup detects its origin remote and fills blank agent folders.",
+      },
+      clone: {
+        label: "Destination Folder (new or empty)",
+        placeholder: "C:\\Users\\you\\Projects\\my-repo",
+        button: state.starterBusy ? "Cloning…" : "Clone repository",
+        note: "Clones with GitHub CLI (gh) into a new or empty folder only when you press Clone repository.",
+      },
+      create: {
+        label: "New Local Repository Folder (new or empty)",
+        placeholder: "C:\\Users\\you\\Projects\\new-project",
+        button: state.starterBusy ? "Creating…" : "Create repository",
+        note: "Initializes a local Git repository (main branch) without inventing a Git commit identity.",
+      },
+    }[mode];
+
+    if (folderLabel) folderLabel.textContent = modeCopy.label;
+    if (input) {
+      if (input.value !== state.starterFolder) input.value = state.starterFolder;
+      input.placeholder = modeCopy.placeholder;
+      input.disabled = isReuse || state.starterBusy;
+    }
+    if (btnBrowse) btnBrowse.disabled = isReuse || state.starterBusy;
+    if (btnRun) {
+      btnRun.disabled = isReuse || state.starterBusy;
+      btnRun.textContent = modeCopy.button;
+    }
+    const hasPath = Boolean(String(state.starterFolder || "").trim());
+    if (btnBlank) btnBlank.disabled = isReuse || state.starterBusy || !hasPath;
+    if (btnAll) btnAll.disabled = isReuse || state.starterBusy || !hasPath;
+    if (note) note.textContent = modeCopy.note;
+
+    const r = state.starterResult;
+    if (status) {
+      if (state.starterBusy) {
+        status.textContent = mode === "clone" ? "Cloning…" : "Preparing…";
+      } else if (r && r.ok) {
+        status.textContent = r.hasCommit === false ? "✓ Repo ready (no commits yet)" : "✓ Checkout ready";
+      } else if (r && !r.ok) {
+        status.textContent = "Needs attention";
+      } else {
+        status.textContent = "Optional · open, clone, or create a local repo";
+      }
+    }
+
+    if (resultBox) {
+      if (!r) {
+        resultBox.hidden = true;
+        resultBox.innerHTML = "";
+      } else {
+        resultBox.hidden = false;
+        resultBox.className = "gh-repo-result " + (r.ok ? "ok" : "warn");
+        const pills = [];
+        if (r.ok && r.repo) pills.push(`<span class="token-pill neutral">${esc(r.repo)}</span>`);
+        if (r.ok && r.hasCommit === true) pills.push(`<span class="token-pill ok">✓ Has commits</span>`);
+        if (r.ok && r.hasCommit === false) pills.push(`<span class="token-pill warn">No commits yet</span>`);
+        const unbornHint = (r.ok && r.hasCommit === false)
+          ? `<div class="gh-banner-sub">Setup stays usable with no commits yet. Add your first commit before creating linked agent worktrees.</div>`
+          : "";
+        resultBox.innerHTML = `
+          <div class="gh-repo-result-head">
+            <span class="mono-text"><strong>${esc(r.path || state.starterFolder || "Starting repository")}</strong></span>
+            ${pills.length ? `<span class="gh-repo-pills">${pills.join("")}</span>` : ""}
+          </div>
+          ${r.message ? `<div class="gh-repo-msg">${esc(r.message)}</div>` : ""}
+          ${unbornHint}
+        `;
+      }
+    }
   }
 
   function renderStep3() {
@@ -800,6 +1452,24 @@
       safetyBackup.innerHTML = "Fresh install: a new <code>agents.json</code> will be written atomically to the selected bus folder.";
     }
 
+    const safetyGh = $("safety-github-text");
+    if (safetyGh) {
+      const ghMode = state.github.mode;
+      const access = effectiveGithubAccess();
+      if (ghMode === "none") {
+        safetyGh.innerHTML = "GitHub access: <strong>Local-only</strong> (no GitHub provider saved; non-blocking).";
+      } else if (ghMode === "connector") {
+        safetyGh.innerHTML = "GitHub access: <strong>Existing connector (Unverified in Setup)</strong>. Saved as explicit preference without launching agents; switch to <code>gh</code> in Step 2 if needed.";
+      } else if (access && access.installed && access.ok) {
+        const who = access.login ? `<code>@${esc(access.login)}</code>` : "signed-in account";
+        safetyGh.innerHTML = `GitHub access: <strong>GitHub CLI (<code>gh</code>)</strong> ready as ${who}.`;
+      } else if (access && access.installed) {
+        safetyGh.innerHTML = "GitHub access: <strong>GitHub CLI (<code>gh</code>)</strong> selected, not signed in yet (non-blocking — you can save now and sign in later).";
+      } else {
+        safetyGh.innerHTML = "GitHub access: <strong>GitHub CLI (<code>gh</code>)</strong> selected, not installed yet (non-blocking — you can save now and work locally or install later).";
+      }
+    }
+
     const previewData = (val && val.normalized) || state.config;
     $("json-preview").textContent = JSON.stringify(previewData, null, 2);
     $("preview-meta").textContent = `${state.busDir ? state.busDir + "\\agents.json" : "agents.json"}`;
@@ -832,6 +1502,38 @@
       sumOwner.style.color = ownerVal ? "" : "var(--warn-gold)";
     }
 
+    const sumGithub = $("sum-github");
+    const ghMode = state.github.mode;
+    const ghAccess = effectiveGithubAccess();
+    const ghTool = state.toolsByKey.gh;
+    const ghInstalling = Boolean(ghTool && ghTool.installing);
+    if (sumGithub) {
+      if (ghMode === "none") {
+        sumGithub.textContent = "Local-only (no GitHub)";
+        sumGithub.style.color = "";
+      } else if (ghMode === "connector") {
+        const repoSuffix = state.github.repo ? ` · ${state.github.repo}` : "";
+        sumGithub.textContent = `Existing connector (Unverified)${repoSuffix}`;
+        sumGithub.style.color = "var(--warn-gold)";
+      } else if (ghInstalling) {
+        sumGithub.textContent = "GitHub CLI (installing…)";
+        sumGithub.style.color = "var(--warn-gold)";
+      } else if (ghAccess && ghAccess.installed && ghAccess.ok) {
+        const who = ghAccess.login ? `@${ghAccess.login}` : "signed in";
+        sumGithub.textContent = `GitHub CLI (${who})`;
+        sumGithub.style.color = "";
+      } else if (ghAccess && ghAccess.installed) {
+        sumGithub.textContent = "GitHub CLI (not signed in)";
+        sumGithub.style.color = "var(--warn-gold)";
+      } else if (ghAccess) {
+        sumGithub.textContent = "GitHub CLI (not installed)";
+        sumGithub.style.color = "var(--warn-gold)";
+      } else {
+        sumGithub.textContent = "GitHub CLI (recommended)";
+        sumGithub.style.color = "";
+      }
+    }
+
     const configured = configuredLetters();
     let enabled = 0;
     $("sum-agents").innerHTML = AGENT_ORDER.map((letter) => {
@@ -860,16 +1562,38 @@
     const ownerOk = state.namesLocked || Boolean((state.config.owner || "").trim() && NAME_RE.test(state.config.owner.trim()) && !RESERVED_NAMES.has(state.config.owner.trim().toLowerCase()));
     const valOk = Boolean(state.validation && state.validation.ok) && !state.inspectErrors.length;
     const valFail = Boolean((state.validation && !state.validation.ok) || state.inspectErrors.length);
+    let ghPreflight;
+    if (ghMode === "none") {
+      ghPreflight = { label: "GitHub: Local-only (optional)", st: "ok" };
+    } else if (ghMode === "connector") {
+      ghPreflight = { label: "GitHub connector: unverified in Setup", st: "warn" };
+    } else if (ghAccess && ghAccess.installed && ghAccess.ok) {
+      const who = ghAccess.login ? `@${ghAccess.login}` : "signed in";
+      const r = state.github.repoResult;
+      if (r && !r.missingRepo && r.ok && r.readable && r.writable === true) {
+        ghPreflight = { label: `GitHub CLI ready (${who}, write verified)`, st: "ok" };
+      } else if (r && !r.missingRepo && (!r.ok || !r.readable || r.writable === false)) {
+        ghPreflight = { label: `GitHub CLI (${who}; repo check needs attention)`, st: "warn" };
+      } else {
+        ghPreflight = { label: `GitHub CLI signed in (${who})`, st: "ok" };
+      }
+    } else if (ghAccess && ghAccess.installed) {
+      ghPreflight = { label: "GitHub CLI not signed in (optional)", st: "pending" };
+    } else {
+      ghPreflight = { label: "GitHub CLI not installed (optional)", st: "pending" };
+    }
+
     const items = [
       { label: state.inspectErrors.length ? "Existing config malformed" : "Bus folder selected", st: state.inspectErrors.length ? "err" : (hasDir ? "ok" : "pending") },
       { label: ownerOk ? `Display name: ${(state.config.owner || state.names.R || "Locked").trim()}` : "Your display name required", st: ownerOk ? "ok" : "pending" },
       { label: `${configured.length} configured (${enabled} enabled)`, st: enabled > 0 ? "ok" : "pending" },
+      ghPreflight,
       { label: valFail ? "Validation needs fixes" : "Config validated", st: valOk ? "ok" : (valFail ? "err" : "pending") },
       { label: state.mode === "reuse" ? "Existing config ready" : "Config saved (backup if existing)", st: (state.saved || (state.mode === "reuse" && valOk)) ? "ok" : "pending" },
     ];
     $("preflight-list").innerHTML = items.map((it) => `
       <li>
-        <span class="chk-dot ${it.st}">${it.st === "ok" ? "✓" : (it.st === "err" ? "✕" : "•")}</span>
+        <span class="chk-dot ${it.st}">${it.st === "ok" ? "✓" : (it.st === "err" ? "✕" : (it.st === "warn" ? "!" : "•"))}</span>
         <span>${esc(it.label)}</span>
       </li>
     `).join("");
@@ -962,10 +1686,12 @@
           state.mode = "blocked";
         } else if (state.hasExistingConfig && state.existingConfig) {
           state.mode = "replace";
-          state.config = mergeConfig(DEFAULT_BASE, state.existingConfig);
+          state.config = mergeConfig(DEFAULT_BASE, state.existingConfig, true);
+          hydrateGithubFromConfig(state.config);
         } else {
           state.mode = "fresh";
-          state.config = mergeConfig(DEFAULT_BASE, null);
+          state.config = mergeConfig(DEFAULT_BASE, null, false);
+          hydrateGithubFromConfig(state.config);
         }
       } catch (err) {
         state.inspectErrors = [String(err)];
@@ -1015,7 +1741,10 @@
     $("mode-reuse").addEventListener("change", () => {
       if ($("mode-reuse").checked) {
         state.mode = "reuse";
-        if (state.existingConfig) state.config = mergeConfig(DEFAULT_BASE, state.existingConfig);
+        if (state.existingConfig) {
+          state.config = mergeConfig(DEFAULT_BASE, state.existingConfig, true);
+          hydrateGithubFromConfig(state.config);
+        }
         renderStep1();
         renderStep2();
         renderSummary();
@@ -1056,8 +1785,116 @@
     $("cfg-align").addEventListener("input", (e) => { state.config.align_minutes = Math.max(1, parseInt(e.target.value, 10) || 10); state.saved = false; });
 
     $("btn-revalidate").addEventListener("click", () => runValidation());
-    $("btn-check-tools").addEventListener("click", () => renderTools());
-    window.addEventListener("focus", () => renderTools());   // back from an install window
+    $("btn-check-tools").addEventListener("click", async () => {
+      await renderTools();
+      await refreshGithubAccess();
+    });
+    window.addEventListener("focus", () => {
+      renderTools();
+      refreshGithubAccess();
+    });   // back from an install or gh auth login window
+
+    // GitHub Access card events
+    const ghModeGh = $("gh-mode-gh");
+    if (ghModeGh) ghModeGh.addEventListener("change", () => { if (ghModeGh.checked) setGithubMode("gh"); });
+    const ghModeNone = $("gh-mode-none");
+    if (ghModeNone) ghModeNone.addEventListener("change", () => { if (ghModeNone.checked) setGithubMode("none"); });
+    const btnGhRefresh = $("btn-gh-refresh");
+    if (btnGhRefresh) {
+      btnGhRefresh.addEventListener("click", async () => {
+        await renderTools();
+        await refreshGithubAccess();
+      });
+    }
+    const btnGhInstallGit = $("btn-gh-install-git");
+    if (btnGhInstallGit) {
+      btnGhInstallGit.addEventListener("click", async () => {
+        if (!api() || !api().install_tool) {
+          showToast("Installing tools requires the desktop app window.", true);
+          return;
+        }
+        const out = await api().install_tool("git");
+        if (out && out.message) showToast(out.message, !out.ok);
+        await renderTools();
+      });
+    }
+    const ghRepoInput = $("gh-repo-input");
+    if (ghRepoInput) {
+      ghRepoInput.addEventListener("input", (e) => {
+        state.github.repo = e.target.value;
+        state.github.repoResult = null;
+        syncGithubConfig();
+        state.saved = false;
+        renderSummary();
+      });
+      ghRepoInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          runGithubRepoCheck();
+        }
+      });
+    }
+    const btnGhCheckRepo = $("btn-gh-check-repo");
+    if (btnGhCheckRepo) btnGhCheckRepo.addEventListener("click", () => runGithubRepoCheck());
+    const btnGhEnableLocal = $("btn-gh-enable-from-local");
+    if (btnGhEnableLocal) btnGhEnableLocal.addEventListener("click", () => setGithubMode("gh"));
+    const btnGhUseConnector = $("btn-gh-use-connector");
+    if (btnGhUseConnector) btnGhUseConnector.addEventListener("click", () => setGithubMode("connector"));
+    const btnGhSwitchGh = $("btn-gh-switch-to-gh");
+    if (btnGhSwitchGh) btnGhSwitchGh.addEventListener("click", () => setGithubMode("gh"));
+    const btnGhSwitchLocal = $("btn-gh-switch-to-local");
+    if (btnGhSwitchLocal) btnGhSwitchLocal.addEventListener("click", () => setGithubMode("none"));
+    const ghConnRepo = $("gh-connector-repo-input");
+    if (ghConnRepo) {
+      ghConnRepo.addEventListener("input", (e) => {
+        state.github.repo = e.target.value;
+        syncGithubConfig();
+        state.saved = false;
+        renderSummary();
+      });
+    }
+
+    // Starting Repository events
+    for (const m of ["open", "clone", "create"]) {
+      const radio = $(`starter-mode-${m}`);
+      if (radio) radio.addEventListener("change", () => { if (radio.checked) setStarterMode(m); });
+    }
+    const starterRepoInput = $("starter-repo-input");
+    if (starterRepoInput) {
+      starterRepoInput.addEventListener("input", (e) => {
+        state.starterRepo = e.target.value;
+        state.starterResult = null;
+      });
+    }
+    const starterInput = $("starter-folder-input");
+    if (starterInput) {
+      starterInput.addEventListener("input", (e) => {
+        state.starterFolder = e.target.value;
+        state.starterResult = null;
+        renderStarterFolder();
+      });
+    }
+    const btnStarterBrowse = $("btn-starter-browse");
+    if (btnStarterBrowse) {
+      btnStarterBrowse.addEventListener("click", async () => {
+        if (!api() || !api().pick_folder) {
+          showToast("Folder picker requires the desktop app window.", true);
+          return;
+        }
+        const res = await api().pick_folder(state.starterFolder || state.busDir || "");
+        if (res && res.ok && res.path) {
+          state.starterFolder = res.path;
+          state.starterResult = null;
+          renderStarterFolder();
+        }
+      });
+    }
+    const btnStarterRun = $("btn-starter-run");
+    if (btnStarterRun) btnStarterRun.addEventListener("click", () => runStarterRepository());
+    const btnStarterBlank = $("btn-starter-apply-blank");
+    if (btnStarterBlank) btnStarterBlank.addEventListener("click", () => applyStarterFolder(false));
+    const btnStarterAll = $("btn-starter-apply-all");
+    if (btnStarterAll) btnStarterAll.addEventListener("click", () => applyStarterFolder(true));
     $("btn-back").addEventListener("click", () => {
       if (state.step === 3 && state.mode === "reuse") goToStep(1);
       else goToStep(state.step - 1);
@@ -1208,16 +2045,19 @@
     state.inspectErrors = Array.isArray(payload.errors) ? payload.errors : [];
     state.inspectWarnings = Array.isArray(payload.warnings) ? payload.warnings : [];
     applyInitialNames(payload);
-    const base = payload.defaults ? mergeConfig(DEFAULT_BASE, payload.defaults) : mergeConfig(DEFAULT_BASE, null);
+    const base = payload.defaults ? mergeConfig(DEFAULT_BASE, payload.defaults, false) : mergeConfig(DEFAULT_BASE, null, false);
     if (state.inspectErrors.length) {
       state.mode = "blocked";
       state.config = base;
+      hydrateGithubFromConfig(state.config);
     } else if (state.hasExistingConfig && state.existingConfig) {
       state.mode = payload.mode || "replace";
-      state.config = mergeConfig(base, state.existingConfig);
+      state.config = mergeConfig(base, state.existingConfig, true);
+      hydrateGithubFromConfig(state.config);
     } else {
       state.mode = "fresh";
       state.config = base;
+      hydrateGithubFromConfig(state.config);
     }
     if (payload.validation) state.validation = payload.validation;
     if (payload.saved) {
@@ -1237,6 +2077,7 @@
         const init = await api().get_initial_state();
         await hydrateFromPayload(init || {});
         await renderTools();
+        await refreshGithubAccess();
       } catch (err) {
         showToast(`Failed to initialize setup: ${err}`, true);
         await hydrateFromPayload({});
