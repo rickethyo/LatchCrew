@@ -173,7 +173,7 @@ class BusBridge:
         if not self._dispatcher_on():
             return {x: False for x in AGENTS}
         states = {x: False for x in AGENTS}
-        log = self._bus.rd(os.path.join(self._bus.D["state"], "dispatch.log")).splitlines()
+        log = self._bus.rd(self._log("dispatch.log")).splitlines()
         for line in log:
             msg = line[21:]
             if msg.startswith("dispatcher up"):
@@ -402,8 +402,11 @@ class BusBridge:
                 })
         return out
 
+    def _log(self, name: str) -> str:
+        return self._bus.log_file(name, create=False)
+
     def _parse_run_lines(self, letter: str, limit: int = 120) -> list[dict]:
-        p = os.path.join(self._bus.D["state"], f"{letter}.run.log")
+        p = self._log(f"{letter}.run.log")
         if not os.path.exists(p):
             return []
         try:
@@ -800,7 +803,7 @@ class BusBridge:
             if kind == "agent":
                 name = self._bus.NAMES.get(val, val)
                 dlines = [
-                    l for l in self._bus.rd(os.path.join(self._bus.D["state"], "dispatch.log")).splitlines()
+                    l for l in self._bus.rd(self._log("dispatch.log")).splitlines()
                     if name in l
                 ][-20:]
                 return {

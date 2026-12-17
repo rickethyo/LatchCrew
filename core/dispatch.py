@@ -13,7 +13,7 @@ TRIGGER = ("ask", "handoff", "approve")   # fyi, mini (mini handoff) and done ne
 def log(msg):
     line = f"{bus.now()} {msg}"
     print(line, flush=True)
-    with open(os.path.join(bus.D["state"], "dispatch.log"), "a", encoding="utf-8") as f: f.write(line + "\n")
+    with open(bus.log_file("dispatch.log"), "a", encoding="utf-8") as f: f.write(line + "\n")
 
 def pending_for(letter, msgs):
     """Open asks this agent hasn't closed or replied to (read or not), plus unread handoffs/approvals."""
@@ -93,7 +93,7 @@ def launch(letter, ids, acfg, also=(), why="", project=""):
         raise Switched()
     cmd = [c.replace("{prompt}", prompt_for(letter, ids, acfg, also)) for c in acfg["cmd"]]
     exe = shutil.which(cmd[0]) or cmd[0]
-    path = os.path.join(bus.D["state"], f"{letter}.run.log")
+    path = bus.log_file(f"{letter}.run.log")
     start = os.path.getsize(path) if os.path.exists(path) else 0
     out = open(path, "a", encoding="utf-8")
     out.write(f"\n===== {bus.now()} start for {', '.join(ids)} =====\n"); out.flush()
@@ -111,7 +111,7 @@ LAST_PAUSE = {}   # letter -> kind of its latest run's failure, so a limit that 
 
 def after_run(letter, start, code):
     """Look at what a finished run printed; pause the agent if its provider refused it. True if paused."""
-    with open(os.path.join(bus.D["state"], f"{letter}.run.log"), "rb") as f:
+    with open(bus.log_file(f"{letter}.run.log", create=False), "rb") as f:
         f.seek(start); text = f.read().decode("utf-8", "replace")
     hit = limits.find(text, code)
     if not hit: LAST_PAUSE.pop(letter, None); return False

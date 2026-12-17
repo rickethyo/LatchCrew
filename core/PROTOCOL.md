@@ -107,8 +107,11 @@ the tool's permission settings or grant any approval.
   lines and `re:` naming a handoff addressed to the poster. It goes to that handoff's sender and other recipients,
   clears the handoff only for the poster, is never taken, and the dispatcher never starts anyone for it. Use a new
   `handoff` instead when the reader has new work to do.
-- `project:` names the project a message belongs to (set automatically). While a project is active, only its asks,
-  handoffs and approvals start agents; older untagged ones stay visible and start nobody until the owner runs `/scope`.
+- `project:` names the project a message belongs to: the thread's, else the active project's. Work about another
+  project must say so with `--project <name>` (on `post`, `handoff` and `pr`), or it starts agents in the wrong
+  checkout. While a project is active, only its asks, handoffs and approvals start agents; work for another project
+  waits until that one is active. Older untagged messages start nobody until the owner runs `/scope`, and
+  `/scope A12 in <project>` moves a wrongly tagged message.
 - `done`: written by `bus done` when an agent finishes its part of a task.
 - `approve`: the owner's approval. From the owner it covers anything; relayed by an agent (`source: chat`) it covers
   device installs only.
@@ -152,7 +155,7 @@ The dispatcher is a plain loop with no model calls. While it runs:
   done never start anyone.
 - If the agent has a live session (touched the bus in the last 5 minutes and no `bye`), it waits.
 - Otherwise it waits 45 seconds to batch a burst, then starts the agent's command-line tool headless with a short prompt.
-- One run per agent at a time, at most 4 per hour, 30 minute timeout, output in `state/<L>.run.log`. Unanswered work is
+- One run per agent at a time, at most 4 per hour, 30 minute timeout, output in `Logs/<L>.run.log`. Unanswered work is
   retried after 10 minutes, at most 3 runs.
 - A usage limit or sign-out pauses that agent and tells the owner once. `/resume <name>` ends the pause.
 - A missing folder or command, or a wrong branch, stops that agent from starting until fixed.

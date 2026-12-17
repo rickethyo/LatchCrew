@@ -6,6 +6,17 @@ from datetime import datetime, timezone, timedelta
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 D = {k: os.path.join(ROOT, k) for k in ("msgs", "claims", "state", "tasks")}
+D["logs"] = os.path.join(ROOT, "Logs")   # every log file, named so people can find it; older buses kept them in state
+
+def log_file(name, create=True):
+    """Path of a log in Logs. Writers (create=True) make the folder and move a pre-8.8 copy over from state once;
+    readers (create=False) never touch the disk."""
+    new, old = os.path.join(D["logs"], name), os.path.join(D["state"], name)
+    if create:
+        os.makedirs(D["logs"], exist_ok=True)
+        if os.path.exists(old) and not os.path.exists(new):
+            with contextlib.suppress(OSError): os.replace(old, new)
+    return new
 sys.path.append(ROOT)
 import party_names
 NAMES = party_names.load(ROOT)
@@ -85,7 +96,48 @@ def active_project():
         return p if isinstance(p, dict) and p.get("id") else None
     except (OSError, ValueError, AttributeError): return None
 
-SCOPES = os.path.join(ROOT, "state", "project-scopes.json")   # message id -> project, for messages posted untagged
+SCOPES = os.path.join(ROOT, "state", "project-scopes.json")   # message id -> project, set with /scope (wins over the tag)
+PROJECTS = os.path.join(ROOT, "projects.json")                 # the project list the Project chip keeps
+
+def known_projects():
+    """[{id, name, path}] from the project list, plus the active project if the list lacks it."""
+    try:
+        with open(PROJECTS, encoding="utf-8-sig") as f: data = json.load(f)
+        found = [p for p in data.get("projects", []) if isinstance(p, dict) and p.get("id")]
+    except (OSError, ValueError, AttributeError): found = []
+    cur = active_project()
+    if cur and not any(p["id"] == cur["id"] for p in found): found.append(cur)
+    return found
+
+def find_project(name):
+    """A project by id, name or folder name (case-insensitive); exits with the known names when none or several match."""
+    want = str(name or "").strip()
+    if not want: sys.exit("--project needs a project name")
+    found = known_projects()
+    by_id = [p for p in found if p["id"] == want]
+    if by_id: return by_id[0]
+    low = want.lower()
+    hits = [p for p in found if str(p.get("name", "")).lower() == low] or \
+           [p for p in found if ntpath.basename(str(p.get("path", "")).rstrip("\\/")).lower() == low]
+    if len(hits) == 1: return hits[0]
+    names = ", ".join(sorted({str(p.get("name") or p["id"]) for p in found})) or "none yet (add one with the Project chip)"
+    if hits: sys.exit(f"{want!r} matches several projects; give its id instead: " + ", ".join(p["id"] for p in hits))
+    sys.exit(f"no project called {want!r}. Known projects: {names}")
+
+def project_label(pid):
+    p = next((p for p in known_projects() if p["id"] == pid), None)
+    return str((p or {}).get("name") or pid)
+
+def resolve_project(name):
+    """The id for a --project value, with a note when it isn't the active project (its work waits until it is)."""
+    if not name: return None
+    p = find_project(name)
+    cur = active_project()
+    if not cur or cur["id"] != p["id"]:
+        print(f"note: tagged for {p.get('name') or p['id']}, which isn't the active project"
+              + (f" ({cur.get('name') or cur['id']})" if cur else "")
+              + "; it wakes nobody until that project is active", file=sys.stderr)
+    return p["id"]
 
 def project_of(m):
     """The project a message belongs to; "" for messages from before projects existed that nobody has scoped."""
@@ -300,7 +352,7 @@ def load():
     try: scoped = json.loads(rd(SCOPES) or "{}")
     except ValueError: scoped = {}
     for m in out:
-        if not m.fields.get("project") and scoped.get(m.id): m.fields["project"] = scoped[m.id]
+        if scoped.get(m.id): m.fields["project"] = scoped[m.id]   # /scope can also move a mis-tagged message
     out.sort(key=lambda m: (m.t, m.mtime, m.id))
     return out
 
@@ -359,7 +411,7 @@ def history(i, msgs):
 def log_lines(ids, limit=12):
     """Dispatcher and align lines that name any of ids."""
     pat = re.compile(r"\b(" + "|".join(map(re.escape, ids)) + r")\b") if ids else None
-    out = [l for l in rd(os.path.join(D["state"], "dispatch.log")).splitlines() if pat and pat.search(l)]
+    out = [l for l in rd(log_file("dispatch.log", create=False)).splitlines() if pat and pat.search(l)]
     return out[-limit:]
 
 def needs(m, msgs):
@@ -664,9 +716,10 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
             sys.exit(f"an approval names exactly one agent: /approve @{NAMES['S'].lower()} install build 12 on my phone")
     if attach is None: attach, _pending.paths = getattr(_pending, "paths", []), []
     staged = stage_attachments(attach) if attach else None
-    extra = dict(extra or {})
+    extra = {k: v for k, v in (extra or {}).items() if k != "project" or v}
     if not extra.get("project"):
-        # Scope the message: the poster's pinned run, else the thread it answers, else the active project.
+        # Scope the message: an explicit --project (set by the caller) wins; else the poster's pinned run, else the
+        # thread it answers, else the active project.
         parent = next((m for m in msgs if m.id in ids_in(re_ or "")), None) if re_ else None
         pinned = env("PROJECT") if agent else ""
         current = active_project()
@@ -1020,10 +1073,11 @@ def c_post(a):
     items = [(k, p) for k, v in (a.items or []) for p in pieces(v)]
     if not items: sys.exit("give at least one of --ask, --fyi, --done, --handoff, --mini, --approve")
     if x in "ASG" and any(k == "approve" for k, _ in items): sys.exit(f"only {OWNER} can post approve (an approval from chat: approve-from-chat)")
-    body, ids = body_of(a), []
+    body, ids, project = body_of(a), [], resolve_project(a.project)
     for n, (kind, text) in enumerate(items):
         mid = post(x, a.to, kind, text, a.topic, a.re, a.closes if n == 0 else None, body if n == 0 else "",
-                   {"approved-by": a.approved_by if n == 0 else None, "action": a.action, "target": a.target, "task": a.task}, a.force,
+                   {"approved-by": a.approved_by if n == 0 else None, "action": a.action, "target": a.target, "task": a.task,
+                    "project": project}, a.force,
                    attach=(a.attach or []) if n == 0 else [])
         if mid: ids.append(mid)
     report_unread(x)
@@ -1031,7 +1085,7 @@ def c_post(a):
 def c_handoff(a):
     x = identify(L(a.sender), a.as_)
     post(x, a.to, "handoff", a.summary, a.topic, a.re, None, body_of(a),
-         {"branch": a.branch, "commit": a.commit, "tests": a.tests}, a.force)
+         {"branch": a.branch, "commit": a.commit, "tests": a.tests, "project": resolve_project(a.project)}, a.force)
     report_unread(x)
 
 def c_mini(a):
@@ -1047,7 +1101,7 @@ def c_pr(a):
     """One-line PR note: 'PR #N ready/failed/merged' (+ optional short note)."""
     x = identify(L(a.sender), a.as_)
     line = f"PR #{a.number.lstrip('#')} {a.state}" + (f": {a.note}" if a.note else "")
-    post(x, a.to, "fyi", line, a.topic, a.re, a.closes, body_of(a), force=True)
+    post(x, a.to, "fyi", line, a.topic, a.re, a.closes, body_of(a), {"project": resolve_project(a.project)}, force=True)
     report_unread(x)
 
 def c_status(a):
@@ -1313,7 +1367,7 @@ HELP = """Type to post as __R__. Chain commands: a ; b runs both, a && b stops a
   /checklist slug A,S title  new checklist (done when every listed agent runs done); /checklists [all]
   /close A8 S9  /ack <warning text> (/ack lists, /unack n)  /open  /claims  /who  /topic X (filter, /topic off)  /mute S  /unmute S
   /sync                      fetch and fast-forward all repos (own window; once a minute at most)
-  /scope [A12 S7]            give older messages to the active project (they start nobody until scoped)
+  /scope [A12 S7] [in X]     give messages to the active project, or to project X (also fixes a wrong tag)
   /full (show bodies)  /show A3  /help  /quit"""
 for _tag, _name in (("__R__", OWNER), ("__S__", NAMES["S"]), ("__a__", NAMES["A"].lower()), ("__s__", NAMES["S"].lower()),
                     ("__g__", NAMES["G"].lower())):
@@ -1340,13 +1394,13 @@ def split_chain(line):
 
 def console_log(cmd, result):
     try:
-        with open(os.path.join(D["state"], "console.log"), "a", encoding="utf-8") as f:
+        with open(log_file("console.log"), "a", encoding="utf-8") as f:
             f.write(f"{now()} | {cmd} | {' '.join(str(result).split())[:400]}\n")
     except OSError: pass
 
 def run_line(line, st, out=print):
     """Run one console line, which may chain commands with ; and &&. Every command and its result goes to
-    state/console.log. Returns True if the last command that ran succeeded. Raises SystemExit('quit')."""
+    Logs/console.log. Returns True if the last command that ran succeeded. Raises SystemExit('quit')."""
     cmds, seps = split_chain(line); last_ok = True
     for i, cmd in enumerate(cmds):
         cmd = cmd.strip()
@@ -1476,17 +1530,21 @@ def console_cmd(line, st):
         post("R", to, "approve", txt, re_=ans, closes=ans)
         if ans: print(f"(answers and closes {ans})")
     elif cmd == "/scope":
-        p = active_project()
-        ids = ids_in(rest)
-        if not p: sys.exit("no project is active; pick one with the Project chip first")
+        ids_part, _, named = rest.partition(" in ")
+        if not named and rest.lower().startswith("in "): ids_part, named = "", rest[3:]
+        p = find_project(named) if named.strip() else active_project()
+        ids = ids_in(ids_part)
+        if not p: sys.exit("no project is active; pick one with the Project chip first, or /scope A12 in <project>")
+        name = p.get("name") or p["id"]
         if not ids:
             old = [m.id for m in open_asks(load()) + [m for m in load() if m.kind in ("handoff", "approve")] if not project_of(m)]
-            print(f"unscoped work (starts nobody until scoped): {', '.join(dict.fromkeys(old)) or 'none'}. /scope A12 S7 gives it to {p.get('name', p['id'])}")
+            print(f"unscoped work (starts nobody until scoped): {', '.join(dict.fromkeys(old)) or 'none'}. /scope A12 S7 gives it "
+                  f"to {name}; /scope A12 in <project> moves a message to another project")
         else:
             known = {m.id for m in load()}
             bad = [i for i in ids if i not in known]
             if bad: sys.exit(f"no such message: {', '.join(bad)}")
-            scope(ids, p["id"]); print(f"{', '.join(ids)} now belong to {p.get('name', p['id'])}")
+            scope(ids, p["id"]); print(f"{', '.join(ids)} now belong to {name}")
     elif cmd == "/ack":
         p = os.path.join(D["state"], "doctor.ack")
         if not rest:
@@ -1552,9 +1610,11 @@ def main():
     q.add_argument("--action", choices=ACTIONS, default="merge")
     q.add_argument("--attach", action="append", metavar="FILE", help="attach a file (repeatable; images, audio, video, documents; 10 MB each, 5 per message)")
     q.add_argument("--force", action="store_true", help="post an FYI the no-content rule would refuse")
+    q.add_argument("--project", metavar="NAME", help="the project this is about (name or id; default: the thread's, else the active one)")
     q = sp("handoff", c_handoff, "sender", "to", "summary")
     for k in ("branch", "commit", "tests", "re", "body", "body-file"): q.add_argument(f"--{k}")
     q.add_argument("--topic", default="-"); q.add_argument("--force", action="store_true")
+    q.add_argument("--project", metavar="NAME", help="the project this is about (name or id; default: the thread's, else the active one)")
     q = sp("mini", c_mini, "sender", "handoff", "summary")
     for k in ("branch", "commit", "tests", "body", "body-file"): q.add_argument(f"--{k}")
     q.add_argument("--topic", default="-"); q.add_argument("--force", action="store_true")
@@ -1562,6 +1622,7 @@ def main():
     q.add_argument("note", nargs="?", default="")
     for k in ("re", "closes", "body", "body-file"): q.add_argument(f"--{k}")
     q.add_argument("--topic", default="-")
+    q.add_argument("--project", metavar="NAME", help="the project this is about (name or id; default: the thread's, else the active one)")
     sp("status", c_status, "who", "text")
     for name in ("checklist", "task"): sp(name, c_task, "by", "slug", "who", "title")
     q = sp("done", c_done, "who", "slug"); q.add_argument("note", nargs="?", default="")

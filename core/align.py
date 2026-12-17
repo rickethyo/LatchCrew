@@ -20,14 +20,13 @@ def git(cwd, *a): return run(["git", *a], cwd)
 def log(msg):
     line = f"{bus.now()} {msg}"
     print(line, flush=True)
-    os.makedirs(bus.D["state"], exist_ok=True)
-    with open(os.path.join(bus.D["state"], "dispatch.log"), "a", encoding="utf-8") as f: f.write(line + "\n")
+    with open(bus.log_file("dispatch.log"), "a", encoding="utf-8") as f: f.write(line + "\n")
 
 def headless_running():
     """Letters whose headless run is in progress, according to the dispatcher's log."""
     import dispatch
     pids = {}
-    for l in bus.rd(os.path.join(bus.D["state"], "dispatch.log")).splitlines():
+    for l in bus.rd(bus.log_file("dispatch.log", create=False)).splitlines():
         for x, name in bus.NAMES.items():
             m = re.match(rf"started {name} \(pid (\d+)\)", l[21:])
             if m: pids[x] = int(m.group(1))

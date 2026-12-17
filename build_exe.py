@@ -70,7 +70,7 @@ def benchmark(payload,bus_dir,samples=3):
             proc=subprocess.Popen([str(payload/data['entry']),'--readonly','--bus-dir',str(bus_dir),'--startup-report',str(report),'--smoke-launch'],cwd=tmp)
             try:
                 proc.wait(timeout=45)
-                if proc.returncode or not report.exists(): raise RuntimeError('startup probe failed; close an existing readonly preview and inspect desktop.log')
+                if proc.returncode or not report.exists(): raise RuntimeError('startup probe failed; close an existing readonly preview and inspect Logs\\desktop.log')
                 loaded=json.loads(report.read_text());results.append({'process_to_window_loaded_seconds':loaded['loaded_clock']-began,'process_to_exit_seconds':time.perf_counter()-began,**loaded})
             finally:
                 if proc.poll() is None: proc.kill();proc.wait()
