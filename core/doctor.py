@@ -121,13 +121,16 @@ def message_problems():
     """Cooperative provenance check, not a security boundary against filesystem writers."""
     problems = []
     if not os.path.isdir(bus.D["msgs"]): return problems
+    bus.refresh_names()
+    owners = bus.party_names.prefix_owners(bus.ROOT, bus.D["msgs"])
+    aliases = bus.party_names.aliases(bus.ROOT, bus.NAMES)
     for name in os.listdir(bus.D["msgs"]):
         if not name.endswith(".md"): continue
         lines = bus.rd(os.path.join(bus.D["msgs"], name)).splitlines()
         m = bus.HEADER.match(lines[0]) if lines else None
         if not m: problems.append(f"message {name}: bad header"); continue
         mid, sender = m.group(1), m.group(2).strip()
-        expected = bus.NAMES.get(name[:1])
-        if mid != name[:-3] or sender != expected:
+        expected = owners.get(name[:1])
+        if mid != name[:-3] or expected is None or aliases.get(sender.casefold()) != expected:
             problems.append(f"message {name}: header sender/id mismatch ({sender}, {mid}); possible forgery")
     return problems

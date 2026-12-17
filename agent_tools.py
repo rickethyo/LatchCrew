@@ -77,6 +77,9 @@ def refresh_path():
     """Add PATH entries written since this process started, so a fresh install is found without a restart."""
     if sys.platform != "win32": return
     _insert(_registry_path())
+    if not shutil.which("gh"):
+        gh = _github_cli_folder()
+        if gh: _insert([str(gh)])
     if not installed("python"):
         for folder in _registered_pythons()[:1]: _insert([folder, str(Path(folder) / "Scripts")])
 
@@ -87,8 +90,21 @@ def _placeholder(found):
     except OSError: return True
 
 
+def _github_cli_folder():
+    root = os.environ.get("ProgramFiles")
+    if sys.platform == "win32" and root:
+        folder = Path(root) / "GitHub CLI"
+        if (folder / "gh.exe").is_file():
+            return folder
+    return None
+
+
+def executable(key):
+    return shutil.which(key)
+
+
 def installed(key):
-    found = shutil.which(key)
+    found = executable(key)
     if not found: return False
     # Windows ships a "python" placeholder that only opens the Store.
     return not (key == "python" and _placeholder(found))
@@ -107,6 +123,10 @@ def _job_state(key):
     if code == 0:
         return None, {"ok": False, "message": f"winget finished, but LatchCrew can't find {label}. Press Check again; "
                                                "if it still shows Not installed, close setup and open it again."}
+    if code & 0xFFFFFFFF in (1602, 0x800704C7):
+        return None, {"ok": False, "message": f"The {label} install was cancelled. Retry when you're ready."}
+    if code & 0xFFFFFFFF in (5, 0x80070005, 0x800702E4):
+        return None, {"ok": False, "message": f"Windows blocked the {label} install. Accept the administrator prompt or ask your administrator."}
     return None, {"ok": False, "message": f"{label} did not install (winget error 0x{code & 0xFFFFFFFF:08X}). "
                                           "Press Install to try again; accept the terms and any Windows permission prompt."}
 

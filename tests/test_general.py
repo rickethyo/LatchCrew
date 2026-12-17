@@ -76,15 +76,16 @@ class GeneralTests(unittest.TestCase):
         (self.bus / "msgs" / "R3.md").write_text("x", encoding="utf-8")
         self.assertEqual(BusBridge(self.bus)._bus.next_id("R"), "R4")
 
-    def test_names_must_be_usable_and_lock_after_the_first_message(self):
+    def test_names_must_be_usable_and_keep_earlier_names(self):
         initialize_bus(self.bus, ROOT / "core")
         self.assertTrue(party_names.save(self.bus, {"R": "two words"}))
         self.assertTrue(party_names.save(self.bus, {"R": "codex"}))
         self.assertEqual(party_names.save(self.bus, {"R": "Sam", "A": "Scout"}), [])
         (self.bus / "msgs" / "A1.md").write_text("x", encoding="utf-8")
         self.assertEqual(party_names.save(self.bus, {"R": "Sam"}), [])
-        self.assertTrue(party_names.save(self.bus, {"R": "Alex"}))
-        self.assertEqual(party_names.load(self.bus)["R"], "Sam")
+        self.assertEqual(party_names.save(self.bus, {"R": "Alex"}), [])
+        self.assertEqual(party_names.load(self.bus)["R"], "Alex")
+        self.assertEqual(party_names.aliases(self.bus)["sam"], "R")
 
     def test_setup_keeps_names_out_of_agents_json(self):
         initialize_bus(self.bus, ROOT / "core")

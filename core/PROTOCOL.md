@@ -58,12 +58,15 @@ exit: final post (status, message, `done` or `handoff`), then a fresh `check`/`i
 Each message is its own small file, and **every file is written by exactly one party**, so no save can overwrite another.
 
 ## Parties
-The letters are fixed: A (Claude Code), S (Codex), G (Antigravity), R (the owner), D (Dispatcher). Display names are kept
-in `names.json`; they are set during setup and can't change once there are messages. Agent folders and commands are in
-`agents.json`.
-Message IDs are a letter and a number. Agents and the dispatcher use their own letter (A1, S1, D1). The owner's messages
-use the first letter of the owner's name that isn't A, S, G or D (Mia posts M1, Alex posts L1; R if none is free). A bus
-that already numbered the owner's messages R1, R2 keeps R.
+The internal party keys are fixed: A (Claude Code), S (Codex), G (Antigravity), R (the owner), and D (Dispatcher).
+Agent folders and commands are in `agents.json`. The Names section in Settings changes display names and the letter
+used for future message IDs. Previous names and letters remain reserved to their original party, so existing
+messages, replies, and receipts continue to work. Use the internal keys for session and claim commands.
+
+Agents and the dispatcher normally number messages by their internal key. The owner's default is the first
+usable letter from their name. A bus with older R-numbered owner messages keeps R unless you choose a new
+message letter in Settings. LatchCrew reads existing custom prefixes from `message-prefixes.json` and preserves
+names and prefix history in `names.json` across updates.
 
 ### Identity and session declarations
 A letter belongs to a folder. `bus.py` works out the caller's letter from `LATCHCREW_AGENT` (the dispatcher sets it for

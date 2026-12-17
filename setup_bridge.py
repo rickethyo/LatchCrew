@@ -11,6 +11,8 @@ import agent_models
 import agent_permissions
 import agent_setup
 import agent_tools
+import github_access
+import starter_repository
 import party_names
 from app_version import VERSION
 from core import updater as release_updater
@@ -58,6 +60,9 @@ class SetupBridge:
         if not isinstance(data, dict): return data
         result = copy.deepcopy(self._configs.get(str(Path(bus_dir).resolve()), {}))
         result.update(data)
+        # Setup sends a full form. Omitting github is the explicit local-only choice.
+        if "github" not in data:
+            result.pop("github", None)
         # Removed agent IDs remain removed; retained agents keep unedited advanced keys.
         if isinstance(data.get("agents"), dict):
             previous = self._configs.get(str(Path(bus_dir).resolve()), {}).get("agents", {})
@@ -76,6 +81,15 @@ class SetupBridge:
     # ---- programs, folders and permissions ----
     def get_tools(self):
         return {"ok": True, "tools": agent_tools.status()}
+
+    def get_github_access(self):
+        return github_access.access()
+
+    def check_github_repo(self, repo):
+        return github_access.check(repo)
+
+    def prepare_starting_repository(self, mode, folder, repo=""):
+        return starter_repository.prepare(mode, folder, repo)
 
     def install_tool(self, key):
         return agent_tools.install(key)

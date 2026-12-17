@@ -91,7 +91,13 @@ def launch(letter, ids, acfg, also=(), why="", project=""):
             or not set(ids) <= {m.id for m in pending_for(letter, bus.load())}):
         bus.release_session(letter, run_id)
         raise Switched()
-    cmd = [c.replace("{prompt}", prompt_for(letter, ids, acfg, also)) for c in acfg["cmd"]]
+    prompt = prompt_for(letter, ids, acfg, also)
+    github = fresh.get("github", {})
+    if isinstance(github, dict) and github.get("method") == "connector":
+        prompt += " For GitHub operations, prefer the configured GitHub connector. Report access failures before switching tools."
+    else:
+        prompt += " For GitHub operations, use the signed-in GitHub CLI (gh). Report access failures before switching tools."
+    cmd = [c.replace("{prompt}", prompt) for c in acfg["cmd"]]
     exe = shutil.which(cmd[0]) or cmd[0]
     path = bus.log_file(f"{letter}.run.log")
     start = os.path.getsize(path) if os.path.exists(path) else 0

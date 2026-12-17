@@ -1039,9 +1039,7 @@ class BusBridge:
         if not result["ok"]:
             result["output"] = "Not saved: " + "; ".join(result["problems"])
         elif "names" in result.get("saved", []):
-            # bus.NAMES is read once at import; names can only change before the first message, so updating it is safe
-            import party_names
-            self._bus.NAMES.update(party_names.load(self._bus_dir))
+            self._bus.refresh_names()
         return result
 
     # ---- What's new (once after an update, and from Settings > About) ----

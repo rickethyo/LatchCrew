@@ -68,7 +68,8 @@ def read(bus_dir):
                     "min": lo, "max": hi, "help": note} for k, label, unit, default, lo, hi, note in TIMING],
         "agents": agents,
         "names": {letter: names[letter] for letter in party_names.EDITABLE},
-        "namesLocked": party_names.has_messages(root),
+        "namesLocked": False,
+        "prefixes": party_names.prefixes(root),
         "nameRule": party_names.RULE,
         "sync": {"script": (root / "sync.cmd").is_file()},
     }
@@ -94,6 +95,8 @@ def problems(changes):
                 out.append(f"agent {letter}: {row[1].lower()} must be a number from {row[3]} to {row[4]}")
     names = changes.get("names")
     if names is not None and not isinstance(names, dict): out.append("names must be an object")
+    prefixes = changes.get("prefixes")
+    if prefixes is not None and not isinstance(prefixes, dict): out.append("prefixes must be an object")
     return out
 
 
@@ -110,18 +113,17 @@ def save(bus_dir, changes, expected_sha256=None):
     names = {k: v for k, v in (changes.get("names") or {}).items() if k in party_names.EDITABLE and isinstance(v, str)}
     current_names = party_names.load(root)
     names = {k: v.strip() for k, v in names.items() if v.strip() != current_names.get(k)}
-    if names:   # check names before writing anything, so a refused name never leaves half the change saved
-        bad = party_names.problems({**current_names, **names})
-        if not bad and party_names.has_messages(root):
-            bad = ["names can't change after the first message: earlier messages are filed under the old names"]
+    prefixes = changes.get("prefixes") or {}
+    if names or prefixes:
+        bad = party_names.label_problems(root, names, prefixes)
         if bad: return {"ok": False, "problems": bad}
 
     state = agent_setup.read_config(root)
     if not state["exists"]:
         if changes.get("timing") or changes.get("agents"):
             return {"ok": False, "problems": ["no agents are set up yet; run Setup first"]}
-        if names:
-            bad = party_names.save(root, names)
+        if names or prefixes:
+            bad = party_names.save(root, names, prefixes)
             if bad: return {"ok": False, "problems": bad}
             saved.append("names")
         return {"ok": True, "saved": saved, "output": _summary(saved)}
@@ -146,8 +148,8 @@ def save(bus_dir, changes, expected_sha256=None):
         result = agent_setup.save_config(root, cfg, True, state["sha256"])
         if not result["ok"]: return {"ok": False, "problems": result["problems"], "saved": saved}
         saved.append("agents.json")
-    if names:
-        bad = party_names.save(root, names)
+    if names or prefixes:
+        bad = party_names.save(root, names, prefixes)
         if bad: return {"ok": False, "problems": bad, "saved": saved}
         saved.append("names")
     return {"ok": True, "saved": saved, "output": _summary(saved)}
