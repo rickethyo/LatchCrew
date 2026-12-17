@@ -263,7 +263,7 @@ def main():
             first_seen.setdefault(letter, time.time())
             if time.time() - first_seen[letter] < debounce: continue   # batch a burst into one run
             recent = [t for t in starts.get(letter, []) if time.time() - t < 3600]
-            if len(recent) >= acfg.get("max_runs_per_hour", 4):
+            if len(recent) >= acfg.get("max_runs_per_hour", 12):
                 if recent[-1] != starts.get(f"{letter}-warned"):
                     log(f"{bus.NAMES[letter]} hourly run limit reached; waiting"); starts[f"{letter}-warned"] = recent[-1]
                 continue

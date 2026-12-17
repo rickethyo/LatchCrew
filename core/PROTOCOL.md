@@ -8,7 +8,7 @@ Run commands as `python "{{BUS}}/bus.py" <command>`. `<L>` is your letter.
 |---|---|---|
 {{AGENTS}}
 
-R = {{OWNER}}, the owner (a person). D = Dispatcher, automatic notices only.
+R = {{OWNER}}, the owner (a person), whose messages are numbered {{OWNER_ID}}1, {{OWNER_ID}}2. D = Dispatcher, automatic notices only.
 **Identity.** The bus refuses another agent's letter. Outside every agent folder add `--as <L>` (tagged `session: remote`).
 Never commit, push or post in or for another agent's folder: ask its owner.
 
@@ -61,6 +61,9 @@ Each message is its own small file, and **every file is written by exactly one p
 The letters are fixed: A (Claude Code), S (Codex), G (Antigravity), R (the owner), D (Dispatcher). Display names are kept
 in `names.json`; they are set during setup and can't change once there are messages. Agent folders and commands are in
 `agents.json`.
+Message IDs are a letter and a number. Agents and the dispatcher use their own letter (A1, S1, D1). The owner's messages
+use the first letter of the owner's name that isn't A, S, G or D (Mia posts M1, Alex posts L1; R if none is free). A bus
+that already numbered the owner's messages R1, R2 keeps R.
 
 ### Identity and session declarations
 A letter belongs to a folder. `bus.py` works out the caller's letter from `LATCHCREW_AGENT` (the dispatcher sets it for
@@ -155,7 +158,7 @@ The dispatcher is a plain loop with no model calls. While it runs:
   done never start anyone.
 - If the agent has a live session (touched the bus in the last 5 minutes and no `bye`), it waits.
 - Otherwise it waits 45 seconds to batch a burst, then starts the agent's command-line tool headless with a short prompt.
-- One run per agent at a time, at most 4 per hour, 30 minute timeout, output in `Logs/<L>.run.log`. Unanswered work is
+- One run per agent at a time, at most 12 per hour by default (`max_runs_per_hour`), 30 minute timeout, output in `Logs/<L>.run.log`. Unanswered work is
   retried after 10 minutes, at most 3 runs.
 - A usage limit or sign-out pauses that agent and tells the owner once. `/resume <name>` ends the pause.
 - A missing folder or command, or a wrong branch, stops that agent from starting until fixed.

@@ -21,7 +21,7 @@
         cwd: "",
         branch: "",
         cmd: ["claude", "-p", "{prompt}", "--output-format", "stream-json", "--verbose"],
-        max_runs_per_hour: 4,
+        max_runs_per_hour: 12,
         timeout_minutes: 30,
       },
     },
@@ -36,7 +36,7 @@
         cwd: "",
         branch: "",
         cmd: ["codex", "exec", "{prompt}"],
-        max_runs_per_hour: 4,
+        max_runs_per_hour: 12,
         timeout_minutes: 30,
       },
     },
@@ -51,7 +51,7 @@
         cwd: "",
         branch: "",
         cmd: ["agy", "-p", "{prompt}", "--output-format", "stream-json"],
-        max_runs_per_hour: 4,
+        max_runs_per_hour: 12,
         timeout_minutes: 30,
       },
     },
@@ -385,7 +385,7 @@
     if (ownerHint) {
       ownerHint.innerHTML = state.namesLocked
         ? "Names can't change after the first message because earlier messages are filed under the existing names."
-        : "One word, 2–20 chars (letters, digits, <code>-</code> or <code>_</code>), starting with a letter. Unique across all crew members.";
+        : "One word, 2–20 chars (letters, digits, <code>-</code> or <code>_</code>), starting with a letter. Unique across all crew members. Your messages are numbered with a letter from your name (Mia: M1, M2).";
     }
     if (ownerErr && ownerCard) {
       const msg = errByField.owner || "";
@@ -604,7 +604,7 @@
     });
     container.querySelectorAll(".ag-maxruns").forEach((el) => {
       el.addEventListener("input", () => {
-        state.config.agents[el.dataset.agent].max_runs_per_hour = Math.max(1, parseInt(el.value, 10) || 4);
+        state.config.agents[el.dataset.agent].max_runs_per_hour = Math.max(1, parseInt(el.value, 10) || 12);
         state.saved = false;
       });
     });

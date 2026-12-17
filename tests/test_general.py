@@ -60,6 +60,22 @@ class GeneralTests(unittest.TestCase):
             self.assertNotIn("{{BUS}}", text)
             self.assertIn(str(self.bus.resolve()), text)
 
+    def test_owner_messages_are_numbered_by_the_owner_name(self):
+        initialize_bus(self.bus, ROOT / "core", "Priya")
+        bridge = BusBridge(self.bus)
+        first = bridge._bus.post("R", "Claude", "fyi", "Start on the parser")
+        self.assertEqual((first, bridge._bus.next_id("R"), bridge._bus.next_id("A")), ("P1", "P2", "A1"))
+        self.assertIn("numbered P1, P2", bridge._bus.card())
+
+    def test_owner_letter_skips_agent_letters(self):
+        self.assertEqual([party_names.owner_letter(n) for n in ("Mia", "Sam", "Alex", "Owner", "Sad")],
+                         ["M", "M", "L", "O", "R"])
+
+    def test_a_bus_that_already_used_r_keeps_it(self):
+        initialize_bus(self.bus, ROOT / "core", "Priya")
+        (self.bus / "msgs" / "R3.md").write_text("x", encoding="utf-8")
+        self.assertEqual(BusBridge(self.bus)._bus.next_id("R"), "R4")
+
     def test_names_must_be_usable_and_lock_after_the_first_message(self):
         initialize_bus(self.bus, ROOT / "core")
         self.assertTrue(party_names.save(self.bus, {"R": "two words"}))
