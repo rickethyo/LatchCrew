@@ -77,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
             if sys.stderr: print(error, file=sys.stderr)
             return 2
         return 0
-    os.environ["AGENTBUS_RUN_ID"] = uuid.uuid4().hex
+    os.environ["LATCHCREW_RUN_ID"] = uuid.uuid4().hex
     bus_dir = resolve_bus_dir(args.bus_dir)
     logger = configure_logging(bus_dir, readonly=args.readonly)
     if args.lifecycle_probe:

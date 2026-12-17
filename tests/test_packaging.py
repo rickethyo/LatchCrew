@@ -12,11 +12,11 @@ class PackagingTests(unittest.TestCase):
     def test_manifest_rejects_tampering_extra_files_and_path_escape(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            exe = root / "AgentBus.exe"; exe.write_bytes(b"fixture")
-            data = {"format": 1, "entry": "AgentBus.exe", "files": {"AgentBus.exe": digest(exe)}}
+            exe = root / "LatchCrew.exe"; exe.write_bytes(b"fixture")
+            data = {"format": 1, "entry": "LatchCrew.exe", "files": {"LatchCrew.exe": digest(exe)}}
             manifest = root / "manifest.json"
             manifest.write_text(json.dumps(data))
-            self.assertEqual(verify_manifest(root)["entry"], "AgentBus.exe")
+            self.assertEqual(verify_manifest(root)["entry"], "LatchCrew.exe")
             exe.write_bytes(b"modified")
             with self.assertRaises(ValueError): verify_manifest(root)
             exe.write_bytes(b"fixture")
@@ -33,7 +33,7 @@ class FreshInstallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); core=root/'core';core.mkdir()
             for name in CORE_FILES:(core/name).write_text('# fixture '+name)
-            live=root/'agentbus';live.mkdir();(live/'bus.py').write_text('old core')
+            live=root/'latchcrew';live.mkdir();(live/'bus.py').write_text('old core')
             (live/'msgs').mkdir();(live/'msgs'/'R1.md').write_text('keep this message')
             (live/'agents.json').write_text('old configuration')
             before=inventory(live)
@@ -49,7 +49,7 @@ class FreshInstallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);core=root/'core';core.mkdir()
             for name in CORE_FILES:(core/name).write_text('# fixture')
-            live=root/'agentbus';live.mkdir();(live/'bus.py').write_text('original')
+            live=root/'latchcrew';live.mkdir();(live/'bus.py').write_text('original')
             before=inventory(live);rename=Path.rename
             def fail_prepared(path,target):
                 if '.new-' in path.name: raise OSError('simulated switching failure')

@@ -1,5 +1,5 @@
 ; LatchCrew per-user installer (Inno Setup 6.6 or later).
-; Compile: ISCC /DPayloadDir=<verified dist\v8-onedir\LatchCrew> agentbus.iss
+; Compile: ISCC /DPayloadDir=<verified dist\v8-onedir\LatchCrew> latchcrew.iss
 ; Sign (recommended for public releases): add /DSignCmd and define a matching /Ssigntool=... command.
 #ifndef PayloadDir
   #error PayloadDir must identify the verified onedir payload

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AgentBus dispatcher: starts an agent CLI headless ONLY when work arrives for it and it isn't running.
+"""LatchCrew dispatcher: starts an agent CLI headless ONLY when work arrives for it and it isn't running.
 An agent that hits its usage limit or is signed out is paused; one whose checkout is unsound isn't started.
 Plain Python, no model calls, so watching costs zero tokens. Config: agents.json next to this file."""
 import json, os, shutil, subprocess, sys, time, uuid
@@ -41,7 +41,7 @@ def live(letter, minutes, ended=None):
 def prompt_for(letter, ids, cfg, also=()):
     name = bus.NAMES[letter]
     text = (cfg.get("prompt") or
-        "You are {name} (letter {L}, {tool}) on AgentBus, started headless for {ids}. Run "
+        "You are {name} (letter {L}, {tool}) on LatchCrew, started headless for {ids}. Run "
         "`python {bus}/bus.py whoami` first, then `python {bus}/bus.py show {show} --for {L} --card`: it prints those "
         "messages and the agent card (your rules). Don't run join or inbox, and don't read PROTOCOL.md. Read repository "
         "documents only if the work needs them. Handle only those messages. A message may list attachments with full paths: open them from there. Reply in short messages (one fact each, "
@@ -72,6 +72,12 @@ def wake_reason(letter, minutes, ended=None):
 class Switched(Exception):
     """agents.json changed between planning a run and reserving it; the next poll plans again."""
 
+def run_env(letter, run_id, project=""):
+    """Environment for a headless run. The AGENTBUS_* copies keep pre-rename agent scripts working."""
+    names = {"SESSION": "cli", "AGENT": letter, "RUN_ID": run_id, "PROJECT": project or ""}
+    return dict(os.environ, **{f"{prefix}_{k}": v for k, v in names.items() for prefix in ("LATCHCREW", "AGENTBUS")})
+
+
 def launch(letter, ids, acfg, also=(), why="", project=""):
     """Start one headless run. project is the active project's id when the run was planned."""
     run_id = uuid.uuid4().hex
@@ -92,8 +98,7 @@ def launch(letter, ids, acfg, also=(), why="", project=""):
     out = open(path, "a", encoding="utf-8")
     out.write(f"\n===== {bus.now()} start for {', '.join(ids)} =====\n"); out.flush()
     try: p = subprocess.Popen([exe] + cmd[1:], cwd=acfg.get("cwd") or None, stdout=out, stderr=subprocess.STDOUT,
-                              stdin=subprocess.DEVNULL, env=dict(os.environ, AGENTBUS_SESSION="cli", AGENTBUS_AGENT=letter, AGENTBUS_RUN_ID=run_id,
-                                                             AGENTBUS_PROJECT=project or ""))
+                              stdin=subprocess.DEVNULL, env=run_env(letter, run_id, project))
     except OSError:
         out.close(); bus.release_session(letter, run_id); raise
     bus.reserve_session(letter, run_id, "cli", p.pid)

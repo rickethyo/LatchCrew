@@ -1,7 +1,7 @@
-"""AgentBus Desktop backend bridge.
+"""LatchCrew Desktop backend bridge.
 
-Loads the live AgentBus v7 Python modules (bus, dispatch, doctor, limits) and the shared bus_actions rules
-from the configured bus directory so the desktop .exe shares 100% of AgentBus's
+Loads the live LatchCrew bus Python modules (bus, dispatch, doctor, limits) and the shared bus_actions rules
+from the configured bus directory so the desktop .exe shares 100% of the bus's
 protocol rules, locks, approvals, and state with zero reimplementation.
 """
 from __future__ import annotations
@@ -42,23 +42,24 @@ GEMINI_SESSION = {"cli": "agy CLI", "ide": "Android Studio"}
 
 
 def resolve_bus_dir(explicit: str | None = None) -> Path:
-    """Locate the live agentbus folder. A folder named with --bus-dir or AGENTBUS_DIR must be a bus:
+    """Locate the live bus folder. A folder named with --bus-dir or LATCHCREW_DIR (formerly AGENTBUS_DIR) must be a bus:
     a typo there never falls back to the live one."""
-    named = explicit or os.environ.get("AGENTBUS_DIR")
+    from_env = "LATCHCREW_DIR" if os.environ.get("LATCHCREW_DIR") else "AGENTBUS_DIR"
+    named = explicit or os.environ.get(from_env)
     base = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+    # "agentbus" is the folder name buses had before the LatchCrew rename.
     candidates = [Path(named)] if named else [
-        base / "agentbus",
-        base.parent / "agentbus",
-        base.parent.parent / "agentbus",
+        folder / name for folder in (base, base.parent, base.parent.parent) for name in ("latchcrew", "agentbus")
+    ] + [
         Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "LatchCrew" / "bus",
     ]
     for c in candidates:
         if (c / "bus.py").is_file():
             return c.resolve()
     if named:
-        raise FileNotFoundError(f"{named} has no bus.py (from {'--bus-dir' if explicit else 'AGENTBUS_DIR'}).")
+        raise FileNotFoundError(f"{named} has no bus.py (from {'--bus-dir' if explicit else from_env}).")
     raise FileNotFoundError(
-        "Could not locate agentbus/ folder containing bus.py. Pass --bus-dir <path> or set AGENTBUS_DIR."
+        "Could not locate a bus folder containing bus.py. Pass --bus-dir <path> or set LATCHCREW_DIR."
     )
 
 
@@ -902,7 +903,7 @@ class BusBridge:
                 return {"ok": False, "output": str(e)}
 
     def run_command(self, line: str, attachments=None) -> dict:
-        """Run any AgentBus console command through bus.run_line (supports chains ; and &&)."""
+        """Run any LatchCrew console command through bus.run_line (supports chains ; and &&)."""
         line = (line or "").strip()
         if not line:
             return {"ok": True, "output": ""}

@@ -69,22 +69,22 @@ class ActionTests(unittest.TestCase):
         self.assertTrue(3500 < left.total_seconds() <= 3600)
 
     def test_ordinary_permission_question_is_not_structured_approval(self):
-        os.environ["AGENTBUS_AGENT"] = "S"
+        os.environ["LATCHCREW_AGENT"] = "S"
         try:
             question = self.bus.post("S", "Sam", "ask", "May I change to the required branch to fix the approval test?")
         finally:
-            os.environ.pop("AGENTBUS_AGENT")
+            os.environ.pop("LATCHCREW_AGENT")
         self.assertIsNone(self.acts.approval_ask("S", self.bus.load()))
         self.acts.send_reply("S", "ask", "Yes, proceed", [question])
         self.assertEqual(self.acts.asks_waiting_on_owner("S", self.bus.load()), [])
 
     def test_reply_closes_only_what_was_picked(self):
-        os.environ["AGENTBUS_AGENT"] = "S"
+        os.environ["LATCHCREW_AGENT"] = "S"
         try:
             a = self.bus.post("S", "Sam", "ask", "Approve merge of PR 2?")
             b = self.bus.post("S", "Sam", "ask", "Which colour for the header?")
         finally:
-            os.environ.pop("AGENTBUS_AGENT")
+            os.environ.pop("LATCHCREW_AGENT")
         self.assertEqual(self.acts.approval_ask("S", self.bus.load()), a)
         self.acts.send_reply("S", "ask", "one moment")
         self.assertEqual({m.id for m in self.acts.asks_waiting_on_owner("S", self.bus.load())}, {a, b})

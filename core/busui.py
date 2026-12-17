@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AgentBus v7 console for the owner: messages | agents + live headless runs | needs you · open asks · checklists | tasks | input.
+"""LatchCrew terminal console (v7) for the owner: messages | agents + live headless runs | needs you · open asks · checklists | tasks | input.
 Needs `pip install textual`. Uses bus.py for everything (same commands as `bus.py console`).
 v7: styling is in busui.tcss (Gemini); reply picker, approval form, filter and thread view are in busui_actions.py."""
 import io, json, os, re, sys, contextlib, types
@@ -203,7 +203,7 @@ def agent_line(x, now, running, msgs):
     return t
 
 class BusUI(App):
-    TITLE = "AgentBus v7"
+    TITLE = "LatchCrew"
     CSS_PATH = "busui.tcss"
     BINDINGS = [("ctrl+q", "quit", "Quit"), ("ctrl+l", "clear_runs", "Clear run view"),
                 ("f1", "show_help", "Help"), ("f2", "approve", "Approve"), ("f3", "filter", "Filter"),

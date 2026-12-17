@@ -6,18 +6,18 @@ through a shared file-based message bus. This is a **public** repository.
 ## Layout
 - `core/`: the bus itself (`bus.py`, `dispatch.py`, `doctor.py`, `updater.py`, ...). The installer copies it into each user's bus folder.
 - `app.py`, `bridge.py`, `lifecycle.py`, `setup_bridge.py`, `agent_*.py`: the desktop app and agent setup.
-- `ui/`: the console and setup screens. `installer/agentbus.iss`: the installer. `tests/`: unit and opt-in frozen-package tests.
+- `ui/`: the console and setup screens. `installer/latchcrew.iss`: the installer. `tests/`: unit and opt-in frozen-package tests.
 
 ## Commands
 - Tests: `python -m unittest discover -s tests` (Python 3.12; dependencies in `requirements-build.txt`).
 - Build: `python build_exe.py --mode onedir` and `--mode onefile`, each into a fresh `dist/`. Commit first: the build records the source hashes.
 - Packaging checks: `RUN_FROZEN_PACKAGING=1 python -m unittest discover -s tests -p test_frozen_packaging.py` (needs both builds).
-- Installer: `ISCC /DPayloadDir=<dist\v8-onedir\LatchCrew> installer\agentbus.iss` (Inno Setup 7).
+- Installer: `ISCC /DPayloadDir=<dist\v8-onedir\LatchCrew> installer\latchcrew.iss` (Inno Setup 7).
 
 ## Rules
 - Nothing personal in the repo: no real names, machine paths, accounts or runtime data (messages, `agents.json`, `names.json`), including in tests and docs. Use fixtures such as Ann, Ben and Sam.
 - The product is for general users, not one PC. Don't hardcode paths, names or tools.
-- Versions: `app_version.py` and `installer/agentbus.iss` must match, and rise for every release or installed copies won't be offered it.
+- Versions: `app_version.py` and `installer/latchcrew.iss` must match, and rise for every release or installed copies won't be offered it.
 - Publish a release only when the owner asks, from the exact commit that passed tests and packaging checks. Attach `LatchCrew-v8-Setup.exe` and its `.sha256`. The installer is not code-signed yet.
 - Commit, push your branch and open pull requests freely. Never push directly to `main`. Merge and publish only when the owner asks; ask once, naming the action, and don't re-ask for what he approved.
 - Say what you did not test. Update `README.md` and `INSTALL-V8.md` when behavior they describe changes.

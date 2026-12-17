@@ -86,12 +86,12 @@ class ReceiptTests(unittest.TestCase):
         import os
         from unittest.mock import patch
         for kind in ('remote','cli','ide'):
-            with patch.dict(os.environ,{'AGENTBUS_SESSION':kind}):
+            with patch.dict(os.environ,{'LATCHCREW_SESSION':kind}):
                 self.assertEqual(self.bus.session(),kind)
         mid=self.post()
         result=subprocess.run([sys.executable,str(self.root/'bus.py'),'show',mid,'--for','S',
             '--session-id','remote-run','--session-kind','remote'],capture_output=True,text=True,
-            env={**os.environ,'AGENTBUS_AGENT':'S','AGENTBUS_SESSION':'ide'})
+            env={**os.environ,'LATCHCREW_AGENT':'S','LATCHCREW_SESSION':'ide'})
         self.assertEqual(result.returncode,0,result.stderr)
         receipt=self.bus.receipts_for(mid)[0]
         self.assertEqual((receipt['session_id'],receipt['session_kind']),('remote-run','remote'))
@@ -105,7 +105,7 @@ class ReceiptTests(unittest.TestCase):
 
     def test_competing_process_receipts_are_not_lost(self):
         import os
-        mid=self.post();env={**os.environ,'AGENTBUS_AGENT':'S'}
+        mid=self.post();env={**os.environ,'LATCHCREW_AGENT':'S'}
         commands=[[sys.executable,str(self.root/'bus.py'),'show',mid,'--for','S','--session-id',run] for run in ('parallel-1','parallel-2')]
         processes=[subprocess.Popen(c,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env) for c in commands]
         results=[p.communicate(timeout=15) for p in processes]
@@ -116,11 +116,11 @@ class ReceiptTests(unittest.TestCase):
         mid = self.post()
         command = [sys.executable, str(self.root / "bus.py")]
         result = subprocess.run(command + ["show", mid, "--for", "S", "--session-id", "one-run"],
-            capture_output=True, text=True, env={**__import__('os').environ, "AGENTBUS_AGENT": "S"})
+            capture_output=True, text=True, env={**__import__('os').environ, "LATCHCREW_AGENT": "S"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.bus.receipts_for(mid)[0]["session_id"], "one-run")
         result = subprocess.run(command + ["take", "S", mid, "--session-id", "one-run"],
-            capture_output=True, text=True, env={**__import__('os').environ, "AGENTBUS_AGENT": "S"})
+            capture_output=True, text=True, env={**__import__('os').environ, "LATCHCREW_AGENT": "S"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(mid, self.bus.taken_ids("S"))
 

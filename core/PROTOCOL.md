@@ -63,13 +63,14 @@ in `names.json`; they are set during setup and can't change once there are messa
 `agents.json`.
 
 ### Identity and session declarations
-A letter belongs to a folder. `bus.py` works out the caller's letter from `AGENTBUS_AGENT` (the dispatcher sets it for
+A letter belongs to a folder. `bus.py` works out the caller's letter from `LATCHCREW_AGENT` (the dispatcher sets it for
 headless runs) or from the current folder, matched against each agent's `cwd` in agents.json (subfolders count).
 - Using another agent's letter is refused.
 - Outside every agent folder an agent adds `--as <L>`. `--as` cannot override a folder that belongs to another agent.
 - Agents can't post as R or D.
 - `bus.py whoami` prints letter, name, tool, folder, branch and session. It is the first command of every run.
-- Hosts set `AGENTBUS_SESSION=cli|remote|ide` and a unique `AGENTBUS_RUN_ID` once per run, inherited by every bus command.
+- Hosts set `LATCHCREW_SESSION=cli|remote|ide` and a unique `LATCHCREW_RUN_ID` once per run, inherited by every bus command.
+  The older `AGENTBUS_*` names still work when the `LATCHCREW_*` one is unset.
   Independent tool calls can repeat `--session-id <run id> --session-kind <kind>` instead; `join` prints the ID to reuse.
   The desktop app and dispatcher do this themselves.
 
