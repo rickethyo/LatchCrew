@@ -112,6 +112,16 @@ class ProjectTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("share one folder", " ".join(result["problems"]))
 
+    def test_new_agent_branch_does_not_track_main(self):
+        remote = self.repo.parent / "remote.git"
+        git(self.repo.parent, "clone", "-q", "--bare", str(self.repo), str(remote))
+        git(self.repo, "remote", "add", "origin", str(remote)); git(self.repo, "fetch", "-q", "origin")
+        git(self.repo, "remote", "set-head", "origin", "main")
+        p = projects.add(self.bus, str(self.repo), self.config["agents"])
+        self.assertTrue(projects.activate(self.bus, p["id"])["ok"])
+        ok, upstream = projects._git(self.repo, "config", "--get", "branch.claude/main.merge")
+        self.assertFalse(ok, upstream)   # no upstream at all, so nothing points a push at main
+
     def test_edit_roots_stay_unless_project_sets_them(self):
         cfg = json.loads((self.bus / "agents.json").read_text())
         cfg["agents"]["A"]["edit_roots"] = [str(self.bus)]
