@@ -6,6 +6,7 @@
  *   validate_config(bus_dir, data)
  *   save_config(bus_dir, data, replace)
  *   finish_setup(launch_console)
+ *   get_update_status() / check_updates() / download_update() / install_update(confirmed)
  */
 (() => {
   const AGENT_META = {
@@ -1111,6 +1112,88 @@
     });
   }
 
+  // ---- update check: the bridge starts it when setup opens; this shows the result and drives download/install ----
+  const update = { hidden: false, timer: null, busy: false };
+
+  function fmtVersion(v) { return v ? `v${String(v).replace(/^v/i, "")}` : ""; }
+
+  function renderUpdate(u) {
+    const box = $("setup-update");
+    if (!box || !u) return;
+    const phase = u.phase || "idle";
+    const btn = $("btn-setup-update");
+    const skip = $("btn-setup-update-skip");
+    const prog = $("setup-update-progress");
+    const show = !update.hidden && ["checking", "available", "downloading", "downloaded", "installing", "installer_started", "error"].includes(phase);
+    box.hidden = !show;
+    box.classList.toggle("is-ready", phase === "downloaded" || phase === "installer_started");
+    box.classList.toggle("is-error", phase === "error");
+    btn.hidden = true; skip.hidden = true; prog.hidden = true;
+    btn.disabled = update.busy;
+    const current = fmtVersion(u.current_version);
+    const latest = fmtVersion(u.latest_version);
+    let pill = "UPDATE", text = "";
+    if (phase === "checking") {
+      pill = "CHECKING"; text = "Checking for a newer version of LatchCrew…";
+    } else if (phase === "available") {
+      text = `LatchCrew ${latest} is available (this is ${current}). Updating first is recommended.`;
+      if (u.can_install === false) {
+        text += " This release has no checksum, so download it from the Releases page.";
+      } else {
+        btn.hidden = false; btn.textContent = "Download update";
+      }
+      skip.hidden = false;
+    } else if (phase === "downloading") {
+      pill = "DOWNLOADING"; text = `Downloading LatchCrew ${latest}…`;
+      prog.hidden = false;
+      const pct = Math.max(0, Math.min(100, Number(u.progress) || 0));
+      $("setup-update-progress-fill").style.width = `${pct}%`;
+      $("setup-update-progress-pct").textContent = `${Math.round(pct)}%`;
+    } else if (phase === "downloaded") {
+      pill = "READY"; text = `LatchCrew ${latest} is downloaded and verified. Installing closes setup; it reopens when the installer finishes.`;
+      btn.hidden = false; btn.textContent = "Install now"; skip.hidden = false;
+    } else if (phase === "installing" || phase === "installer_started") {
+      pill = "INSTALLING"; text = `Starting the LatchCrew ${latest} installer…`;
+    } else if (phase === "error") {
+      pill = "UPDATE"; text = `Could not check or download the update: ${u.error || "unknown error"}. You can keep setting up this version.`;
+    }
+    $("setup-update-pill").textContent = pill;
+    $("setup-update-text").textContent = text;
+    $("setup-update-text").title = text;
+    btn.dataset.phase = phase;
+    const polling = ["idle", "checking", "downloading", "installing"].includes(phase);
+    if (polling && !update.timer) update.timer = setInterval(pollUpdate, 1000);
+    if (!polling && update.timer) { clearInterval(update.timer); update.timer = null; }
+  }
+
+  async function pollUpdate() {
+    if (!api() || !api().get_update_status) return;
+    try { renderUpdate(await api().get_update_status()); } catch (err) { /* setup goes on without the notice */ }
+  }
+
+  function wireUpdate() {
+    if (!$("setup-update")) return;
+    $("btn-setup-update").addEventListener("click", async () => {
+      if (!api() || update.busy) return;
+      const phase = $("btn-setup-update").dataset.phase;
+      update.busy = true;
+      try {
+        const res = phase === "downloaded" ? await api().install_update(true) : await api().download_update();
+        if (res && !res.ok) showToast(res.message || "Update did not start.", true);
+      } finally {
+        update.busy = false;
+        await pollUpdate();
+      }
+    });
+    const hide = () => {
+      update.hidden = true;
+      $("setup-update").hidden = true;
+      if (update.timer) { clearInterval(update.timer); update.timer = null; }
+    };
+    $("btn-setup-update-skip").addEventListener("click", hide);
+    $("btn-setup-update-dismiss").addEventListener("click", hide);
+  }
+
   async function hydrateFromPayload(payload) {
     state.busDir = payload.busDir || "";
     state.busExists = payload.exists !== undefined ? Boolean(payload.exists) : Boolean(state.busDir);
@@ -1141,6 +1224,8 @@
   async function boot() {
     initTheme();
     wireEvents();
+    wireUpdate();
+    pollUpdate();
     if (api() && api().get_initial_state) {
       try {
         const init = await api().get_initial_state();
