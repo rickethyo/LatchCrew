@@ -66,6 +66,55 @@ class ProjectScopingTests(unittest.TestCase):
         import types
         return types.SimpleNamespace(topic=None, mute=set(), full=False)
 
+    def list_projects(self, *names):
+        (self.root / "projects.json").write_text(json.dumps({"version": 1, "projects": [
+            {"id": n.lower() + "-id", "name": n, "path": str(self.root / n)} for n in names]}))
+
+    def test_explicit_project_beats_active_project_and_thread(self):
+        self.list_projects("Alpha", "Beta")
+        self.activate("alpha-id")
+        ask = self.post()
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            mid = self.post("S", "all", "handoff", extra={"project": self.bus.resolve_project("beta")})
+            reply = self.post("S", "R", "fyi", re_=ask, extra={"project": self.bus.resolve_project("Beta")})
+        self.assertEqual(self.project(mid), "beta-id")
+        self.assertEqual(self.project(reply), "beta-id")   # named project wins over the thread's
+        self.assertIn("isn't the active project", err.getvalue())
+        self.assertNotIn(mid, {m.id for m in self.dispatch.pending_for("A", self.bus.load())})   # waits for Beta
+        self.activate("beta-id")
+        self.assertIn(mid, {m.id for m in self.dispatch.pending_for("A", self.bus.load())})
+
+    def test_project_none_falls_back_to_usual_tag(self):
+        self.activate("alpha-id")
+        self.assertEqual(self.project(self.post(extra={"project": None})), "alpha-id")
+
+    def test_unknown_project_is_refused_with_known_names(self):
+        self.list_projects("Alpha")
+        with self.assertRaises(SystemExit) as e: self.bus.find_project("Gamma")
+        self.assertIn("Alpha", str(e.exception.code))
+        self.assertEqual(self.bus.find_project("ALPHA")["id"], "alpha-id")
+        self.assertEqual(self.bus.find_project("alpha-id")["name"], "Alpha")
+
+    def test_cli_handoff_takes_project_flag(self):
+        self.list_projects("Alpha", "Beta")
+        self.activate("alpha-id")
+        argv = ["bus.py", "handoff", "S", "all", "Review the change", "--as", "S", "--project", "Beta"]
+        with patch.object(self.bus.sys, "argv", argv), patch.object(self.bus, "identify", lambda x, a=None: x), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.bus.main()
+        h = [m for m in self.bus.load() if m.kind == "handoff"][-1]
+        self.assertEqual(h.fields.get("project"), "beta-id")
+
+    def test_scope_moves_mis_tagged_message_to_named_project(self):
+        self.list_projects("Alpha", "Beta")
+        self.activate("alpha-id")
+        wrong = self.post()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.bus.run_line(f"/scope {wrong} in Beta", self.bus_state())
+        self.assertIn("Beta", out.getvalue())
+        self.assertEqual(self.project(wrong), "beta-id")
+        self.assertEqual(self.dispatch.pending_for("S", self.bus.load()), [])
+
     def test_launch_refuses_when_agents_json_changed_after_planning(self):
         self.activate("alpha")
         planned = dict(self.cfg["agents"]["S"])
