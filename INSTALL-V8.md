@@ -16,9 +16,10 @@ repositories.
 
 To change agents, permission levels, timing, names or the theme later, press **⚙ Settings** in the console header.
 
-Agents need Python 3.9 or later to send messages, and Codex needs Git unless it has Full access. Setup can install
-these with Windows Package Manager. Each install opens its own window: accept any terms there, and any Windows
-permission prompt (Codex installs the Visual C++ runtime). When the window closes, setup checks the program and marks it
+Agents need Python 3.9 or later to send messages, and Codex needs Git unless it has Full access. Agents that open
+pull requests use the GitHub CLI; **Sign in** next to it runs `gh auth login`. Setup can install all of these with
+Windows Package Manager. Each install opens its own window: accept any terms there, and any Windows
+permission prompt (Codex installs the Visual C++ runtime, and the GitHub CLI installs for all users). When the window closes, setup checks the program and marks it
 installed, or says why it failed; you don't need to restart setup. A Python installed without "Add to PATH" is found too.
 
 Permission levels for agents running unattended:

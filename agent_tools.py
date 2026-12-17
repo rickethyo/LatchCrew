@@ -13,6 +13,7 @@ TOOLS = {   # key (program name) -> label, winget package id, command that start
     "agy": ("Antigravity CLI", "Google.AntigravityCLI", ["agy"]),
     "python": ("Python 3 (agents use it to send messages)", "Python.Python.3.12", None),
     "git": ("Git (Codex needs it)", "Git.Git", None),
+    "gh": ("GitHub CLI (agents use it for pull requests)", "GitHub.cli", ["gh", "auth", "login"]),
 }
 AGENT_TOOL = {"A": "claude", "S": "codex", "G": "agy"}
 

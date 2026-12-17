@@ -25,6 +25,19 @@ class ToolTests(unittest.TestCase):
             self.assertFalse(agent_tools.install("anything else")["ok"])
         self.assertEqual(seen, [["winget", "install", "--id", "OpenAI.Codex", "--exact", "--source", "winget"]])
 
+    def test_github_cli_installs_with_winget_and_signs_in_with_gh(self):
+        seen = []
+        self.addCleanup(agent_tools._jobs.clear)
+        with mock.patch.object(agent_tools, "_install_window", lambda c: seen.append(c) or mock.Mock()), \
+                mock.patch("shutil.which", return_value="winget"):
+            self.assertTrue(agent_tools.install("gh")["ok"])
+        self.assertEqual(seen, [["winget", "install", "--id", "GitHub.cli", "--exact", "--source", "winget"]])
+        self.assertEqual(agent_tools.TOOLS["gh"][2], ["gh", "auth", "login"])
+        with mock.patch.object(agent_tools, "installed", return_value=True), \
+                mock.patch.object(agent_tools, "_in_window", seen.append):
+            self.assertTrue(agent_tools.sign_in("gh")["ok"])
+        self.assertEqual(seen[-1], ["gh", "auth", "login"])
+
     def test_setup_reports_how_an_install_ended(self):
         self.addCleanup(agent_tools._jobs.clear)
         for code, found, ok, words in ((None, False, None, None), (0, True, True, "is installed"),
