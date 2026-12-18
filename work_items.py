@@ -156,6 +156,10 @@ def build_work_items(msgs, links, open_asks, running, letter, iso=lambda s: s, o
             for m in group:
                 if m.id == latest_review.id or latest_review.id not in m.re:
                     continue
+                if m.kind not in ("mini", "handoff", "ask"):
+                    continue
+                if m.kind == "handoff" and m.fields.get("purpose") == "review":
+                    continue
                 ml = letter(m.frm)
                 if not ml or ml in ("D", owner, latest_review_author):
                     continue
@@ -171,7 +175,7 @@ def build_work_items(msgs, links, open_asks, running, letter, iso=lambda s: s, o
                         review_pending.append("all")
                 else:
                     tl = letter(t)
-                    if tl and tl not in ("D", owner) and tl not in latest_review_responders and tl not in review_pending:
+                    if tl and tl not in ("D", owner, latest_review_author) and tl not in latest_review_responders and tl not in review_pending:
                         review_pending.append(tl)
 
         handoff_chain = []

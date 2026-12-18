@@ -1611,13 +1611,7 @@
       }
     }
 
-    const sameRepoClaim = (cl) => {
-      const repo = String(cl.repo || "").toLowerCase().replace(/\\/g, "/");
-      if (!repo) return true;
-      if (projPath && (repo === projPath || repo.includes(projPath) || projPath.includes(repo))) return true;
-      if (projName && repo.includes(projName)) return true;
-      return false;
-    };
+    const sameRepoClaim = (cl) => claimMatchesWorkRepo(cl, item, snap);
 
     const claimOwnerMatches = (cl, letter) => {
       if (!letter) return false;
@@ -1631,9 +1625,9 @@
       matchedClaims = item.claims;
     } else {
       matchedClaims = allClaims.filter((cl) => {
-        if (!cl) return false;
+        if (!cl || !sameRepoClaim(cl)) return false;
         const slug = String(cl.slug || "").toLowerCase();
-        if (ownerLetter && claimOwnerMatches(cl, ownerLetter) && sameRepoClaim(cl)) return true;
+        if (ownerLetter && claimOwnerMatches(cl, ownerLetter)) return true;
         if (topics.has(slug)) return true;
         if (item && item.id && slug.includes(String(item.id).toLowerCase())) return true;
         return false;
@@ -1892,21 +1886,72 @@
     return "";
   }
 
+  function claimMatchesWorkRepo(cl, item, snap) {
+    const repo = String(cl && cl.repo || "").trim().toLowerCase().replace(/\\/g, "/").replace(/\/+$/, "");
+    if (!repo) return true;
+    const data = resolveProjectsData(snap);
+    const list = data.projects || [];
+    let proj = null;
+    if (item && item.project) {
+      proj = list.find((p) => p && p.id === item.project) || null;
+      if (!proj) {
+        return repo === String(item.project).trim().toLowerCase();
+      }
+    } else {
+      proj = resolveWorkProject(item, snap);
+    }
+    if (!proj) return false;
+    const repoBase = repo.split("/").pop();
+    const projName = String(proj.name || "").trim().toLowerCase();
+    const projPath = String(proj.path || "").trim().toLowerCase().replace(/\\/g, "/").replace(/\/+$/, "");
+    const projPathBase = projPath ? projPath.split("/").pop() : "";
+    const projRemote = String(proj.remote || "").trim().toLowerCase().replace(/\.git$/, "").replace(/\/+$/, "");
+    const projRemoteBase = projRemote ? projRemote.split("/").pop() : "";
+    if (projPath && (repo === projPath || repo.startsWith(`${projPath}/`) || projPath.startsWith(`${repo}/`))) return true;
+    if (projName && (repo === projName || repoBase === projName)) return true;
+    if (projPathBase && (repo === projPathBase || repoBase === projPathBase)) return true;
+    if (projRemoteBase && (repo === projRemoteBase || repoBase === projRemoteBase)) return true;
+    return false;
+  }
+
   function findWorkItemForClaim(cl, snap) {
+    if (!cl) return null;
     const items = Array.isArray(snap && snap.workItems) ? snap.workItems : [];
-    const slugLow = String(cl && cl.slug || "").toLowerCase();
+    const slugLow = String(cl.slug || "").trim().toLowerCase();
+    const slugWords = slugLow.replace(/[-_]+/g, " ").trim();
     const ownerL = claimOwnerLetter(cl, snap);
-    const activeItems = items.filter((w) => w && w.stage !== "released" && w.released !== "verified");
-    if (slugLow) {
-      const bySlug = activeItems.find((w) => String(w.id || "").toLowerCase() === slugLow
-        || String(w.title || "").toLowerCase().includes(slugLow.replace(/[-_]+/g, " ")));
-      if (bySlug) return bySlug;
-    }
+    const activeSameRepo = items.filter((w) => w && w.stage !== "released" && w.released !== "verified" && claimMatchesWorkRepo(cl, w, snap));
+    if (!activeSameRepo.length) return null;
+
+    const explicitMatch = (w) => {
+      if (Array.isArray(w.claims) && w.claims.some((c) => c && String(c.slug || "").trim().toLowerCase() === slugLow)) {
+        return true;
+      }
+      if (!slugLow) return false;
+      const idLow = String(w.id || "").trim().toLowerCase();
+      const originLow = String(w.originAsk || "").trim().toLowerCase();
+      if (idLow && idLow === slugLow) return true;
+      if (originLow && originLow === slugLow) return true;
+      const prTag = w.pr ? `pr-${w.pr}` : "";
+      const prCompact = w.pr ? `pr${w.pr}` : "";
+      if (prTag && (slugLow === prTag || slugLow === prCompact || slugLow.startsWith(`${prTag}-`) || slugLow.startsWith(`${prCompact}-`))) {
+        return true;
+      }
+      const itemMsgs = collectWorkItemMessages(w, snap);
+      if (itemMsgs.some((m) => m && String(m.topic || "").trim().toLowerCase() === slugLow)) {
+        return true;
+      }
+      if (slugWords && slugWords.length >= 3 && String(w.title || "").toLowerCase().includes(slugWords)) {
+        return true;
+      }
+      return false;
+    };
+
     if (ownerL) {
-      const owned = activeItems.find((w) => w.owner === ownerL);
-      if (owned) return owned;
+      const ownedMatch = activeSameRepo.find((w) => w.owner === ownerL && explicitMatch(w));
+      if (ownedMatch) return ownedMatch;
     }
-    return null;
+    return activeSameRepo.find((w) => explicitMatch(w)) || null;
   }
 
   function toggleWorkAgentFilter(agentName) {
@@ -2264,15 +2309,19 @@
           // Collect cross-agent handoff/review arcs
           const reviewTargets = Array.isArray(item.reviewPending) ? item.reviewPending : [];
           const reviewedSet = new Set(Array.isArray(item.reviewedBy) ? item.reviewedBy : []);
+          const lastReview = Array.isArray(item.handoffs)
+            ? [...item.handoffs].reverse().find((h) => h && h.purpose === "review")
+            : null;
+          const reviewAuthor = (lastReview && lastReview.from) || lane.letter;
           if (meta.stage === "review" && reviewTargets.length) {
             for (const target of reviewTargets) {
               if (target === "all") {
                 for (const other of lanes) {
-                  if (other.letter && other.letter !== lane.letter && !reviewedSet.has(other.letter)) {
+                  if (other.letter && other.letter !== lane.letter && other.letter !== reviewAuthor && !reviewedSet.has(other.letter)) {
                     handoffEdges.push({ fromId: item.id, toLetter: other.letter, kind: "review", label: item.pr ? `PR #${item.pr}` : item.id });
                   }
                 }
-              } else if (target && target !== lane.letter) {
+              } else if (target && target !== lane.letter && target !== reviewAuthor && !reviewedSet.has(target)) {
                 handoffEdges.push({ fromId: item.id, toLetter: target, kind: "review", label: item.pr ? `PR #${item.pr}` : item.id });
               }
             }
@@ -2385,35 +2434,80 @@
 
     const allItems = Array.isArray(snap && snap.workItems) ? snap.workItems : [];
     const activeItems = (Array.isArray(matched) ? matched : allItems).filter((w) => w && w.stage !== "released" && w.released !== "verified");
+    const activeWorkIds = new Set(activeItems.map((w) => w.id));
     const agents = (Array.isArray(snap && snap.agents) ? snap.agents : []).filter((a) => a && AGENT_LETTERS.includes(a.letter));
     const claims = Array.isArray(snap && snap.claims) ? snap.claims : [];
     const needs = Array.isArray(snap && snap.needs) ? snap.needs : [];
     const openAsks = Array.isArray(snap && snap.openAsks) ? snap.openAsks : [];
 
+    // Resolve any message or open ask ID inside a thread back to its Work item root.
+    const workByMsgId = new Map();
+    for (const w of allItems) {
+      if (!w || !w.id) continue;
+      workByMsgId.set(w.id, w);
+      for (const mid of (Array.isArray(w.messageIds) ? w.messageIds : [])) {
+        if (mid) workByMsgId.set(mid, w);
+      }
+      for (const aid of (Array.isArray(w.openAsks) ? w.openAsks : [])) {
+        if (aid) workByMsgId.set(aid, w);
+      }
+    }
+    const openAskById = new Map();
+    for (const oa of openAsks) {
+      if (oa && oa.id) openAskById.set(oa.id, oa);
+    }
+    const isAskWaitingOn = (oa, letter, name) => {
+      if (!oa) return false;
+      const wLetters = Array.isArray(oa.waitingLetters) ? oa.waitingLetters.map((x) => String(x).toUpperCase()) : [];
+      if (letter && wLetters.includes(letter.toUpperCase())) return true;
+      const wNames = Array.isArray(oa.waiting) ? oa.waiting.map((x) => String(x).toLowerCase()) : [];
+      return (letter && wNames.includes(letter.toLowerCase()))
+        || (name && wNames.includes(String(name).toLowerCase()));
+    };
+    const isFilterActive = Boolean(state.filterAgent || state.workSearch.trim() || state.workStageFilter);
+
     // 1. Owner (You) row
     const ownerName = (AGENT_STYLE.R && AGENT_STYLE.R.name) || "Owner";
     const ownerActions = [];
-    const seenOwnerWork = new Set();
+    const seenOwnerAskIds = new Set();
+    const needsById = new Map();
+    for (const n of needs) {
+      if (n && n.key && n.key.startsWith("msg:") && n.id) needsById.set(n.id, n);
+    }
 
     for (const w of activeItems) {
       const waiting = Array.isArray(w.waitingOn) ? w.waitingOn : [];
       if (w.state === "waiting_on_you" || waiting.includes("R")) {
-        seenOwnerWork.add(w.id);
-        const isAppr = /approv/i.test(w.title || "");
-        ownerActions.push({
-          label: isAppr ? `Approve ${w.pr ? `PR #${w.pr}` : w.id}` : `Answer ${w.originAsk || w.id}`,
-          cls: isAppr ? "is-acc" : "is-warn",
-          workId: w.id,
-          title: w.title,
-        });
+        const wOpenAsks = Array.isArray(w.openAsks) ? w.openAsks : [];
+        const ownerNeedAsks = wOpenAsks.filter((aid) => needsById.has(aid));
+        const activeAskIds = ownerNeedAsks.length
+          ? ownerNeedAsks
+          : (wOpenAsks.length ? [wOpenAsks[wOpenAsks.length - 1]] : [w.originAsk || w.id]);
+        seenOwnerAskIds.add(w.id);
+        for (const aid of activeAskIds) {
+          seenOwnerAskIds.add(aid);
+          const needObj = needsById.get(aid);
+          const askText = (needObj && needObj.text) || w.title || "";
+          const isAppr = /approv/i.test(askText);
+          ownerActions.push({
+            label: isAppr ? `Approve ${w.pr ? `PR #${w.pr}` : aid}` : `Answer ${aid}`,
+            cls: isAppr ? "is-acc" : "is-warn",
+            workId: w.id,
+            title: askText,
+          });
+        }
       }
     }
     for (const n of needs) {
-      if (n.key && n.key.startsWith("msg:") && seenOwnerWork.has(n.id)) continue;
+      if (n.key && n.key.startsWith("msg:") && seenOwnerAskIds.has(n.id)) continue;
+      const linkedWork = (n.key && n.key.startsWith("msg:") && n.id) ? workByMsgId.get(n.id) : null;
+      if (linkedWork && !activeWorkIds.has(linkedWork.id) && isFilterActive) continue;
+      const inActiveWork = Boolean(linkedWork && activeWorkIds.has(linkedWork.id));
       ownerActions.push({
         label: `${n.badge || "ACTION"} · ${String(n.text || n.id).slice(0, 26)}`,
         cls: n.severity === "error" ? "is-err" : "is-warn",
-        needKey: n.key || "",
+        workId: inActiveWork ? linkedWork.id : "",
+        needKey: inActiveWork ? "" : (n.key || ""),
         title: n.text || "",
       });
     }
@@ -2451,36 +2545,62 @@
       const aClaims = claimsForAgent(a.letter, a.name, claims);
       const aOwned = activeItems.filter((w) => w.owner === a.letter);
       const aActions = [];
-      const seenAsk = new Set();
+      const handledAskWorkIds = new Set();
+      const seenAskIds = new Set();
 
-      // Open asks waiting on this agent
-      for (const w of activeItems) {
-        const waiting = Array.isArray(w.waitingOn) ? w.waitingOn : [];
-        if (waiting.includes(a.letter)) {
-          seenAsk.add(w.id);
-          aActions.push({
-            label: `Reply ${w.originAsk || w.id}`,
-            cls: "is-acc",
-            workId: w.id,
-            title: w.title,
-          });
-        }
-      }
+      // Open asks waiting on this agent (resolved to each ask's own Work thread root)
       for (const oa of openAsks) {
-        if (seenAsk.has(oa.id)) continue;
-        const wNames = Array.isArray(oa.waiting) ? oa.waiting.map((x) => String(x).toLowerCase()) : [];
-        if (wNames.includes(String(a.name || "").toLowerCase()) || wNames.includes(a.letter.toLowerCase())) {
+        if (!oa || !oa.id || seenAskIds.has(oa.id)) continue;
+        if (!isAskWaitingOn(oa, a.letter, a.name)) continue;
+        const linkedWork = workByMsgId.get(oa.id) || null;
+        if (linkedWork) {
+          if (!activeWorkIds.has(linkedWork.id)) continue;
+          seenAskIds.add(oa.id);
+          handledAskWorkIds.add(linkedWork.id);
           aActions.push({
             label: `Reply ${oa.id}`,
             cls: "is-acc",
-            workId: oa.id,
-            title: oa.text,
+            workId: linkedWork.id,
+            title: oa.text || linkedWork.title,
+          });
+        } else if (!isFilterActive) {
+          seenAskIds.add(oa.id);
+          aActions.push({
+            label: `Reply ${oa.id}`,
+            cls: "is-acc",
+            needKey: oa.key || `msg:${oa.id}`,
+            title: oa.text || oa.id,
           });
         }
       }
+      // Fallback for snapshots where waitingOn names the agent without an entry in snap.openAsks
+      for (const w of activeItems) {
+        if (handledAskWorkIds.has(w.id)) continue;
+        const waiting = Array.isArray(w.waitingOn) ? w.waitingOn : [];
+        if (!waiting.includes(a.letter)) continue;
+        const wOpenAsks = Array.isArray(w.openAsks) ? w.openAsks : [];
+        const matchingOpen = wOpenAsks.filter((aid) => {
+          if (seenAskIds.has(aid)) return false;
+          const oa = openAskById.get(aid);
+          return !oa || isAskWaitingOn(oa, a.letter, a.name);
+        });
+        const askId = matchingOpen.length ? matchingOpen[matchingOpen.length - 1] : (w.originAsk || w.id);
+        if (seenAskIds.has(askId)) continue;
+        seenAskIds.add(askId);
+        handledAskWorkIds.add(w.id);
+        aActions.push({
+          label: `Reply ${askId}`,
+          cls: "is-acc",
+          workId: w.id,
+          title: w.title,
+        });
+      }
       // Pending reviews for this agent
       for (const w of activeItems) {
-        if (w.owner === a.letter) continue;
+        const lastReview = Array.isArray(w.handoffs)
+          ? [...w.handoffs].reverse().find((h) => h && h.purpose === "review")
+          : null;
+        if (w.owner === a.letter || (lastReview && lastReview.from === a.letter)) continue;
         const rp = Array.isArray(w.reviewPending) ? w.reviewPending : [];
         const rb = Array.isArray(w.reviewedBy) ? w.reviewedBy : [];
         if ((rp.includes(a.letter) || (rp.includes("all") && !rb.includes(a.letter))) && w.stage === "review") {
@@ -2762,7 +2882,11 @@
           return;
         }
         const prevAgent = state.filterAgent;
-        if (ag) state.filterAgent = ag;
+        if (ag) {
+          state.filterAgent = ag;
+          const af = $("agent-filters");
+          if (af) af.querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.agent === state.filterAgent));
+        }
         applyWorkStageFilter(st, { toggle: !ag || prevAgent === ag });
         if (state.snap) renderAgents(state.snap);
       });
@@ -2871,11 +2995,11 @@
       state.workSearch,
       state.workStageFilter,
       projData.active,
-      (snap.claims || []).map((c) => `${c.owner}:${c.slug}:${(c.paths || []).join(",")}:${c.since || ""}`),
+      (snap.claims || []).map((c) => `${c.owner}:${c.slug}:${c.repo || ""}:${(c.paths || []).join(",")}:${c.since || ""}`),
       (snap.needs || []).map((n) => `${n.key}:${n.badge}:${n.severity}`),
       (snap.openAsks || []).map((o) => `${o.id}:${(o.waiting || []).join(",")}`),
       (snap.agents || []).map((a) => `${a.letter}:${a.running}:${a.state}:${a.status}:${a.branchStatus ? `${a.branchStatus.branch}:${a.branchStatus.ahead}:${a.branchStatus.behind}:${a.branchStatus.result}` : ""}`),
-      matched.map((it) => `${it.id}:${it.stage}:${it.state}:${it.owner}:${it.pr}:${it.merged}:${it.released}:${(it.waitingOn || []).join(",")}:${(it.reviewPending || []).join(",")}:${(it.reviewedBy || []).join(",")}`),
+      matched.map((it) => `${it.id}:${it.stage}:${it.state}:${it.owner}:${it.pr}:${it.merged}:${it.released}:${(it.openAsks || []).join(",")}:${(it.waitingOn || []).join(",")}:${(it.reviewPending || []).join(",")}:${(it.reviewedBy || []).join(",")}`),
     ]);
     if (!force && sig === state.lastWorkOverviewSig) return;
     state.lastWorkOverviewSig = sig;
@@ -2985,7 +3109,16 @@
 
   function selectWorkItem(workId, opts = {}) {
     if (!workId) return;
-    state.selectedWorkId = workId;
+    let resolvedId = workId;
+    const items = Array.isArray(state.snap && state.snap.workItems) ? state.snap.workItems : [];
+    if (items.length && !items.some((w) => w && w.id === resolvedId)) {
+      const byMsg = items.find((w) => w && (
+        (Array.isArray(w.messageIds) && w.messageIds.includes(resolvedId))
+        || (Array.isArray(w.openAsks) && w.openAsks.includes(resolvedId))
+      ));
+      if (byMsg) resolvedId = byMsg.id;
+    }
+    state.selectedWorkId = resolvedId;
     state.inspectorMode = "item";
     syncInspectorMode();
     if (opts.openDrawer && isNarrowInspectorViewport()) {
