@@ -6,6 +6,11 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.0.0", (
+        'A new Workbench layout: a crew rail, a Work column with Work, Conversation, Runs and Releases tabs, and an Inspector for what needs you.',
+        'Work items now track six stages, including merged and released, and handoffs carry typed evidence such as tests and commits.',
+        'Responsive Inspector controls below 1280 px, plus a calmer theme and a command palette (Ctrl+P).',
+    )),
     ("9.3.0", (
         'A calmer look: shared colours for dark and light themes, new agent colours, and a check that text stays readable in every theme.',
         'Confetti and snow are off by default; turn them on in Settings > Appearance.',
