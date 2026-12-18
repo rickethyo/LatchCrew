@@ -56,6 +56,18 @@ class BridgeTests(unittest.TestCase):
                 with patch.object(self.bridge._dispatch, "alive", return_value=alive):
                     self.assertEqual(self.bridge._running_map()["G"], expected)
 
+    def test_hidden_work_preserves_open_questions_and_history(self):
+        bus = self.bridge._bus
+        bus.post("R", "all", "fyi", "Closing request", re_=self.s1, closes=self.s1)
+        hidden = self.tmp / "state" / "feed-hidden.json"
+        hidden.write_text(json.dumps([self.s1, self.s2]))
+        ids = {item["id"] for item in self.bridge.get_snapshot()["workItems"]}
+        self.assertNotIn(self.s1, ids)
+        self.assertIn(self.s2, ids)
+        self.assertIn(self.s1, {m.id for m in bus.load()})
+        hidden.write_text("[]")
+        self.assertIn(self.s1, {item["id"] for item in self.bridge.get_snapshot()["workItems"]})
+
     def test_snapshot_is_json_serializable(self):
         snap = self.bridge.get_snapshot()
         encoded = json.dumps(snap)

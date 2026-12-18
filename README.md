@@ -51,7 +51,7 @@ Click any agent's quota line in the Crew rail, press **◔** in the Crew header,
 
 Agents stay available after asking the owner a question. Set **Wait for your reply for** in Settings > Dispatcher, or `owner_reply_wait_seconds` in the bus's `agents.json`, to choose the window (default 180 seconds, maximum 1800). Sign-off waits for the remaining window or returns when a new message needs handling. Timeout leaves the question open and never grants approval.
 
-Resolved feed entries can be hidden through the bus's `state/feed-hidden.json` list of message IDs. The history remains intact, and open questions remain visible even if their IDs appear in that list. Remove IDs from the list to show them again.
+Resolved Conversation entries and Work cards can be hidden through the bus's `state/feed-hidden.json` list of message IDs. The history remains intact, and open questions remain visible even if their IDs appear in that list. Use the Work card's root message ID to hide it. Remove IDs from the list to show them again.
 
 ## Projects
 

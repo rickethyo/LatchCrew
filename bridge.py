@@ -718,6 +718,11 @@ class BusBridge:
                 msgs, self._bus.links, open_asks, running, self._letter_of, iso=self._iso,
                 projects=self._bus.known_projects() if hasattr(self._bus, "known_projects") else (),
                 stage_cache=self._work_stages)
+            # Hide resolved work using the same reversible history preferences.
+            # Open questions always remain visible, just as in Conversation.
+            workitems = [item for item in workitems
+                         if item["id"] not in hidden or item["openAsks"]]
+
 
             other_asks = []
             for m in open_asks:
