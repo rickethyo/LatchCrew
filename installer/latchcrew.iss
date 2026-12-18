@@ -5,7 +5,7 @@
   #error PayloadDir must identify the verified onedir payload
 #endif
 #define AppName "LatchCrew"
-#define AppVersion "9.2.1"
+#define AppVersion "9.2.2"
 #define AppExe "LatchCrew.exe"
 #ifndef BootstrapExe
   #define BootstrapExe PayloadDir + "\..\..\v8-onefile\LatchCrew.exe"
