@@ -378,12 +378,12 @@
         if (low.startsWith("your name") || low.startsWith("names can't change")) {
           return { field: "owner", letter: "R", message: e };
         }
-        const nm = e.match(/^agent\s+([ASG])'s\s+name\b/i);
+        const nm = e.match(/^agent\s+([A-Z])'s\s+name\b/i);
         if (nm) {
           const letter = nm[1].toUpperCase();
           return { field: `agents.${letter}.name`, letter, message: e };
         }
-        const m = e.match(/^([ASG]):\s*(.*)$/);
+        const m = e.match(/^([A-Z]):\s*(.*)$/);
         const letter = m ? m[1] : "";
         let field = "";
         if (letter) {
@@ -1533,13 +1533,28 @@
         <ul class="val-list">
           ${errs.map((e) => {
             const targetStep = e.field === "busDir" ? 1 : 2;
-            return `<li class="val-err"><span>• ${esc(e.message)}</span><button type="button" class="val-jump" data-jump="${targetStep}">Fix in Step ${targetStep}</button></li>`;
+            const branchFix = e.letter && /not on the configured Git branch/i.test(e.message)
+              ? `<button type="button" class="val-jump" data-worktree="${esc(e.letter)}">Make worktree</button>` : "";
+            return `<li class="val-err"><span>• ${esc(e.message)}</span>${branchFix}<button type="button" class="val-jump" data-jump="${targetStep}">Fix in Step ${targetStep}</button></li>`;
           }).join("")}
           ${warns.map((w) => `<li class="val-warn"><span>⚠ ${esc(w)}</span></li>`).join("")}
         </ul>
       `;
       box.querySelectorAll("[data-jump]").forEach((btn) => {
         btn.addEventListener("click", () => goToStep(Number(btn.dataset.jump)));
+      });
+      // An agent whose branch has no folder: make a worktree on it next to the repository, like the project picker.
+      box.querySelectorAll("[data-worktree]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const letter = btn.dataset.worktree;
+          const cfg = state.config.agents && state.config.agents[letter];
+          if (!cfg || !api() || !api().make_agent_worktree) return;
+          btn.disabled = true;
+          const out = await api().make_agent_worktree(cfg.cwd, cfg.branch, agentDisplayName(letter));
+          if (out && out.ok && out.cwd) { cfg.cwd = out.cwd; state.saved = false; }
+          showToast((out && out.message) || "", !(out && out.ok));
+          await runValidation();
+        });
       });
     }
 
@@ -1749,6 +1764,10 @@
             mergedErrors.unshift(ne);
           }
         }
+        // Agents setup moved to the worktree on their branch: keep that in the form, so saving keeps it too.
+        Object.entries((res && res.placed) || {}).forEach(([letter, cwd]) => {
+          if (state.config.agents && state.config.agents[letter]) { state.config.agents[letter].cwd = cwd; state.saved = false; }
+        });
         state.validation = {
           ...(res || {}),
           ok: Boolean(res && res.ok) && mergedErrors.length === 0,

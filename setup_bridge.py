@@ -14,6 +14,7 @@ import agent_tools
 import github_access
 import starter_repository
 import party_names
+import projects
 from app_version import VERSION
 from core import updater as release_updater
 
@@ -128,12 +129,52 @@ class SetupBridge:
         try: return {"ok": True, "cmd": agent_models.apply(cmd, model, effort)}
         except (ValueError, TypeError, IndexError) as error: return {"ok": False, "message": str(error)}
 
+    @staticmethod
+    def _folder_on_branch(cwd, branch):
+        """cwd itself when it is on branch, else the repository's worktree that is, else None."""
+        ok, current = projects._git(cwd, "branch", "--show-current")
+        if ok and current.strip() == branch: return cwd
+        return next((t["path"] for t in projects.worktrees(cwd) if t["branch"] == branch), None)
+
+    def _place(self, data):
+        """Point each enabled agent with a Git branch at the worktree on that branch when its folder isn't on it,
+        e.g. an agent re-added in setup whose folder is still the main checkout. {letter: new folder}."""
+        moved = {}
+        agents = data.get("agents") if isinstance(data, dict) else None
+        if not isinstance(agents, dict): return moved
+        for letter, agent in agents.items():
+            if not isinstance(agent, dict) or not agent.get("enabled", True): continue
+            cwd, branch = agent.get("cwd"), str(agent.get("branch") or "").strip()
+            if not branch or not isinstance(cwd, str) or not Path(cwd).is_dir(): continue
+            found = self._folder_on_branch(cwd, branch)
+            if found and os.path.normcase(os.path.realpath(found)) != os.path.normcase(os.path.realpath(cwd)):
+                agent["cwd"] = moved[letter] = found
+        return moved
+
+    def make_agent_worktree(self, cwd, branch, name=""):
+        """Create a worktree on branch next to cwd's repository, the way the project picker does. {ok, cwd, message}."""
+        branch = str(branch or "").strip()
+        info = projects.describe(str(cwd or ""))
+        if not branch: return {"ok": False, "message": "Type a Git branch first."}
+        if not info.get("git"): return {"ok": False, "message": "The working folder is not in a Git repository."}
+        existing = self._folder_on_branch(info["top"], branch)
+        if existing: return {"ok": True, "cwd": existing, "message": f"Using the worktree on {branch}: {existing}"}
+        top = Path(info["top"])
+        folder = str(top.parent / f"{top.name}-{str(name).strip() or branch.split('/')[0]}")
+        project = {"path": str(top), "allowedBranches": [branch], "baseBranch": info.get("defaultBranch") or "main"}
+        problem = projects.make_worktree(project, folder, branch)
+        if problem: return {"ok": False, "message": f"Could not make the worktree: {problem}"}
+        return {"ok": True, "cwd": folder, "message": f"Made {folder} on {branch}."}
+
     def validate_config(self, bus_dir, data):
         try:
             data = self._merge(bus_dir, data)
+            moved = self._place(data)
             errors = agent_setup.validate_config(data, self._configs.get(str(Path(bus_dir).resolve())))
             if not (Path(bus_dir) / "bus.py").is_file(): errors.append("Selected folder has no installed bus core.")
-            return {"ok": not errors, "errors": errors, "warnings": self._warnings(data) if isinstance(data, dict) else [], "normalized": data}
+            warnings = [f"{x}: working folder set to {f}, the worktree on its Git branch." for x, f in moved.items()]
+            return {"ok": not errors, "errors": errors, "placed": moved,
+                    "warnings": warnings + (self._warnings(data) if isinstance(data, dict) else []), "normalized": data}
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             return {"ok": False, "errors": [str(error)], "warnings": []}
 
@@ -141,6 +182,7 @@ class SetupBridge:
         key = str(Path(bus_dir).resolve())
         try:
             data = self._merge(bus_dir, data)
+            self._place(data)
             result = agent_setup.save_config(key, data, replace, self._versions.get(key))
             if result["ok"]:
                 self._bus_dir = Path(key)

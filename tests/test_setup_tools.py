@@ -210,3 +210,37 @@ class BusAccessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(shutil.which("git"), "needs Git")
+class AgentWorktreeTests(unittest.TestCase):
+    """An agent re-added in setup whose folder is the main checkout but whose branch has its own worktree."""
+    def setUp(self):
+        import setup_bridge
+        self.tmp = Path(tempfile.mkdtemp(prefix="lc-worktree-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.repo = self.tmp / "app"
+        git = lambda *a: subprocess.run(["git", "-C", str(self.repo), *a], check=True, capture_output=True)
+        self.repo.mkdir()
+        git("init", "-q", "-b", "main"); git("-c", "user.name=Ann", "-c", "user.email=ann@example.com", "commit", "-q", "--allow-empty", "-m", "first")
+        git("worktree", "add", "-q", "-b", "copilot/main", str(self.tmp / "app-Copilot"))
+        self.bridge = setup_bridge.SetupBridge(self.tmp)
+
+    def test_an_agent_moves_to_the_worktree_on_its_branch(self):
+        data = {"agents": {"P": {"cwd": str(self.repo), "branch": "copilot/main"},
+                           "X": {"cwd": str(self.repo), "branch": "main"},
+                           "S": {"cwd": str(self.repo), "branch": "grok/main", "enabled": False}}}
+        moved = self.bridge._place(data)
+        self.assertEqual(list(moved), ["P"])
+        self.assertEqual(Path(data["agents"]["P"]["cwd"]).resolve(), (self.tmp / "app-Copilot").resolve())
+
+    def test_make_worktree_creates_one_for_a_new_branch_and_reuses_an_existing_one(self):
+        out = self.bridge.make_agent_worktree(str(self.repo), "grok/main", "Grok")
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(Path(out["cwd"]), self.tmp / "app-Grok")
+        current = subprocess.run(["git", "-C", out["cwd"], "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
+        self.assertEqual(current, "grok/main")
+        again = self.bridge.make_agent_worktree(str(self.repo), "copilot/main", "Copilot")
+        self.assertTrue(again["ok"])
+        self.assertEqual(Path(again["cwd"]).resolve(), (self.tmp / "app-Copilot").resolve())
+        self.assertFalse(self.bridge.make_agent_worktree(str(self.tmp), "grok/main")["ok"])   # not a repository
