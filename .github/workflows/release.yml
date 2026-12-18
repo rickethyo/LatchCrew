@@ -1,0 +1,91 @@
+name: Release
+# Builds main on GitHub's Windows runner and creates a DRAFT release. The owner publishes the draft.
+# Start it from the Actions tab (Release > Run workflow) or: gh workflow run release.yml --ref main
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and test only; create no release
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check the version
+        id: version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = python -c "from app_version import VERSION; print(VERSION)"
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid app version in app_version.py' }
+          $iss = [regex]::Match((Get-Content installer/latchcrew.iss -Raw), '#define AppVersion "([^"]+)"').Groups[1].Value
+          if ($iss -ne $version) { throw "installer/latchcrew.iss says $iss, app_version.py says $version" }
+          $notes = python -c "import whats_new; print(whats_new.CHANGES[0][0])"
+          if ($notes -ne $version) { throw "whats_new.py has no entry for $version. Cut the version with tools/set_version.py." }
+          # Drafts have no tag yet, so compare against the release list rather than tags.
+          $existing = @(gh release list --repo $env:GITHUB_REPOSITORY --limit 100 --json tagName --jq '.[].tagName')
+          if ($LASTEXITCODE) { throw 'Could not list releases' }
+          if ($existing -contains "v$version") {
+            if ('${{ inputs.dry_run }}' -ne 'true') { throw "A release for v$version already exists. Raise the version first." }
+            Write-Warning "A release for v$version already exists; a real run would stop here."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Releasing $version from $env:GITHUB_SHA"
+      - run: python -m pip install --disable-pip-version-check -r requirements-build.txt
+      - run: python -m unittest discover -s tests
+      - run: python build_exe.py --mode onedir
+      - run: python build_exe.py --mode onefile
+      - name: Packaging checks
+        env:
+          RUN_FROZEN_PACKAGING: '1'
+        run: python -m unittest discover -s tests -p test_frozen_packaging.py
+      - name: Compile the installer
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          if ($LASTEXITCODE) { throw 'Could not install Inno Setup' }
+          $compiler = @("$env:ProgramFiles\Inno Setup 7\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
+                        "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $compiler) { throw 'Inno Setup compiler was not found' }
+          $payload = (Resolve-Path 'dist/v8-onedir/LatchCrew').Path
+          & $compiler /Q "/DPayloadDir=$payload" installer/latchcrew.iss
+          if ($LASTEXITCODE) { throw "Inno Setup failed (exit $LASTEXITCODE)" }
+      - name: Checksum and fresh-PC checklist
+        shell: pwsh
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $setup = Get-Item dist/setup/LatchCrew-v8-Setup.exe
+          $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($setup.Name)" | Set-Content "$($setup.FullName).sha256" -Encoding ascii
+          $steps = Get-Content docs/RELEASE-CHECKLIST.md -Raw
+          "# LatchCrew $version fresh-PC walkthrough`r`n`r`nCommit $env:GITHUB_SHA`r`nInstaller $($setup.Name)`r`nSHA-256 $hash`r`n`r`n$steps" |
+            Set-Content (Join-Path $setup.DirectoryName "LatchCrew-$version-fresh-pc-checklist.md") -Encoding utf8
+          "### LatchCrew $version`nSHA-256 ``$hash``" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LatchCrew-${{ steps.version.outputs.version }}-setup
+          path: dist/setup/*
+      - name: Create the draft release
+        if: ${{ !inputs.dry_run }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          gh release create "v$version" dist/setup/LatchCrew-v8-Setup.exe dist/setup/LatchCrew-v8-Setup.exe.sha256 `
+            --repo $env:GITHUB_REPOSITORY --draft --target $env:GITHUB_SHA --title "LatchCrew $version" --generate-notes
+          if ($LASTEXITCODE) { throw 'Could not create the draft release' }
+          # Drafts don't appear in the app's latest-release check until the owner publishes them.
