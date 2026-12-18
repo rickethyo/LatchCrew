@@ -15,6 +15,7 @@ import github_access
 import starter_repository
 import party_names
 import projects
+import ui_prefs
 from app_version import VERSION
 from core import updater as release_updater
 
@@ -218,6 +219,14 @@ class SetupBridge:
             return {"ok": True, "message": "Setup complete."}
         except (OSError, ValueError) as error:
             return {"ok": False, "message": str(error)}
+
+    # ---- look and feel (theme): the same bus-folder file the console uses, so updates keep it ----
+    def get_ui_prefs(self):
+        return {"ok": True, "prefs": ui_prefs.read(self._bus_dir)}
+
+    def save_ui_prefs(self, changes):
+        try: return ui_prefs.save(self._bus_dir, changes)
+        except OSError as error: return {"ok": False, "output": f"Could not save preferences: {error}"}
 
     # ---- release updates: setup offers a newer LatchCrew before the user configures an old one ----
     def get_update_status(self):

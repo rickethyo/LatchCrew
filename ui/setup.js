@@ -182,7 +182,7 @@
     document.documentElement.dataset.theme = valid;
     const sel = $("theme-select");
     if (sel && sel.value !== valid) sel.value = valid;
-    try { localStorage.setItem("latchcrew.theme", valid); } catch (_) {}
+    try { if (window.LatchPrefs) window.LatchPrefs.set("latchcrew.theme", valid); else localStorage.setItem("latchcrew.theme", valid); } catch (_) {}
     if (window.TurnHubAmbient && typeof window.TurnHubAmbient.setTheme === "function") {
       window.TurnHubAmbient.setTheme(valid);
     }
@@ -2187,6 +2187,7 @@
   }
 
   async function boot() {
+    if (window.LatchPrefs) await Promise.race([window.LatchPrefs.load(), new Promise((r) => setTimeout(r, 1500))]);
     initTheme();
     wireEvents();
     wireUpdate();

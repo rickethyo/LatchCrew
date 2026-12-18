@@ -1,5 +1,8 @@
 /* LatchCrew Desktop frontend controller (pywebview JS↔Python bridge). */
 (() => {
+  // Look-and-feel preferences persist in the bus folder via prefs.js (WebView2 forgets localStorage).
+  const savePref = (k, v) => { if (window.LatchPrefs) window.LatchPrefs.set(k, v); else localStorage.setItem(k, v); };
+  const dropPref = (k) => { if (window.LatchPrefs) window.LatchPrefs.remove(k); else localStorage.removeItem(k); };
   const state = {
     settings: null,           // what Settings shows (get_settings)
     settingsSection: "general",
@@ -37,6 +40,7 @@
     pendingFullPerm: null,
     updater: null,
     updaterBusy: "",
+    updateNotified: "",   // the version the user was already told about this session
     dismissedUpdateKey: "",
     confirmInstallOpen: false,
     expandedThreads: new Set(),
@@ -599,14 +603,14 @@
     });
   }
 
-  function showToast(msg, isError = false) {
+  function showToast(msg, isError = false, ms = 4200) {
     if (!msg) return;
     const el = $("toast");
     el.textContent = msg;
     el.className = "toast" + (isError ? " error" : "");
     el.hidden = false;
     clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => { el.hidden = true; }, 4200);
+    state.toastTimer = setTimeout(() => { el.hidden = true; }, ms);
   }
 
   function api() {
@@ -811,6 +815,13 @@
     const caps = getUpdaterApi();
     const isStatic = Boolean(window.__STATIC_SNAPSHOT__);
     const shaBlocked = Boolean(u.release && u.release.shaMissing);
+
+    // Tell the user once per new version, whether the startup check or the hourly check found it.
+    if (!isStatic && u.updateAvailable && u.latestVersion && u.latestVersion !== u.currentVersion
+        && state.updateNotified !== u.latestVersion && u.phase === "available") {
+      state.updateNotified = u.latestVersion;
+      showToast(`LatchCrew ${formatVersion(u.latestVersion)} is available. Click ↑ ${formatVersion(u.latestVersion)} at the top to review and install it.`, false, 12000);
+    }
 
     // 1. Topbar button state (hidden when idle/current; surfaces when an update is active)
     const topBtn = $("btn-updates");
@@ -5071,7 +5082,7 @@
         ws.style.removeProperty("--inspector-width");
       }
       if (save) {
-        try { localStorage.removeItem("latchcrew.splitPct"); } catch (_) {}
+        try { dropPref("latchcrew.splitPct"); } catch (_) {}
       }
       return;
     }
@@ -5083,7 +5094,7 @@
       ws.style.setProperty("--inspector-width", `clamp(300px, ${inspPct}%, 520px)`);
     }
     if (save) {
-      try { localStorage.setItem("latchcrew.splitPct", String(clamped)); } catch (_) {}
+      try { savePref("latchcrew.splitPct", String(clamped)); } catch (_) {}
     }
   }
 
@@ -5125,7 +5136,7 @@
     }
     const sel = $("density-select");
     if (sel && sel.value !== next) sel.value = next;
-    try { localStorage.setItem("latchcrew.density", next); } catch (_) {}
+    try { savePref("latchcrew.density", next); } catch (_) {}
     if (notify) showToast(`Layout density: ${next === "compact" ? "Compact" : "Comfortable"}`, false);
   }
 
@@ -5133,7 +5144,7 @@
     state.richFormat = Boolean(enabled);
     const chk = $("rich-format-toggle");
     if (chk) chk.checked = state.richFormat;
-    try { localStorage.setItem("latchcrew.richFormat", state.richFormat ? "1" : "0"); } catch (_) {}
+    try { savePref("latchcrew.richFormat", state.richFormat ? "1" : "0"); } catch (_) {}
     if (state.snap) renderFeed(state.snap, true);
     if (notify) showToast(`Rich developer formatting: ${state.richFormat ? "ON" : "OFF"}`, false);
   }
@@ -5142,7 +5153,7 @@
     state.ambientParticles = Boolean(enabled);
     const chk = $("ambient-particles-toggle");
     if (chk) chk.checked = state.ambientParticles;
-    try { localStorage.setItem("latchcrew.ambientParticles", state.ambientParticles ? "1" : "0"); } catch (_) {}
+    try { savePref("latchcrew.ambientParticles", state.ambientParticles ? "1" : "0"); } catch (_) {}
     if (window.TurnHubAmbient && typeof window.TurnHubAmbient.setParticles === "function") {
       window.TurnHubAmbient.setParticles(state.ambientParticles);
     }
@@ -6126,7 +6137,7 @@
     const sel = $("theme-select");
     if (sel && sel.value !== valid) sel.value = valid;
     renderThemeSwatches(valid);
-    try { localStorage.setItem("latchcrew.theme", valid); } catch (_) {}
+    try { savePref("latchcrew.theme", valid); } catch (_) {}
     if (window.TurnHubAmbient && typeof window.TurnHubAmbient.setTheme === "function") {
       window.TurnHubAmbient.setTheme(valid);
     }
@@ -6175,7 +6186,9 @@
     }
   }
 
-  function boot() {
+  async function boot() {
+    // Saved look and feel lives in the bus folder; wait briefly for it so the theme doesn't flash back to default.
+    if (window.LatchPrefs) await Promise.race([window.LatchPrefs.load(), new Promise((r) => setTimeout(r, 1500))]);
     initTheme();
     initPreferences();
     renderPartiesChrome();
