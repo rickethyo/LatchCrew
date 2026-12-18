@@ -1143,6 +1143,18 @@ def c_post(a):
         if mid: ids.append(mid)
     report_unread(x)
 
+def remote_head(cwd, branch):
+    """The branch's current head on the remote (asked with ls-remote, so a stale origin/<branch> can't vouch for a
+    replaced head); fetched if it isn't local yet. Falls back to the cached ref only when the remote can't be reached."""
+    import align
+    ok, out = align.git(cwd, "ls-remote", "origin", f"refs/heads/{branch}")
+    if not ok: return f"origin/{branch}" if align.git(cwd, "rev-parse", "--verify", "-q", f"origin/{branch}")[0] else None
+    sha = out.split()[0] if out.split() else None
+    if sha and not align.git(cwd, "cat-file", "-e", f"{sha}^{{commit}}")[0]:
+        align.git(cwd, "fetch", "-q", "origin", f"refs/heads/{branch}")
+        if not align.git(cwd, "cat-file", "-e", f"{sha}^{{commit}}")[0]: return None
+    return sha
+
 def commit_coverage(letter, commit, branch=None):
     """Is a commit a handoff cites reachable: an ancestor of the main branch, or of the pushed head of the branch's
     open PR? Returns (covered, note). Reads the poster's checkout without fetching; never refuses a post."""
@@ -1153,7 +1165,8 @@ def commit_coverage(letter, commit, branch=None):
         return False, f"commit {commit} isn't in {cwd}; check it was committed and pushed"
     base = align.base_ref(cwd)
     if align.git(cwd, "merge-base", "--is-ancestor", commit, base)[0]: return True, f"commit {commit} is on {base}"
-    if branch and align.git(cwd, "merge-base", "--is-ancestor", commit, f"origin/{branch}")[0]:
+    head = remote_head(cwd, branch) if branch else None
+    if head and align.git(cwd, "merge-base", "--is-ancestor", commit, head)[0]:
         if align.has_open_pr(cwd, branch): return True, f"commit {commit} is in the open PR for {branch}"
         return False, f"commit {commit} is pushed to {branch} but isn't on {base} and {branch} has no open PR: open one"
     return False, (f"commit {commit} isn't on {base}" + (f" or origin/{branch}" if branch else "")
@@ -1204,11 +1217,20 @@ def c_limit(a):
 def review_stats(msgs, dispatch_log="", since=None, topic=None):
     """The v6-style review numbers: messages, asks closed and how fast, wakes and clean exits."""
     msgs = [m for m in msgs if (not since or m.t >= since) and (not topic or m.topic == topic)]
-    first_close = {}
+    # Per ask: when each sender closed it first. Fully closed when the owner or the ask's sender closes it, or every
+    # addressee has (open_asks' rule); the time is the last of those closures.
+    closed_at = {}
     for m in msgs:
-        for c in m.closes: first_close.setdefault(c, m.t)
+        for c in m.closes: closed_at.setdefault(c, {}).setdefault(m.frm, m.t)
     asks = [m for m in msgs if m.kind == "ask"]
-    waits = sorted((first_close[m.id] - m.t).total_seconds() / 60 for m in asks if m.id in first_close)
+    def full_close(m):
+        by = closed_at.get(m.id, {})
+        for who in (OWNER, m.frm):
+            if who in by: return by[who]
+        need = [NAMES[x] for x in addressees(m)]
+        return max(by[n] for n in need) if need and all(n in by for n in need) else None
+    ends = {m.id: full_close(m) for m in asks}
+    waits = sorted((ends[m.id] - m.t).total_seconds() / 60 for m in asks if ends[m.id])
     median = None
     if waits:
         k = len(waits) // 2

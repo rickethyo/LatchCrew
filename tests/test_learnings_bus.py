@@ -125,6 +125,30 @@ class LearningsBusTests(unittest.TestCase):
         self.assertTrue(self.bus.commit_coverage("S", late, "codex/main")[0])
         self.assertFalse(self.bus.commit_coverage("S", "0" * 40)[0])
 
+    def test_coverage_checks_the_current_remote_head_not_a_stale_ref(self):
+        if not shutil.which("git"): self.skipTest("git not installed")
+        origin = self.root / "origin.git"; work = self.root / "work"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+        subprocess.run(["git", "clone", "-q", str(origin), str(work)], check=True, capture_output=True)
+        for k, v in (("user.name", "Ann"), ("user.email", "ann@example.com")): self.git(work, "config", k, v)
+        (work / "a.txt").write_text("1"); self.git(work, "add", "."); self.git(work, "commit", "-qm", "one")
+        self.git(work, "push", "-q", "origin", "HEAD:main"); self.git(work, "fetch", "-q")
+        self.git(work, "checkout", "-q", "-b", "t"); (work / "a.txt").write_text("2"); self.git(work, "commit", "-qam", "c")
+        stale = self.git(work, "rev-parse", "HEAD")
+        self.git(work, "push", "-q", "origin", "HEAD:codex/main"); self.git(work, "fetch", "-q")
+        # replace the remote head with a different descendant of main; local origin/codex/main stays stale
+        other = self.root / "other"
+        subprocess.run(["git", "clone", "-q", str(origin), str(other)], check=True, capture_output=True)
+        for k, v in (("user.name", "Bo"), ("user.email", "bo@example.com")): self.git(other, "config", k, v)
+        (other / "b.txt").write_text("x"); self.git(other, "add", "."); self.git(other, "commit", "-qm", "d")
+        self.git(other, "push", "-q", "-f", "origin", "HEAD:codex/main")
+        self.assertEqual(self.git(work, "rev-parse", "origin/codex/main"), stale)
+        (self.root / "agents.json").write_text(json.dumps({"agents": {"S": {"cmd": ["x"], "cwd": str(work)}}}))
+        align = importlib.import_module("align"); align.has_open_pr = lambda cwd, branch: True
+        ok, note = self.bus.commit_coverage("S", stale, "codex/main")
+        self.assertFalse(ok, note)
+        self.assertTrue(self.bus.commit_coverage("S", self.git(other, "rev-parse", "HEAD"), "codex/main")[0])
+
     def test_coverage_problem_warns_but_still_posts(self):
         self.bus.commit_coverage = lambda letter, commit, branch=None: (False, "commit abc isn't on origin/main")
         m, err = self.handoff("S", "A", commit="abc", branch="codex/main")
@@ -153,6 +177,21 @@ class LearningsBusTests(unittest.TestCase):
         self.assertEqual((s["wakes"], s["exits"], s["clean_exits"]), (2, 2, 1))
         later = datetime(2030, 1, 1, tzinfo=timezone.utc)
         self.assertEqual(self.bus.review_stats(self.bus.load(), log, since=later)["messages"], 0)
+
+    def test_review_stats_counts_a_multi_recipient_ask_closed_only_when_all_answer(self):
+        self.bus.active_agents = lambda: ["A", "S"]
+        ask = self.run_quiet(self.bus.post, "R", "A,S", "ask", "Both of you: status?")[0]
+        self.run_quiet(self.bus.post, "A", "R", "fyi", "mine is fine", re_=ask, closes=ask)
+        s = self.bus.review_stats(self.bus.load())
+        self.assertEqual((s["asks"], s["asks_closed"], s["median_close_minutes"]), (1, 0, None))
+        self.assertEqual([m.id for m in self.bus.open_asks(self.bus.load())], [ask])
+        self.run_quiet(self.bus.post, "S", "R", "fyi", "mine too", re_=ask, closes=ask)
+        s = self.bus.review_stats(self.bus.load())
+        self.assertEqual(s["asks_closed"], 1); self.assertFalse(self.bus.open_asks(self.bus.load()))
+        # the sender closing it closes it for everyone
+        ask2 = self.run_quiet(self.bus.post, "R", "A,S", "ask", "Second?")[0]
+        self.run_quiet(self.bus.post, "R", "A,S", "fyi", "never mind", re_=ask2, closes=ask2)
+        self.assertEqual(self.bus.review_stats(self.bus.load())["asks_closed"], 2)
 
     def test_cli_has_new_commands(self):
         for cmd, words in (("limit", ("--minutes", "--by")), ("stats", ("--since",)), ("handoff", ("--review", "--attach"))):
