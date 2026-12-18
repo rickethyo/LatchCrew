@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -35,7 +36,7 @@ PROVIDER_SOURCES = {
     "claude": "claude -p /usage",
     "agy": "agy usage --json",
     "codex": "codex app-server",
-    "copilot": "gh api copilot_internal/user",
+    "copilot": "copilot account.getQuota",
 }
 
 CACHE_TTL_SECONDS = 240
@@ -818,6 +819,140 @@ def probe_claude(cmd=None, timeout: float = PROBE_TIMEOUT_SECONDS) -> dict:
     return parse_claude_usage(res.stdout, observed_at=observed)
 
 
+def parse_copilot_quota(payload: dict, observed_at: str = "") -> dict:
+    """Normalize SDK account.getQuota snapshots; never treat per-run stats as quota.
+
+    The CLI uses chat entitlement for token billing and premium_interactions for
+    legacy billing. Zero-entitlement placeholders must not become empty meters.
+    """
+    obs = _unavailable("copilot", PROVIDER_SOURCES["copilot"], observed_at or _utc_now_iso(),
+                       "No account quota returned by GitHub Copilot CLI.")
+    if not isinstance(payload, dict) or "error" in payload:
+        obs["note"] = "Copilot account quota unavailable; check CLI sign-in and version."
+        return obs
+    result = payload.get("result", payload)
+    snapshots = result.get("quotaSnapshots") if isinstance(result, dict) else None
+    if not isinstance(snapshots, dict):
+        return obs
+
+    groups = []
+    selected = None
+    unlimited = False
+    for key, title in (("chat", "Chat"), ("premium_interactions", "Premium requests"),
+                       ("completions", "Completions")):
+        raw = snapshots.get(key)
+        if not isinstance(raw, dict):
+            continue
+        if raw.get("isUnlimitedEntitlement") is True:
+            if key != "completions":
+                unlimited = True
+            continue
+        entitlement = raw.get("entitlementRequests")
+        remaining = raw.get("remainingPercentage")
+        if isinstance(remaining, bool) or not isinstance(remaining, (int, float)) or not math.isfinite(remaining):
+            continue
+        if isinstance(entitlement, bool) or not isinstance(entitlement, (int, float)) or not math.isfinite(entitlement) or entitlement <= 0:
+            continue
+        rem = round(max(0, min(100, remaining)))
+        unit = "AI credits" if key == "chat" and raw.get("tokenBasedBilling") is True else "requests"
+        used = raw.get("usedRequests")
+        description = f"{rem}% remaining"
+        if isinstance(used, (int, float)) and not isinstance(used, bool) and math.isfinite(used):
+            description += f"; {used:g}/{entitlement:g} {unit} used"
+        if raw.get("usageAllowedWithExhaustedQuota") is True or raw.get("overageAllowedWithExhaustedQuota") is True:
+            description += "; additional usage allowed"
+        bucket = {
+            "id": f"copilot-{key}", "label": "plan", "name": f"{title} plan quota",
+            "window": "plan", "remainingPct": rem, "usedPct": 100 - rem,
+            "resetsAt": _normalize_iso(raw.get("resetDate")), "description": description,
+        }
+        group = {"name": title, "description": "Account-wide entitlement", "buckets": [bucket]}
+        groups.append(group)
+        if key != "completions" and (selected is None or
+                (key == "premium_interactions" and raw.get("tokenBasedBilling") is not True)):
+            selected = group
+    # Completions are a separate IDE entitlement, not the coding agent's quota.
+    if selected:
+        obs.update(status="ok", selectedGroup=selected["name"], primary=selected["buckets"][0],
+                   buckets=selected["buckets"], groups=groups,
+                   note="Account entitlement only; session and weekly limits are not returned by this endpoint.")
+    elif unlimited:
+        obs.update(status="summary", summary="Unlimited Copilot account entitlement", note="")
+    return obs
+
+
+def probe_copilot(cmd=None, timeout: float = PROBE_TIMEOUT_SECONDS) -> dict:
+    """Read quota over the CLI's SDK stdio transport, without creating a session.
+
+    Protocol: github/copilot-sdk python/copilot/{_jsonrpc.py,_generated/rpc.py}.
+    Do not fall back to -p /usage: it can send the text to an LLM and spend quota.
+    """
+    observed = _utc_now_iso()
+    source = PROVIDER_SOURCES["copilot"]
+    exe = _resolve_executable("copilot", cmd)
+    if not exe:
+        return _unavailable("copilot", source, observed, "GitHub Copilot CLI not found.")
+    try:
+        proc = subprocess.Popen(
+            [exe, "--headless", "--stdio", "--no-auto-update"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            cwd=tempfile.gettempdir(),
+            env={k: v for k, v in os.environ.items() if not k.startswith(("LATCHCREW_", "AGENTBUS_"))},
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except OSError:
+        return _unavailable("copilot", source, observed, "Could not start GitHub Copilot CLI.")
+    timed_out = threading.Event()
+
+    def expire():
+        timed_out.set()
+        _terminate_process(proc)
+
+    timer = threading.Timer(timeout, expire)
+    timer.daemon = True
+    timer.start()
+    try:
+        data = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "account.getQuota", "params": {}}).encode("utf-8")
+        proc.stdin.write(f"Content-Length: {len(data)}\r\n\r\n".encode("ascii") + data)
+        proc.stdin.flush()
+        for _ in range(80):
+            length = None
+            for _ in range(16):
+                line = proc.stdout.readline(256)
+                if not line or len(line) >= 256:
+                    raise ValueError("Invalid RPC header")
+                if line in (b"\r\n", b"\n"):
+                    break
+                if line.lower().startswith(b"content-length:"):
+                    length = int(line.split(b":", 1)[1])
+            else:
+                raise ValueError("Too many RPC headers")
+            if length is None or not 0 < length <= 1024 * 1024:
+                raise ValueError("Invalid RPC length")
+            chunks = bytearray()
+            while len(chunks) < length:
+                chunk = proc.stdout.read(length - len(chunks))
+                if not chunk:
+                    raise ValueError("Truncated RPC response")
+                chunks.extend(chunk)
+            response = json.loads(chunks)
+            if isinstance(response, dict) and response.get("id") == 1:
+                return parse_copilot_quota(response, observed_at=observed)
+        raise ValueError("No quota response")
+    except (OSError, ValueError):
+        note = "Copilot usage check timed out." if timed_out.is_set() else "Copilot account quota unavailable; check CLI sign-in and version."
+        return _unavailable("copilot", source, observed, note)
+    finally:
+        timer.cancel()
+        _terminate_process(proc)
+        for stream in (proc.stdin, proc.stdout):
+            try:
+                if stream:
+                    stream.close()
+            except OSError:
+                pass
+
+
 def _resolve_executable(provider: str, cmd=None) -> str | None:
     if isinstance(cmd, (list, tuple)) and cmd and isinstance(cmd[0], str):
         first = cmd[0].strip()
@@ -859,108 +994,6 @@ def probe_agy(cmd=None, timeout: float = PROBE_TIMEOUT_SECONDS) -> dict:
         return _unavailable("agy", "agy usage --json", observed, err or "Antigravity usage unavailable.")
 
     return parse_agy_usage(res.stdout, observed_at=observed)
-
-
-_COPILOT_QUOTA_LABELS = {
-    "chat": "Chat",
-    "completions": "Completions",
-    "premium_interactions": "Premium requests",
-}
-
-
-def parse_copilot_usage(raw_text: str, observed_at: str = "") -> dict:
-    """Normalize the GitHub Copilot account quota payload into the shared usage observation schema."""
-    observed = observed_at or _utc_now_iso()
-    source = PROVIDER_SOURCES["copilot"]
-    payload = _extract_json_object(raw_text)
-    if not payload or not isinstance(payload.get("quota_snapshots"), dict):
-        return _unavailable("copilot", source, observed, "Could not parse GitHub Copilot quota response.")
-
-    plan = _sanitize_note(payload.get("copilot_plan") or "", 40)
-    reset_iso = _normalize_iso(payload.get("quota_reset_date_utc") or payload.get("quota_reset_date"))
-    buckets: list[dict] = []
-    unlimited_seen = False
-    for key, snap in payload["quota_snapshots"].items():
-        if not isinstance(snap, dict):
-            continue
-        if snap.get("unlimited"):
-            unlimited_seen = True
-            continue
-        if snap.get("has_quota") is False:
-            continue
-        try:
-            rem = int(round(max(0.0, min(100.0, float(snap.get("percent_remaining"))))))
-        except (TypeError, ValueError):
-            continue
-        qid = str(snap.get("quota_id") or key)
-        label = _COPILOT_QUOTA_LABELS.get(qid, qid.replace("_", " ").capitalize())
-        entitlement = snap.get("entitlement")
-        remaining = snap.get("remaining")
-        detail = ""
-        if isinstance(entitlement, (int, float)) and not isinstance(entitlement, bool) and entitlement > 0 \
-                and isinstance(remaining, (int, float)) and not isinstance(remaining, bool):
-            detail = f"{int(remaining)} of {int(entitlement)} left"
-        buckets.append({
-            "id": f"copilot-{qid}",
-            "label": "mo",
-            "name": f"{label} (monthly)",
-            "window": "monthly",
-            "remainingPct": rem,
-            "usedPct": 100 - rem,
-            "resetsAt": reset_iso,
-            "description": detail,
-            "_sortMins": 43200,
-        })
-
-    base = {
-        "provider": "copilot",
-        "source": source,
-        "observedAt": observed,
-        "plan": plan,
-        "selectedGroup": "",
-        "groups": [],
-        "credits": None,
-        "note": "",
-    }
-    if buckets:
-        primary = _pick_primary_bucket(buckets)
-        return {**base, "status": "ok", "primary": _strip_internal(primary),
-                "buckets": [_strip_internal(b) for b in buckets], "summary": ""}
-    summary = "Unlimited GitHub Copilot quota" if unlimited_seen else "No metered GitHub Copilot quota on this plan."
-    return {**base, "status": "summary", "primary": None, "buckets": [], "summary": summary}
-
-
-def probe_copilot(cmd=None, timeout: float = PROBE_TIMEOUT_SECONDS) -> dict:
-    """Read Copilot account quota via the signed-in GitHub CLI (no model call, zero tokens).
-
-    The Copilot CLI has no non-interactive usage command (`-p "/usage"` is sent to the model as a
-    prompt), so this reads the account quota endpoint that GitHub's own clients use. The endpoint is
-    not a documented public API; any failure degrades to "unavailable".
-    """
-    observed = _utc_now_iso()
-    source = PROVIDER_SOURCES["copilot"]
-    gh = shutil.which("gh")
-    if not gh:
-        return _unavailable("copilot", source, observed, "GitHub CLI (gh) not found; sign in with gh to see Copilot quota.")
-    try:
-        res = subprocess.run(
-            [gh, "api", "copilot_internal/user"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    except subprocess.TimeoutExpired:
-        return _unavailable("copilot", source, observed, "GitHub Copilot quota check timed out.")
-    except OSError as exc:
-        return _unavailable("copilot", source, observed, f"Could not run gh: {_sanitize_note(exc)}")
-    if res.returncode != 0:
-        err = _sanitize_note(res.stderr or res.stdout or f"exit code {res.returncode}")
-        return _unavailable("copilot", source, observed, err or "GitHub Copilot quota unavailable.")
-    return parse_copilot_usage(res.stdout, observed_at=observed)
 
 
 def _terminate_process(proc: subprocess.Popen) -> None:

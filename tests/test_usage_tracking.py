@@ -20,6 +20,13 @@ sys.path.insert(0, str(ROOT))
 import agent_usage
 from bridge import BusBridge
 
+COPILOT_SAMPLE = {"quotaSnapshots": {
+    "chat": {"entitlementRequests": 200, "usedRequests": 40, "remainingPercentage": 80,
+             "resetDate": "2027-01-01T00:00:00.000Z", "tokenBasedBilling": True},
+    "completions": {"entitlementRequests": 2000, "usedRequests": 1000, "remainingPercentage": 50},
+    "premium_interactions": {"entitlementRequests": 0, "usedRequests": 0, "remainingPercentage": 0},
+}}
+
 AGY_SAMPLE = json.dumps({
     "status": "SUCCESS",
     "num_turns": 0,
@@ -150,46 +157,6 @@ CLAUDE_STREAM_SAMPLE = "\n".join([
 ])
 
 
-COPILOT_SAMPLE = json.dumps({
-    "copilot_plan": "individual",
-    "quota_reset_date_utc": "2027-01-01T00:00:00.000Z",
-    "quota_snapshots": {
-        "chat": {"quota_id": "chat", "percent_remaining": 94.8, "has_quota": True, "unlimited": False, "entitlement": 200, "remaining": 189},
-        "completions": {"quota_id": "completions", "percent_remaining": 98.2, "has_quota": True, "unlimited": False, "entitlement": 2000, "remaining": 1964},
-        "premium_interactions": {"quota_id": "premium_interactions", "percent_remaining": 0.0, "has_quota": False, "unlimited": False, "entitlement": 0, "remaining": 0},
-    },
-})
-
-
-class CopilotUsageTests(unittest.TestCase):
-    def test_parses_metered_buckets_and_skips_absent_quota(self):
-        obs = agent_usage.parse_copilot_usage(COPILOT_SAMPLE, observed_at="2026-12-18T00:00:00Z")
-        self.assertEqual(obs["status"], "ok")
-        self.assertEqual([b["id"] for b in obs["buckets"]], ["copilot-chat", "copilot-completions"])
-        self.assertEqual(obs["primary"]["id"], "copilot-chat")
-        self.assertEqual(obs["primary"]["remainingPct"], 95)
-        self.assertEqual(obs["primary"]["resetsAt"], "2027-01-01T00:00:00Z")
-        self.assertEqual(obs["plan"], "individual")
-
-    def test_unlimited_and_garbage_degrade(self):
-        unlimited = json.dumps({"quota_snapshots": {"chat": {"unlimited": True}}})
-        self.assertEqual(agent_usage.parse_copilot_usage(unlimited)["status"], "summary")
-        self.assertEqual(agent_usage.parse_copilot_usage("not json")["status"], "unavailable")
-
-    def test_probe_without_gh_is_unavailable_and_runs_no_process(self):
-        with mock.patch("agent_usage.shutil.which", return_value=None), mock.patch("agent_usage.subprocess.run") as run:
-            obs = agent_usage.probe_copilot()
-        self.assertEqual(obs["status"], "unavailable")
-        run.assert_not_called()
-
-    def test_probe_uses_gh_api(self):
-        done = subprocess.CompletedProcess([], 0, stdout=COPILOT_SAMPLE, stderr="")
-        with mock.patch("agent_usage.shutil.which", return_value="gh"), mock.patch("agent_usage.subprocess.run", return_value=done) as run:
-            obs = agent_usage.probe_provider("copilot")
-        self.assertEqual(obs["status"], "ok")
-        self.assertEqual(run.call_args.args[0], ["gh", "api", "copilot_internal/user"])
-
-
 class UsageParserTests(unittest.TestCase):
     def test_parse_agy_usage_normalizes_buckets_and_matches_model_group(self):
         obs = agent_usage.parse_agy_usage(AGY_SAMPLE, observed_at="2026-12-18T02:00:00Z")
@@ -311,6 +278,116 @@ class UsageParserTests(unittest.TestCase):
 
 
 class UsageProbeTests(unittest.TestCase):
+    def test_copilot_quota_selects_cli_entitlement_and_keeps_other_groups(self):
+        obs = agent_usage.parse_copilot_quota(COPILOT_SAMPLE, observed_at="2026-12-18T05:00:00Z")
+        self.assertEqual(obs["status"], "ok")
+        self.assertEqual(obs["primary"]["remainingPct"], 80)
+        self.assertEqual(obs["selectedGroup"], "Chat")
+        self.assertEqual(obs["primary"]["resetsAt"], "2027-01-01T00:00:00Z")
+        self.assertIn("40/200 AI credits used", obs["primary"]["description"])
+        self.assertEqual([g["name"] for g in obs["groups"]], ["Chat", "Completions"])
+        self.assertEqual(obs["observedAt"], "2026-12-18T05:00:00Z")
+
+    def test_copilot_legacy_exhaustion_overage_and_unlimited(self):
+        data = json.loads(json.dumps(COPILOT_SAMPLE))
+        data["quotaSnapshots"]["premium_interactions"] = {
+            "entitlementRequests": 300, "usedRequests": 310, "remainingPercentage": 0,
+            "overageAllowedWithExhaustedQuota": True,
+        }
+        obs = agent_usage.parse_copilot_quota(data)
+        self.assertEqual(obs["primary"]["id"], "copilot-premium_interactions")
+        self.assertEqual(obs["primary"]["remainingPct"], 0)
+        self.assertIn("additional usage allowed", obs["primary"]["description"])
+        data["quotaSnapshots"]["chat"] = {"isUnlimitedEntitlement": True, "entitlementRequests": -1}
+        del data["quotaSnapshots"]["premium_interactions"]
+        obs = agent_usage.parse_copilot_quota(data)
+        self.assertEqual(obs["status"], "summary")
+        self.assertIn("Unlimited", obs["summary"])
+        self.assertIsNone(obs["primary"])
+
+    def test_copilot_rejects_run_statistics_errors_and_malformed_quotas(self):
+        for payload in ({"totalPremiumRequestCost": 1, "tokenDetails": {}},
+                        {"error": {"message": "private account details"}}, [], None):
+            obs = agent_usage.parse_copilot_quota(payload)
+            self.assertEqual(obs["status"], "unavailable")
+            self.assertNotIn("private", json.dumps(obs))
+        for value in (True, None, "80", float("nan"), float("inf")):
+            obs = agent_usage.parse_copilot_quota({"quotaSnapshots": {"chat": {
+                "entitlementRequests": 200, "remainingPercentage": value}}})
+            self.assertEqual(obs["status"], "unavailable")
+
+    def test_copilot_sdk_probe_uses_framed_rpc_without_prompts_and_cleans_up(self):
+        def frame(obj):
+            raw = json.dumps(obj).encode()
+            return f"Content-Length: {len(raw)}\r\n\r\n".encode() + raw
+
+        class ShortRead(io.BytesIO):
+            def read(self, n=-1):
+                return super().read(min(n, 7))
+
+        class RecordingInput(io.BytesIO):
+            def close(self):
+                self.recorded = self.getvalue()
+                super().close()
+
+        sent = RecordingInput()
+        proc = mock.Mock(stdin=sent, stdout=ShortRead(
+            frame({"method": "notification", "params": {}}) +
+            frame({"id": 1, "result": COPILOT_SAMPLE})))
+        proc.poll.return_value = None
+        with mock.patch.object(agent_usage, "_resolve_executable", return_value="copilot.exe"), \
+             mock.patch.object(agent_usage.subprocess, "Popen", return_value=proc) as popen, \
+             mock.patch.dict(os.environ, {"LATCHCREW_AGENT": "S", "AGENTBUS_DIR": "example"}):
+            obs = agent_usage.probe_provider("copilot", ["copilot", "--allow-all", "-p", "{prompt}"])
+        self.assertEqual(obs["status"], "ok")
+        self.assertEqual(popen.call_args.args[0], ["copilot.exe", "--headless", "--stdio", "--no-auto-update"])
+        request = json.loads(sent.recorded.split(b"\r\n\r\n")[1])
+        self.assertEqual(request["method"], "account.getQuota")
+        self.assertEqual(request["params"], {})
+        self.assertNotIn("LATCHCREW_AGENT", popen.call_args.kwargs["env"])
+        self.assertNotIn("AGENTBUS_DIR", popen.call_args.kwargs["env"])
+        proc.terminate.assert_called_once()
+        self.assertTrue(proc.stdout.closed)
+        self.assertTrue(sent.closed)
+
+    def test_copilot_probe_failure_missing_cli_bad_frames_and_timeout(self):
+        with mock.patch.object(agent_usage, "_resolve_executable", return_value=None):
+            self.assertEqual(agent_usage.probe_copilot()["status"], "unavailable")
+        for raw in (b"", b"Content-Length: 10000000\r\n\r\n", b"Content-Length: 5\r\n\r\n{}"):
+            proc = mock.Mock(stdin=io.BytesIO(), stdout=io.BytesIO(raw))
+            proc.poll.return_value = None
+            with mock.patch.object(agent_usage, "_resolve_executable", return_value="copilot.exe"), \
+                 mock.patch.object(agent_usage.subprocess, "Popen", return_value=proc):
+                self.assertEqual(agent_usage.probe_copilot()["status"], "unavailable")
+            proc.terminate.assert_called_once()
+        original_popen = subprocess.Popen
+        # An older CLI can exit before reading stdin; cleanup must still close both pipes.
+        exited = []
+
+        def fast_exit(*args, **kw):
+            proc = original_popen([sys.executable, "-c", "raise SystemExit(2)"], **kw)
+            proc.wait(timeout=5)
+            exited.append(proc)
+            return proc
+
+        with mock.patch.object(agent_usage, "_resolve_executable", return_value=sys.executable), \
+             mock.patch.object(agent_usage.subprocess, "Popen", side_effect=fast_exit):
+            obs = agent_usage.probe_copilot()
+        self.assertEqual(obs["status"], "unavailable")
+        self.assertEqual(obs["note"], "Copilot account quota unavailable; check CLI sign-in and version.")
+        self.assertTrue(exited[0].stdin.closed)
+        self.assertTrue(exited[0].stdout.closed)
+
+        # A hanging executable must be killed by the deadline without running a model.
+        with mock.patch.object(agent_usage, "_resolve_executable", return_value=sys.executable), \
+             mock.patch.object(agent_usage.subprocess, "Popen", wraps=subprocess.Popen) as popen:
+            popen.side_effect = lambda *args, **kw: original_popen(
+                [sys.executable, "-c", "import time; time.sleep(60)"], **kw)
+            start = time.monotonic()
+            obs = agent_usage.probe_copilot(timeout=0.1)
+        self.assertIn("timed out", obs["note"])
+        self.assertLess(time.monotonic() - start, 5)
+
     def test_probe_agy_runs_json_subcommand_hidden(self):
         fake = subprocess.CompletedProcess(["agy", "usage", "--json"], 0, stdout=AGY_SAMPLE, stderr="")
         with mock.patch.object(agent_usage.agent_tools, "executable", return_value="agy.exe"), \
@@ -515,6 +592,8 @@ class BridgeUsageIntegrationTests(unittest.TestCase):
                 return agent_usage.parse_codex_rate_limits(CODEX_RPC_SAMPLE, observed_at="2026-12-18T02:00:00Z")
             if provider == "agy":
                 return agent_usage.parse_agy_usage(AGY_SAMPLE, observed_at="2026-12-18T02:00:00Z")
+            if provider == "copilot":
+                return agent_usage.parse_copilot_quota(COPILOT_SAMPLE, observed_at="2026-12-18T05:00:00Z")
             return agent_usage._unsupported(provider)
 
         self.bridge._usage = agent_usage.UsageTracker(probe_fn=fake_probe)
@@ -538,9 +617,11 @@ class BridgeUsageIntegrationTests(unittest.TestCase):
         self.assertEqual(ann["cooldown"]["kind"], "limit")
         self.assertEqual(ann["runCap"], {"used": 0, "limit": 10, "timeoutMinutes": 25, "reached": False})
 
-        # Copilot: unsupported live quota, still reports separate LatchCrew run cap.
+        # Copilot: account entitlement from SDK, with a separate LatchCrew run cap.
         cop = by_letter["P"]["usage"]
-        self.assertEqual(cop["status"], "unsupported")
+        self.assertEqual(cop["status"], "ok")
+        self.assertEqual(cop["primary"]["remainingPct"], 80)
+        self.assertEqual(cop["source"], "copilot account.getQuota")
         self.assertEqual(cop["runCap"], {"used": 0, "limit": 4, "timeoutMinutes": 15, "reached": False})
 
         # Codex: 0% remaining quota is advisory only — no state/S.pause file created!
@@ -654,7 +735,7 @@ const staticSnap = {
   readonly: false,
   dispatcher: { running: true, paused: false, warn: "" },
   updater: { configured: true, current_version: "9.1.1", phase: "up_to_date" },
-  usageMeta: { refreshing: false, auto: true, supportedProviders: ["claude", "codex", "agy"] },
+  usageMeta: { refreshing: false, auto: true, supportedProviders: ["claude", "codex", "agy", "copilot"] },
   shownAgents: ["A", "S", "G", "P"],
   parties: {
     A: { name: "Ann", color: "#F59E0B", icon: "◆" },
@@ -724,8 +805,11 @@ const staticSnap = {
       running: false, state: "idle", stateLabel: "SEEN 5m", session: "cli",
       status: "Ready", alert: "", alertKind: "", minsAgo: 5,
       usage: {
-        provider: "copilot", status: "unsupported", source: "", observedAt: "", stale: false, refreshing: false,
-        summary: "Live quota is not exposed by GitHub Copilot CLI.", note: "Separate run cap.",
+        provider: "copilot", status: "ok", source: "copilot account.getQuota", observedAt: "2026-12-18T05:00:00Z", stale: false, refreshing: false,
+        selectedGroup: "Chat", summary: "", note: "Account entitlement only.",
+        primary: { id: "copilot-chat", label: "plan", name: "Chat plan quota", window: "plan", remainingPct: 80, usedPct: 20, resetsAt: "2027-01-01T00:00:00Z" },
+        buckets: [{ id: "copilot-chat", label: "plan", name: "Chat plan quota", window: "plan", remainingPct: 80, usedPct: 20, resetsAt: "2027-01-01T00:00:00Z" }],
+        groups: [{ name: "Chat", buckets: [{ id: "copilot-chat", label: "plan", name: "Chat plan quota", window: "plan", remainingPct: 80, usedPct: 20, resetsAt: "2027-01-01T00:00:00Z", description: "40/200 AI credits used" }] }],
         runCap: { used: 0, limit: 12, timeoutMinutes: 30, reached: false },
         cooldown: { active: false, kind: "", until: "", untilLocal: "", reason: "" },
       },
@@ -813,7 +897,7 @@ class UsageUiTests(unittest.TestCase):
         )
         data = json.loads(res.stdout)
         grid = data["gridHtml"]
-        self.assertIn("Quota: N/A", grid)
+        self.assertIn("80%", grid)
         self.assertIn("15%", grid)
         self.assertIn("89%", grid)
         self.assertIn("stale", grid)
@@ -829,7 +913,9 @@ class UsageUiTests(unittest.TestCase):
         self.assertIn("Plus", modal)
         self.assertIn("claude -p /usage", modal)
         self.assertIn("Limited until 12:30 AM", modal)
-        self.assertIn("Live quota is not exposed by GitHub Copilot CLI.", modal)
+        self.assertIn("copilot account.getQuota", modal)
+        self.assertIn("Chat plan quota", modal)
+        self.assertIn("40/200 AI credits used", modal)
 
 
 if __name__ == "__main__":
