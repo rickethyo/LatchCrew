@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("9.2.2", (
+        'GitHub Copilot agent cards now show account usage quota (Chat or Premium requests, plus Completions and reset times in the Usage view) from the local CLI.',
+    )),
     ("9.2.1", (
         'Claude agent cards now show live usage quota (5-hour session, weekly limits, and reset times) in the card meter and Usage view.',
     )),
