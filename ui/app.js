@@ -9,8 +9,10 @@
     filterTopic: "",
     search: "",
     fullBodies: false,
-    activeSideTab: "runs",
+    activeWorkTab: "conversation",
+    activeSideTab: "asks",
     activeRunAgent: "A",
+    inspectorOpen: false,
     wasRunning: {},
     cmdHistory: [],
     cmdHistIdx: -1,
@@ -794,10 +796,11 @@
     const isStatic = Boolean(window.__STATIC_SNAPSHOT__);
     const shaBlocked = Boolean(u.release && u.release.shaMissing);
 
-    // 1. Topbar button state
+    // 1. Topbar button state (hidden when idle/current; surfaces when an update is active)
     const topBtn = $("btn-updates");
     if (topBtn) {
       topBtn.classList.remove("has-update", "is-busy", "is-ready", "has-error");
+      let showTopBtn = true;
       if (u.phase === "checking") {
         topBtn.classList.add("is-busy");
         topBtn.textContent = "↻ Checking…";
@@ -829,12 +832,23 @@
         topBtn.textContent = "⚠ Updates";
         topBtn.title = `Update error: ${u.error}`;
       } else if (!u.configured) {
+        showTopBtn = false;
         topBtn.textContent = "↑ Updates";
         topBtn.title = u.disabledReason;
       } else {
+        showTopBtn = false;
         topBtn.textContent = "↑ Updates";
         topBtn.title = `Check for LatchCrew updates (${u.repo || u.releaseUrl}) (/update)`;
       }
+      topBtn.hidden = !showTopBtn;
+    }
+
+    const relCopy = $("releases-placeholder-copy");
+    if (relCopy) {
+      const cur = formatVersion(u.currentVersion || "8");
+      relCopy.textContent = u.updateAvailable && u.latestVersion
+        ? `Running ${cur} · Update ${formatVersion(u.latestVersion)} is available. Per-version release cards and fresh-PC evidence arrive in Phase 5.`
+        : `Running ${cur}. Per-version release cards with build evidence and fresh-PC status arrive in Phase 5.`;
     }
 
     // 2. Non-intrusive In-App Notice Banner
@@ -1319,7 +1333,11 @@
   }
 
   function renderTopbar(snap) {
-    $("bus-path").textContent = snap.busDir;
+    const busPathEl = $("bus-path");
+    if (busPathEl) {
+      busPathEl.textContent = snap.busDir;
+      busPathEl.title = `Active bus folder: ${snap.busDir}`;
+    }
     const chip = $("mode-chip");
     const updVer = (snap && snap.updater && (snap.updater.currentVersion || snap.updater.current_version))
       || (snap && (snap.version || snap.appVersion || snap.app_version))
@@ -1332,46 +1350,213 @@
     const runPill = $("stat-running");
     if (runningAgents.length) {
       runPill.hidden = false;
-      $("stat-running-text").textContent = `${runningAgents.length} Running (${runningAgents.map((a) => a.name).join(", ")})`;
+      $("stat-running-text").textContent = `${runningAgents.length} running`;
+      runPill.title = `Running: ${runningAgents.map((a) => a.name).join(", ")} (click to open Live Runs)`;
     } else {
       runPill.hidden = true;
     }
 
+    const runsDot = $("work-runs-dot");
+    if (runsDot) runsDot.hidden = runningAgents.length === 0;
+
     const totalOpenAsks = snap.messages.filter((m) => m.isOpenAsk).length;
     const asksPill = $("stat-asks");
-    asksPill.textContent = `${totalOpenAsks} Open Ask${totalOpenAsks === 1 ? "" : "s"}`;
-    asksPill.className = "stat-pill stat-asks stat-btn" + (totalOpenAsks ? " has-items" : "") + (state.filterKind === "open-ask" ? " is-filter-active" : "");
+    if (asksPill) {
+      asksPill.textContent = `${totalOpenAsks} Open Ask${totalOpenAsks === 1 ? "" : "s"}`;
+      asksPill.className = "stat-pill stat-asks stat-btn" + (totalOpenAsks ? " has-items" : "") + (state.filterKind === "open-ask" ? " is-filter-active" : "");
+    }
 
     const needsPill = $("stat-needs");
     const hasErr = snap.needs.some((n) => n.severity === "error");
-    if (!snap.needs.length) {
-      needsPill.textContent = "✓ All Clear";
-      needsPill.className = "stat-pill stat-needs stat-btn is-clear";
-    } else {
-      needsPill.textContent = `${snap.needs.length} Needs You`;
-      needsPill.className = "stat-pill stat-needs stat-btn " + (hasErr ? "has-error" : "has-warn");
+    if (needsPill) {
+      if (!snap.needs.length) {
+        needsPill.textContent = "✓ All Clear";
+        needsPill.className = "stat-pill stat-needs stat-btn is-clear";
+      } else {
+        needsPill.textContent = `${snap.needs.length} Needs You`;
+        needsPill.className = "stat-pill stat-needs stat-btn " + (hasErr ? "has-error" : "has-warn");
+      }
     }
 
     const dot = $("disp-dot");
     const lbl = $("disp-label");
     if (snap.dispatcher.paused) {
       dot.className = "disp-dot paused";
-      lbl.textContent = "Dispatcher Paused";
+      lbl.textContent = "Dispatcher paused";
     } else if (snap.dispatcher.running) {
       dot.className = "disp-dot on";
-      lbl.textContent = "Dispatcher ON";
+      lbl.textContent = "Dispatcher on";
     } else {
       dot.className = "disp-dot off";
-      lbl.textContent = "Dispatcher OFF";
+      lbl.textContent = "Dispatcher off";
     }
 
     const warnBanner = $("disp-warn-banner");
-    if (snap.dispatcher.warn) {
-      warnBanner.hidden = false;
-      warnBanner.textContent = snap.dispatcher.warn.slice(0, 60);
-    } else {
-      warnBanner.hidden = true;
+    if (warnBanner) {
+      if (snap.dispatcher.warn) {
+        warnBanner.hidden = false;
+        warnBanner.textContent = snap.dispatcher.warn.slice(0, 60);
+      } else {
+        warnBanner.hidden = true;
+      }
     }
+
+    renderWorkTabChrome(snap);
+    renderStatusStrip(snap);
+  }
+
+  function renderWorkTabChrome(snap) {
+    const workItems = Array.isArray(snap && snap.workItems) ? snap.workItems : [];
+    const workCountEl = $("work-tab-count");
+    if (workCountEl) {
+      workCountEl.textContent = String(workItems.length);
+      workCountEl.hidden = workItems.length === 0;
+    }
+
+    const titleEl = $("work-col-title");
+    const metaEl = $("work-col-meta");
+    const tabTitles = {
+      work: "Work",
+      conversation: "Conversation",
+      runs: "Live Runs",
+      releases: "Releases",
+    };
+    if (titleEl) titleEl.textContent = tabTitles[state.activeWorkTab] || "Conversation";
+    if (metaEl && snap) {
+      if (state.activeWorkTab === "work") {
+        metaEl.textContent = `${workItems.length} item${workItems.length === 1 ? "" : "s"} derived`;
+      } else if (state.activeWorkTab === "runs") {
+        const running = (snap.agents || []).filter((a) => a.running).length;
+        metaEl.textContent = running ? `${running} active` : "idle";
+      } else if (state.activeWorkTab === "releases") {
+        const updVer = (snap.updater && (snap.updater.currentVersion || snap.updater.current_version))
+          || snap.version || "";
+        metaEl.textContent = updVer ? formatVersion(updVer) : "";
+      } else {
+        const total = Number(snap.totalMessages || (snap.messages && snap.messages.length) || 0);
+        metaEl.textContent = `${total} message${total === 1 ? "" : "s"}`;
+      }
+    }
+
+    // Populate lightweight Work preview list inside Phase 4 slot
+    const previewEl = $("work-preview-list");
+    if (previewEl) {
+      if (!workItems.length) {
+        previewEl.innerHTML = "";
+      } else {
+        previewEl.innerHTML = workItems.slice(0, 5).map((item) => {
+          const ownerMeta = item.owner ? partyInfo(item.owner) : null;
+          const ownerColor = item.owner ? identityColor(item.owner) : "var(--text-3)";
+          const initial = ownerMeta && ownerMeta.name ? ownerMeta.name.charAt(0).toUpperCase() : (item.owner || "•");
+          const stageLabel = String(item.stage || "asked");
+          const prBadge = item.pr ? `<span class="mono shell-preview-pr">PR #${esc(item.pr)}</span>` : "";
+          return `
+            <div class="shell-preview-row">
+              <span class="id-monogram shell-preview-ava" style="background:${ownerColor}">${esc(initial)}</span>
+              <span class="shell-preview-title">${esc(item.title || item.id)}</span>
+              ${prBadge}
+              <span class="shell-preview-stage">${esc(stageLabel)}</span>
+            </div>
+          `;
+        }).join("");
+      }
+    }
+  }
+
+  function renderStatusStrip(snap) {
+    const eventsEl = $("strip-events");
+    const countEl = $("strip-msg-count");
+    if (!snap) return;
+
+    const totalMsgs = Number(snap.totalMessages || (snap.messages && snap.messages.length) || 0);
+    if (countEl) {
+      countEl.textContent = `${totalMsgs} message${totalMsgs === 1 ? "" : "s"}`;
+    }
+
+    if (!eventsEl) return;
+    const items = [];
+    const msgs = Array.isArray(snap.messages) ? snap.messages : [];
+    const nowMs = Date.now();
+    const hourMs = 60 * 60 * 1000;
+
+    let syncRecent = 0;
+    let syncTotal = 0;
+    for (const m of msgs) {
+      const isSync = String(m.topic || "").toLowerCase() === "sync"
+        || /started sync all repos/i.test(String(m.subject || ""));
+      if (!isSync) continue;
+      syncTotal += 1;
+      const dt = parseUtcDate(m.when);
+      if (dt && Math.abs(nowMs - dt.getTime()) <= hourMs) syncRecent += 1;
+    }
+    if (syncRecent > 0) {
+      items.push(`<span class="strip-item">⟲ <strong>Sync All Repos</strong> ran ${syncRecent}× this hour</span>`);
+    } else if (syncTotal > 0) {
+      items.push(`<span class="strip-item">⟲ <strong>Sync All Repos</strong> ran ${syncTotal}×</span>`);
+    }
+
+    const agents = Array.isArray(snap.agents) ? snap.agents : [];
+    const behindAgents = agents.filter((a) => a.branchStatus && Number(a.branchStatus.behind) > 0);
+    if (behindAgents.length) {
+      const b = behindAgents[0];
+      items.push(`<span class="strip-item is-warn">${esc(b.name)} ↓${Number(b.branchStatus.behind)} behind main</span>`);
+    } else {
+      const aligned = agents.find((a) => a.branchStatus && a.branchStatus.branch);
+      if (aligned) {
+        const bs = aligned.branchStatus;
+        const ahead = Number(bs.ahead) || 0;
+        const txt = ahead > 0
+          ? `${esc(aligned.name)} ${esc(bs.branch)} ↑${ahead}`
+          : `${esc(aligned.name)} level with main`;
+        items.push(`<span class="strip-item">${txt}</span>`);
+      }
+    }
+
+    const limitedAgents = agents.filter((a) =>
+      a.state === "limited"
+      || a.state === "auth"
+      || a.alertKind === "limit"
+      || (a.usage && a.usage.cooldown && a.usage.cooldown.active)
+    );
+    for (const la of limitedAgents.slice(0, 2)) {
+      const cd = la.usage && la.usage.cooldown;
+      const untilTxt = (cd && (cd.untilLocal || (cd.until ? formatResetShort(cd.until) : ""))) || "";
+      const copy = la.alert
+        ? `${la.name}: ${la.alert}`
+        : (untilTxt ? `${la.name} limited until ${untilTxt}` : `${la.name} limited`);
+      items.push(`<span class="strip-item is-err">${esc(copy)}</span>`);
+    }
+
+    if (!items.length) {
+      items.push(`<span class="strip-item">✓ Crew aligned · no active limits</span>`);
+    }
+    eventsEl.innerHTML = items.join("");
+  }
+
+  function syncWorkTabs() {
+    const valid = new Set(["work", "conversation", "runs", "releases"]);
+    if (!valid.has(state.activeWorkTab)) state.activeWorkTab = "conversation";
+    const tabsWrap = $("work-tabs");
+    if (tabsWrap) {
+      tabsWrap.querySelectorAll(".work-tab[data-work-tab]").forEach((btn) => {
+        const on = btn.dataset.workTab === state.activeWorkTab;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-selected", on ? "true" : "false");
+      });
+    }
+    ["work", "conversation", "runs", "releases"].forEach((tab) => {
+      const pane = $(`work-pane-${tab}`);
+      if (pane) pane.hidden = tab !== state.activeWorkTab;
+    });
+    if (state.snap) {
+      renderWorkTabChrome(state.snap);
+      if (state.activeWorkTab === "runs") renderRuns(state.snap, true);
+    }
+  }
+
+  function switchWorkTab(tab) {
+    state.activeWorkTab = tab || "conversation";
+    syncWorkTabs();
   }
 
   const ET_SHORT_TIME = new Intl.DateTimeFormat("en-US", {
@@ -1485,6 +1670,122 @@
     `;
   }
 
+  function renderCrewUsageRing(a, seatColor) {
+    const u = a && a.usage;
+    const cd = u && u.cooldown;
+    const isLimited = a.state === "limited"
+      || a.state === "auth"
+      || a.alertKind === "limit"
+      || a.alertKind === "error"
+      || Boolean(cd && cd.active);
+    const circ = 113.1; // 2 * pi * 18
+    let ringSvg = "";
+    if (isLimited) {
+      ringSvg = `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="none" stroke="var(--err)" stroke-width="3" stroke-dasharray="3 5"/></svg>`;
+    } else if (u && u.status === "ok" && u.primary) {
+      const pct = Math.max(0, Math.min(100, Number(u.primary.remainingPct) || 0));
+      const stroke = pct > 50 ? "var(--ok)" : (pct >= 20 ? "var(--warn)" : "var(--err)");
+      const dash = Math.round((pct / 100) * circ * 10) / 10;
+      ringSvg = `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="none" stroke="var(--surface-3)" stroke-width="3"/><circle cx="20" cy="20" r="18" fill="none" stroke="${stroke}" stroke-width="3" stroke-dasharray="${dash} ${circ}" transform="rotate(-90 20 20)" stroke-linecap="round"/></svg>`;
+    } else {
+      ringSvg = `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="none" stroke="var(--hair-strong)" stroke-width="2.5"/></svg>`;
+    }
+    const monogram = (String(a.name || a.letter || "?").trim().charAt(0) || "?").toUpperCase();
+    return `<div class="crew-ava ava">${ringSvg}<span class="id-monogram" style="background:${seatColor}">${esc(monogram)}</span></div>`;
+  }
+
+  function renderCrewBranchLine(a) {
+    const bs = a && a.branchStatus;
+    if (!bs || !bs.branch) return "";
+    const ahead = bs.ahead;
+    const behind = bs.behind;
+    let deltaHtml = "";
+    if (ahead != null || behind != null) {
+      const aNum = Number(ahead) || 0;
+      const bNum = Number(behind) || 0;
+      const behindHtml = bNum > 0
+        ? `<em class="is-behind">↓${bNum}</em>`
+        : `<span>↓0</span>`;
+      deltaHtml = ` <span class="crew-br-delta">↑${aNum} ${behindHtml}</span>`;
+    }
+    return `<div class="crew-branch br" title="${esc(`${bs.branch}${bs.result ? " · " + bs.result : ""}`)}">${esc(bs.branch)}${deltaHtml}</div>`;
+  }
+
+  function renderCrewTelemetryMeta(a, stateShowsPrimary) {
+    const u = a && a.usage;
+    const rc = u && u.runCap ? u.runCap : null;
+    const parts = [];
+    const tipParts = [];
+    let tone = "muted";
+    let stale = false;
+
+    if (u && u.status === "ok" && u.primary) {
+      const p = u.primary;
+      const pct = Math.max(0, Math.min(100, Number(p.remainingPct) || 0));
+      tone = quotaTone(pct);
+      stale = Boolean(u.stale);
+      const other = Array.isArray(u.buckets)
+        ? u.buckets
+          .filter((b) => b && b.id !== p.id)
+          .sort((x, y) => (Number(x.remainingPct) || 0) - (Number(y.remainingPct) || 0))[0] || null
+        : null;
+
+      if (!stateShowsPrimary) {
+        parts.push(`<span class="usage-pct is-${tone}">${pct}% left</span><span class="usage-win">${esc(p.label || p.window || "quota")}</span>`);
+      }
+      if (other) {
+        parts.push(`<span class="usage-sec is-${quotaTone(other.remainingPct)}" title="${esc(`${other.name}: ${other.remainingPct}% left`)}">${esc(other.label)} ${esc(other.remainingPct)}% left</span>`);
+      }
+      if (u.stale) {
+        parts.push(`<span class="usage-stale-tag" title="${esc(u.note || "Cached quota may be stale")}">stale</span>`);
+      }
+      tipParts.push(`${u.selectedGroup || a.role}: ${p.name} ${pct}% left (${100 - pct}% used)`);
+      if (other) tipParts.push(`${other.name}: ${other.remainingPct}% left`);
+      if (p.resetsAt) tipParts.push(`Resets ${formatEastern(p.resetsAt, { date: true })}`);
+      if (u.note) tipParts.push(u.note);
+    } else if (u && u.status === "loading") {
+      parts.push(`<span class="usage-label-muted">Checking quota…</span>`);
+      tipParts.push("Checking live CLI quota…");
+    } else if (u && u.status === "summary") {
+      parts.push(`<span class="usage-label-muted">Plan quota</span>`);
+      if (u.summary) tipParts.push(u.summary);
+    }
+
+    if (rc) {
+      parts.push(`<span class="runcap-pill${rc.reached ? " is-reached" : ""}" title="${esc(`LatchCrew run cap: ${rc.used} of ${rc.limit} runs in the last hour · timeout ${rc.timeoutMinutes}m`)}">${rc.used}/${rc.limit}h</span>`);
+      tipParts.push(`Run cap: ${rc.used}/${rc.limit}h`);
+    }
+
+    if (!parts.length) return "";
+    const tip = tipParts.filter(Boolean).join(" · ") || "Click to open Usage & Limits";
+    return `<button type="button" class="seat-usage crew-usage-meta is-${tone}${stale ? " is-stale" : ""}" data-usage-agent="${esc(a.letter)}" title="${esc(tip)}">${parts.join("")}</button>`;
+  }
+
+  function renderCrewRailFooter(snap) {
+    const ownerMeta = (snap && snap.parties && snap.parties.R) || AGENT_STYLE.R || { name: "Owner" };
+    const ownerName = ownerMeta.name || "Owner";
+    const ownerAva = $("rail-owner-ava");
+    const ownerNameEl = $("rail-owner-name");
+    if (ownerAva) ownerAva.textContent = ownerName.charAt(0).toUpperCase() || "O";
+    if (ownerNameEl) ownerNameEl.textContent = ownerName;
+
+    const budgetEl = $("rail-run-budget");
+    if (budgetEl) {
+      const agents = Array.isArray(snap && snap.agents) ? snap.agents : [];
+      const caps = agents.map((a) => a.usage && a.usage.runCap).filter(Boolean);
+      if (caps.length) {
+        const totalUsed = caps.reduce((acc, c) => acc + (Number(c.used) || 0), 0);
+        const limits = [...new Set(caps.map((c) => Number(c.limit) || 0).filter((n) => n > 0))];
+        const limitCopy = limits.length === 1
+          ? `${limits[0]} runs/hour each`
+          : (limits.length > 1 ? `Up to ${Math.max(...limits)} runs/hour` : "Run budget");
+        budgetEl.textContent = `${limitCopy} · ${totalUsed} used this hour`;
+      } else {
+        budgetEl.textContent = `${agents.length} agent${agents.length === 1 ? "" : "s"} configured`;
+      }
+    }
+  }
+
   function renderAgents(snap) {
     const refreshBtn = $("btn-usage-refresh");
     const modalRefreshBtn = $("btn-usage-modal-refresh");
@@ -1498,43 +1799,82 @@
       modalRefreshBtn.textContent = isRefreshing ? "↻ Refreshing…" : "↻ Refresh Usage";
     }
 
-    const sig = JSON.stringify(snap.agents.map((a) => [
+    renderCrewRailFooter(snap);
+
+    const sig = JSON.stringify([state.filterAgent, state.activeWorkTab, state.activeRunAgent, snap.agents.map((a) => [
       a.letter, a.name, a.state, a.stateLabel, a.running, a.alert, a.alertKind,
-      a.status, a.minsAgo, a.session, a.finishedAt, a.usage,
-    ]));
+      a.status, a.minsAgo, a.session, a.finishedAt, a.usage, a.branchStatus,
+    ])]);
     if (sig !== state.lastAgentsSig) {
       state.lastAgentsSig = sig;
       const grid = $("agent-grid");
       grid.innerHTML = snap.agents.map((a) => {
+        const u = a && a.usage;
+        const cd = u && u.cooldown;
+        const isLimited = a.state === "limited"
+          || a.state === "auth"
+          || a.alertKind === "limit"
+          || a.alertKind === "error"
+          || Boolean(cd && cd.active);
+        const isSelected = state.activeWorkTab === "runs"
+          ? state.activeRunAgent === a.letter
+          : state.filterAgent === a.name;
         const cls = [
+          "crew-seat",
           "agent-seat",
+          "seat",
           a.running ? "is-running" : "",
           a.alertKind === "error" ? "is-error" : "",
+          isLimited ? "is-limited" : "",
+          isSelected ? "sel is-selected" : "",
         ].filter(Boolean).join(" ");
-        const status = a.alert || a.status || (a.minsAgo != null ? `Seen ${a.minsAgo}m ago` : a.role);
-        const sess = a.session ? `<span class="sess-tag ${a.session === "remote" ? "remote" : ""}">${esc(a.session)}</span>` : "";
-        const rc = a.usage && a.usage.runCap ? a.usage.runCap : null;
-        const runCapHtml = rc
-          ? `<span class="runcap-pill${rc.reached ? " is-reached" : ""}" title="${esc(`LatchCrew run cap (separate from provider quota): ${rc.used} of ${rc.limit} runs in the last hour · timeout ${rc.timeoutMinutes}m`)}">${rc.used}/${rc.limit}h</span>`
-          : "";
-        let stateLabel = a.stateLabel;
-        if (a.state === "finished" && (a.finishedAtUtc || a.finishedAt)) {
-          stateLabel = `DONE ${formatEastern(a.finishedAtUtc || a.finishedAt)}`;
+
+        let stateLine = "";
+        let stateShowsPrimary = false;
+        if (a.running) {
+          stateLine = `Working · ${a.status || a.role}`;
+        } else if (isLimited) {
+          const untilTxt = (cd && (cd.untilLocal || (cd.until ? formatResetShort(cd.until) : ""))) || "";
+          stateLine = a.alert || (untilTxt ? `Limited until ${untilTxt}` : "Usage limit reached");
+        } else if (u && u.status === "ok" && u.primary) {
+          const pct = Math.max(0, Math.min(100, Number(u.primary.remainingPct) || 0));
+          const win = u.primary.label || u.primary.window || "quota";
+          stateLine = `Idle · ${pct}% left (${win})`;
+          stateShowsPrimary = true;
+        } else {
+          stateLine = a.status || (a.minsAgo != null ? `Idle · seen ${a.minsAgo}m ago` : a.role);
         }
+
         const seatColor = identityColor(a.letter || a.name, a.color);
+        const isLive = Boolean(a.running || a.session === "cli");
+        const isExp = a.letter === "P" || a.letter === "X";
+        const roleShort = isExp ? "exp" : String(a.role || "").split(/\s+/)[0].toLowerCase();
+        const liveDotHtml = isLive ? `<span class="crew-live-dot live" title="${a.running ? "Running live now" : "Session attached"}"></span>` : "";
+        const roleHtml = roleShort ? `<span class="crew-role-tag br">${esc(roleShort)}</span>` : "";
+        const hoverTip = [
+          `${a.name} (${a.role}) · ${a.stateLabel || a.state}`,
+          stateLine,
+          a.branchStatus && a.branchStatus.branch ? `Branch: ${a.branchStatus.branch}` : "",
+          u && u.status === "ok" && Array.isArray(u.buckets)
+            ? u.buckets.map((b) => `${b.name || b.label}: ${b.remainingPct}% left`).join(" · ")
+            : "",
+        ].filter(Boolean).join("\n");
+
         return `
-          <div class="${cls}" style="--seat-color:${seatColor}" data-seat="${a.letter}" tabindex="0" role="button" aria-label="${esc(`${a.name}: ${stateLabel}`)}" title="${esc(status)}">
-            <div class="seat-top">
-              <span class="seat-name" style="color:${seatColor}">
-                <span>${a.icon}</span><span>${esc(a.name)}</span>
-              </span>
-              <span class="state-pill ${a.state}">${esc(stateLabel)}</span>
-            </div>
-            <div class="seat-status">${esc(status)}</div>
-            ${renderSeatUsage(a)}
-            <div class="seat-foot">
-              <span class="seat-role">${esc(a.role)}</span>
-              <span class="seat-foot-right">${runCapHtml}${sess}</span>
+          <div class="${cls}" style="--seat-color:${seatColor}" data-seat="${a.letter}" data-seat-name="${esc(a.name)}" tabindex="0" role="button" aria-pressed="${isSelected ? "true" : "false"}" aria-label="${esc(`${a.name}: ${stateLine}`)}" title="${esc(hoverTip)}">
+            ${renderCrewUsageRing(a, seatColor)}
+            <div class="crew-seat-body">
+              <div class="crew-seat-top seat-top">
+                <span class="seat-name crew-seat-name">
+                  <span class="crew-glyph" style="color:${seatColor}" aria-hidden="true">${a.icon}</span>
+                  <span>${esc(a.name)}</span>
+                </span>
+                ${liveDotHtml}
+                ${roleHtml}
+              </div>
+              <div class="crew-seat-state seat-status s">${esc(stateLine)}</div>
+              ${renderCrewBranchLine(a)}
+              ${renderCrewTelemetryMeta(a, stateShowsPrimary)}
             </div>
           </div>
         `;
@@ -1548,20 +1888,32 @@
       });
 
       grid.querySelectorAll(".agent-seat").forEach((el) => {
-        const selectRun = () => {
+        const activateSeat = () => {
           const letter = el.dataset.seat;
-          if (AGENT_LETTERS.includes(letter)) {
-            state.activeSideTab = "runs";
+          const seatName = el.dataset.seatName || "";
+          if (!AGENT_LETTERS.includes(letter)) return;
+          if (state.activeWorkTab === "runs") {
             state.activeRunAgent = letter;
-            syncSideTabs();
-            renderRuns(state.snap);
+            renderRuns(state.snap, true);
+            renderAgents(state.snap);
+            return;
+          }
+          // Filter feed by clicked agent (toggle off if already selected)
+          state.filterAgent = state.filterAgent === seatName ? "" : seatName;
+          const af = $("agent-filters");
+          if (af) {
+            af.querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.agent === state.filterAgent));
+          }
+          if (state.snap) {
+            renderAgents(state.snap);
+            renderFeed(state.snap, true);
           }
         };
-        el.addEventListener("click", selectRun);
+        el.addEventListener("click", activateSeat);
         el.addEventListener("keydown", (ev) => {
           if ((ev.key === "Enter" || ev.key === " ") && ev.target === el) {
             ev.preventDefault();
-            selectRun();
+            activateSeat();
           }
         });
       });
@@ -2581,12 +2933,54 @@
   }
 
   function syncSideTabs() {
-    document.querySelectorAll(".seg-tab").forEach((b) => {
-      b.classList.toggle("active", b.dataset.tab === state.activeSideTab);
+    if (state.activeSideTab === "runs") {
+      switchWorkTab("runs");
+      state.activeSideTab = "asks";
+    }
+    const valid = new Set(["asks", "lists", "tasks"]);
+    if (!valid.has(state.activeSideTab)) state.activeSideTab = "asks";
+    const tabs = $("side-tabs");
+    if (tabs) {
+      tabs.querySelectorAll(".seg-tab").forEach((b) => {
+        b.classList.toggle("active", b.dataset.tab === state.activeSideTab);
+      });
+    }
+    ["asks", "lists", "tasks"].forEach((t) => {
+      const el = $(`tab-${t}`);
+      if (el) el.hidden = t !== state.activeSideTab;
     });
-    ["runs", "asks", "lists", "tasks"].forEach((t) => {
-      $(`tab-${t}`).hidden = t !== state.activeSideTab;
-    });
+  }
+
+  async function runDoctorCommand() {
+    if (!api() || !api().run_command) return;
+    const res = await api().run_command("/doctor");
+    showToast(res.output, !res.ok);
+    setTimeout(() => refresh(), 1500);
+  }
+
+  async function runSyncCommand() {
+    if (!api() || !api().run_command) return;
+    const res = await api().run_command("/sync");
+    showToast(res.output, !res.ok);
+  }
+
+  function isNarrowInspectorViewport() {
+    return Boolean(
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(max-width: 1280px)").matches
+    );
+  }
+
+  function toggleInspectorDrawer(explicit = null) {
+    state.inspectorOpen = explicit == null ? !state.inspectorOpen : Boolean(explicit);
+    const ws = $("workspace");
+    if (ws) ws.classList.toggle("is-inspector-open", state.inspectorOpen);
+    const btn = $("btn-inspector-toggle");
+    if (btn) {
+      btn.classList.toggle("active", state.inspectorOpen);
+      btn.setAttribute("aria-pressed", state.inspectorOpen ? "true" : "false");
+      btn.setAttribute("aria-expanded", state.inspectorOpen ? "true" : "false");
+    }
   }
 
   // ---- Modals ----
@@ -3115,7 +3509,7 @@
     });
     $("btn-settings-doctor").addEventListener("click", () => {
       closeSettings();
-      $("btn-doctor").click();
+      runDoctorCommand();
     });
   }
 
@@ -3146,13 +3540,11 @@
     if (!api()) return;
     try {
       const snap = await api().get_snapshot(100);
-      // Auto-switch Live Runs tab when an agent starts running
+      // Keep track of newly running agents (select active run agent without hijacking Conversation)
       for (const a of snap.agents) {
         if (AGENT_LETTERS.includes(a.letter)) {
           if (a.running && !state.wasRunning[a.letter]) {
-            state.activeSideTab = "runs";
             state.activeRunAgent = a.letter;
-            syncSideTabs();
           }
           state.wasRunning[a.letter] = a.running;
         }
@@ -3341,8 +3733,8 @@
       { group: "Actions", icon: "↻", title: "Refresh Live CLI Quota", sub: "Poll provider quota for active agents now", run: () => triggerUsageRefresh(true) },
       { group: "Actions", icon: "📂", title: "Switch Project / Repository", sub: "Choose the active repository and worktrees", kbd: "Ctrl+O", run: () => { const chip = $("project-chip"); if (chip) chip.click(); } },
       { group: "Actions", icon: "⚙", title: "Open Settings", sub: "Appearance, agents, dispatcher, names, sync, updates", kbd: "Ctrl+,", run: () => openSettings() },
-      { group: "Actions", icon: "↻", title: "Run Doctor Checks", sub: "Verify bus, checkouts, branches, and agent CLIs", kbd: "/doctor", run: () => { const b = $("btn-doctor"); if (b) b.click(); } },
-      { group: "Actions", icon: "⟳", title: "Sync All Repositories", sub: "Fetch, fast-forward, and realign agent branches", kbd: "/sync", run: () => { const b = $("btn-sync"); if (b) b.click(); } },
+      { group: "Actions", icon: "↻", title: "Run Doctor Checks", sub: "Verify bus, checkouts, branches, and agent CLIs", kbd: "/doctor", run: () => runDoctorCommand() },
+      { group: "Actions", icon: "⟳", title: "Sync All Repositories", sub: "Fetch, fast-forward, and realign agent branches", kbd: "/sync", run: () => runSyncCommand() },
       { group: "Actions", icon: "↑", title: "Check for Updates", sub: "Open LatchCrew Updates dialog", kbd: "/update", run: () => openUpdateModal(false) },
       { group: "Actions", icon: "⏱", title: snap && snap.dispatcher && snap.dispatcher.running ? (snap.dispatcher.paused ? "Resume Dispatcher" : "Pause Dispatcher") : "Start Dispatcher", sub: "Toggle unattended agent dispatching", run: () => { const b = $("btn-dispatcher"); if (b) b.click(); } },
     );
@@ -3357,12 +3749,26 @@
       { group: "View & Layout", icon: "⇄", title: "Reset Workspace Split Width", sub: "Snap feed and sidebar back to default proportion", run: () => { applySplitPct(null, true); showToast("Workspace split reset.", false); } },
     );
 
-    // Workspace tabs & live agent runs
+    // Workbench views & inspector tabs
+    const workViews = [
+      { id: "conversation", title: "Switch View: Conversation", sub: "Full message log with filters and inline threads" },
+      { id: "work", title: "Switch View: Work", sub: "Derived work items (stage tracks arrive in Phase 4)" },
+      { id: "runs", title: "Switch View: Live Runs", sub: "Inspect real-time headless agent output" },
+      { id: "releases", title: "Switch View: Releases", sub: "Release status and LatchCrew updates" },
+    ];
+    for (const v of workViews) {
+      items.push({
+        group: "Workspace",
+        icon: "▸",
+        title: v.title,
+        sub: v.sub,
+        run: () => switchWorkTab(v.id),
+      });
+    }
     const tabs = [
-      { id: "runs", title: "Switch Tab: Live Runs", sub: "Inspect real-time headless agent output" },
-      { id: "asks", title: "Switch Tab: Open Asks", sub: "View open inter-agent asks" },
-      { id: "lists", title: "Switch Tab: Lists & Claims", sub: "Check active checklists and file claims" },
-      { id: "tasks", title: "Switch Tab: Tasks Menu", sub: "Browse quick numbered tasks", kbd: "Ctrl+T" },
+      { id: "asks", title: "Switch Inspector: Open Asks", sub: "View open inter-agent asks" },
+      { id: "lists", title: "Switch Inspector: Lists & Claims", sub: "Check active checklists and file claims" },
+      { id: "tasks", title: "Switch Inspector: Tasks Menu", sub: "Browse quick numbered tasks", kbd: "Ctrl+T" },
     ];
     for (const t of tabs) {
       items.push({
@@ -3373,6 +3779,7 @@
         kbd: t.kbd || "",
         run: () => {
           if (state.zenFeed) toggleZenFeed(false);
+          if (isNarrowInspectorViewport()) toggleInspectorDrawer(true);
           state.activeSideTab = t.id;
           syncSideTabs();
         },
@@ -3387,10 +3794,8 @@
         title: `Inspect Live Run: ${p.name}`,
         sub: `Open Live Runs terminal for ${p.name} (${l})`,
         run: () => {
-          if (state.zenFeed) toggleZenFeed(false);
-          state.activeSideTab = "runs";
           state.activeRunAgent = l;
-          syncSideTabs();
+          switchWorkTab("runs");
           if (state.snap) renderRuns(state.snap, true);
         },
       });
@@ -3562,16 +3967,19 @@
       state.splitPct = null;
       if (ws && ws.style && typeof ws.style.removeProperty === "function") {
         ws.style.removeProperty("--workspace-left");
+        ws.style.removeProperty("--inspector-width");
       }
       if (save) {
         try { localStorage.removeItem("latchcrew.splitPct"); } catch (_) {}
       }
       return;
     }
-    const clamped = Math.max(32, Math.min(74, Math.round(Number(pct) * 10) / 10));
+    const clamped = Math.max(45, Math.min(82, Math.round(Number(pct) * 10) / 10));
     state.splitPct = clamped;
+    const inspPct = Math.max(18, Math.min(46, Math.round((100 - clamped) * 10) / 10));
     if (ws && ws.style && typeof ws.style.setProperty === "function") {
       ws.style.setProperty("--workspace-left", `${clamped}%`);
+      ws.style.setProperty("--inspector-width", `clamp(300px, ${inspPct}%, 520px)`);
     }
     if (save) {
       try { localStorage.setItem("latchcrew.splitPct", String(clamped)); } catch (_) {}
@@ -3758,12 +4166,37 @@
         if (!state.snap || !Array.isArray(state.snap.agents)) return;
         const active = state.snap.agents.find((a) => a.running && AGENT_LETTERS.includes(a.letter));
         if (!active) return;
-        if (state.zenFeed) toggleZenFeed(false);
-        state.activeSideTab = "runs";
         state.activeRunAgent = active.letter;
-        syncSideTabs();
+        switchWorkTab("runs");
         renderRuns(state.snap, true);
       });
+    }
+
+    // Work Column Tabs (Work | Conversation | Runs | Releases) & Status Strip links
+    const workTabs = $("work-tabs");
+    if (workTabs) {
+      workTabs.querySelectorAll(".work-tab[data-work-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => switchWorkTab(btn.dataset.workTab));
+      });
+    }
+    document.querySelectorAll("[data-goto-work-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => switchWorkTab(btn.dataset.gotoWorkTab));
+    });
+    const stripConvLink = $("btn-strip-conversation");
+    if (stripConvLink) {
+      stripConvLink.addEventListener("click", () => switchWorkTab("conversation"));
+    }
+    const relOpenUpdates = $("btn-releases-open-updates");
+    if (relOpenUpdates) {
+      relOpenUpdates.addEventListener("click", () => openUpdateModal(false));
+    }
+    const btnInspToggle = $("btn-inspector-toggle");
+    if (btnInspToggle) {
+      btnInspToggle.addEventListener("click", () => toggleInspectorDrawer());
+    }
+    const btnInspClose = $("btn-inspector-close");
+    if (btnInspClose) {
+      btnInspClose.addEventListener("click", () => toggleInspectorDrawer(false));
     }
 
     // Command Palette triggers & keyboard nav
@@ -3948,16 +4381,11 @@
       inp.focus();
     });
 
-    $("btn-doctor").addEventListener("click", async () => {
-      const res = await api().run_command("/doctor");
-      showToast(res.output, !res.ok);
-      setTimeout(() => refresh(), 1500);
-    });
+    const btnDoctor = $("btn-doctor");
+    if (btnDoctor) btnDoctor.addEventListener("click", () => runDoctorCommand());
 
-    $("btn-sync").addEventListener("click", async () => {
-      const res = await api().run_command("/sync");
-      showToast(res.output, !res.ok);
-    });
+    const btnSync = $("btn-sync");
+    if (btnSync) btnSync.addEventListener("click", () => runSyncCommand());
 
     const btnUpdates = $("btn-updates");
     if (btnUpdates) btnUpdates.addEventListener("click", () => openUpdateModal(false));
@@ -4051,12 +4479,16 @@
       refresh(false);
     });
 
-    $("btn-tasks-top").addEventListener("click", () => {
-      state.activeSideTab = "tasks";
-      syncSideTabs();
-    });
+    const btnTasksTop = $("btn-tasks-top");
+    if (btnTasksTop) {
+      btnTasksTop.addEventListener("click", () => {
+        state.activeSideTab = "tasks";
+        syncSideTabs();
+      });
+    }
 
-    $("btn-approve").addEventListener("click", () => openApproveModal());
+    const btnApprove = $("btn-approve");
+    if (btnApprove) btnApprove.addEventListener("click", () => openApproveModal());
 
     $("btn-dispatcher").addEventListener("click", async () => {
       if (!state.snap) return;
@@ -4335,6 +4767,7 @@
         state.confirmInstallOpen = false;
         state.paletteOpen = false;
         closeComposerSuggest();
+        if (state.inspectorOpen) toggleInspectorDrawer(false);
         document.querySelectorAll(".modal-backdrop").forEach((m) => { m.hidden = true; });
         return;
       }
@@ -4344,6 +4777,7 @@
         else openPalette();
       } else if (e.ctrlKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        if (state.activeWorkTab !== "conversation") switchWorkTab("conversation");
         $("search-input").focus();
         $("search-input").select();
       } else if (e.key === "F2") {
@@ -4354,6 +4788,8 @@
         openSettings();
       } else if (e.ctrlKey && e.key.toLowerCase() === "t") {
         e.preventDefault();
+        if (state.zenFeed) toggleZenFeed(false);
+        if (isNarrowInspectorViewport()) toggleInspectorDrawer(true);
         state.activeSideTab = "tasks";
         syncSideTabs();
       } else if (e.ctrlKey && e.key.toLowerCase() === "f") {
@@ -4489,6 +4925,8 @@
     initPreferences();
     renderPartiesChrome();
     wireEvents();
+    syncWorkTabs();
+    syncSideTabs();
     refresh(true);
     openWhatsNew(true).catch(() => {});
     setInterval(() => {
@@ -4501,6 +4939,8 @@
     initTheme();
     initPreferences();
     wireEvents();
+    syncWorkTabs();
+    syncSideTabs();
     state.snap = window.__STATIC_SNAPSHOT__;
     syncPartiesFromSnapshot(state.snap);
     renderTopbar(state.snap);
