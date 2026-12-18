@@ -95,10 +95,11 @@ def run():
     cfg, err = load_config()
     if err: add("FAIL", f"agents.json: {err}")
     else: add("ok", "agents.json is valid")
-    agents = (cfg or {"agents": {}})["agents"]
+    # Only agents set up and turned on: one removed in Setup or Settings (enabled false) keeps its settings, but its
+    # command, checkout, branch and any old usage-limit pause are no longer anything the owner has to fix.
+    agents = {x: a for x, a in (cfg or {"agents": {}})["agents"].items() if a.get("enabled", True) is not False}
     for x, a in agents.items():
         name, cwd = bus.NAMES[x], a.get("cwd")
-        if not a.get("enabled", True): add("warn", f"{name}: turned off in agents.json")
         probs = launch_problems(a)
         if not command_problem(a):
             v = run_version(a)
