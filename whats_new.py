@@ -6,9 +6,16 @@ import json
 from pathlib import Path
 
 CHANGES = (
-    ("9.0.1", (
-        "Changing an agent's runs per hour in Settings is no longer refused because of a turned-off agent with no folder.",
-        "The dispatcher log says which run limit it applied when an agent waits for the hourly limit.",
+    ("9.1.0", (
+        "Setup can install and sign in the GitHub CLI, and check that your agents can reach your repository.",
+        "Setup has a GitHub Access card and helps you pick a starting repository: open, clone or create one.",
+        "Stuck in setup? Ask an agent for help from the button at the bottom left (it only looks, never changes).",
+        "GitHub Copilot and Grok can join as experimental agents, and every crew member can use any free letter.",
+        "The installer checks GitHub for a newer version before it installs, and downloads use Windows' own trust store.",
+        "Codex works right after a fresh install, even when WinGet doesn't create its command.",
+        "An @all ask waits only on agents that are set up.",
+        "Run-limit changes in Settings save even when a turned-off agent has no folder.",
+        "Setup's summary and checklist moved to the left, with polish across all themes.",
     )),
     ("9.0.0", (
         "What's new: this window opens once after each update. Find it again any time under Settings > About.",
