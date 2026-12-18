@@ -24,7 +24,7 @@ The Windows installer checks GitHub before copying program files or preparing th
 
 Press **⚙ Settings** in the console header (or Ctrl+, or type `/settings`) for everything LatchCrew lets you change, in one place:
 
-- **Appearance:** the theme.
+- **Appearance:** visual theme gallery (Mardi Gras, Christmas, Graphite Dark, Mica Light, XP Luna), layout density (Comfortable or Compact), and rich developer formatting (code blocks, inline code, lists, PR badges, and clickable message IDs).
 - **Agents:** enable or remove agents, their permission level (saved right away, used from each agent's next run), and their run limits (runs per hour, and how long a run may take). The main view shows only the agents that are set up and enabled; one you left out in Setup or removed here stays hidden until you add it back. **Run agent setup** there reopens Setup on the same bus folder to add a new agent or bring one back. Messages to `@all` go only to the agents that are set up, so a hidden agent never shows as one an ask is waiting on.
 - **Dispatcher:** pause or resume it, and its timing: how often it checks the bus, how long it waits for a burst of messages to settle, how long an agent counts as live, how often it checks branches, the retry gap, the longest approval and how long agents wait for your reply.
 - **Names and letters:** update your display name, agent display names, and letters anytime. Any party can have any letter except D (yours is U until you pick one); existing message IDs and history stay intact, and upgrades preserve `names.json` and any existing `message-prefixes.json`.
@@ -32,6 +32,10 @@ Press **⚙ Settings** in the console header (or Ctrl+, or type `/settings`) for
 - **Projects, Sync, Updates, About:** the active project, the last sync, the installed and latest version, and the bus folder, with buttons to open the full Projects and Updates screens, sync, run Doctor or open the bus folder.
 
 Settings writes the same files as before (`agents.json` with a backup in `state/config-backups`, and `names.json`), so editing them by hand still works. It refuses to save over an `agents.json` that changed since Settings opened. `/agents` opens the Agents section.
+
+## Console Workspace
+
+Press **⌘ Command** (or `Ctrl+P`) to open the Command Palette for fuzzy access to actions, workspace tabs, live agent runs, feed filters, themes, layout density, and recent threads. Message cards and thread history render fenced code blocks (with one-click Copy), inline code, lists, PR badges, clickable message IDs, and structured handoff telemetry (`purpose`, `branch`, copyable `commit`, and `tests`). The workspace divider can be dragged to resize the feed and inspector panes (or collapsed with **⤢ Focus**), Live Runs includes search/kind filtering, follow pause/resume, and log copy, and the command composer previews routing mode with `/` and `@` autocomplete.
 
 ## Usage & Limits
 

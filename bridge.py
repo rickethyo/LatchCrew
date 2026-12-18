@@ -204,8 +204,8 @@ class BusBridge:
         raw_lines = m.text.splitlines()
         # Separate header metadata vs body lines cleanly
         first_line = raw_lines[1].strip() if len(raw_lines) > 1 else m.first
-        # Strip redundant leading kind prefix ("ASK: ", "FYI: ", "APPROVE: ", etc.) for clean card typography
-        subject = re.sub(r"^(ASK|FYI|APPROVE|HANDOFF|DONE):\s*", "", first_line, flags=re.I)
+        # Strip redundant leading kind prefix ("ASK: ", "FYI: ", "APPROVE: ", "MINI HANDOFF: ", etc.) for clean card typography
+        subject = re.sub(r"^(ASK|FYI|APPROVE|MINI\s+HANDOFF|HANDOFF|DONE):\s*", "", first_line, flags=re.I)
 
         body_lines: list[str] = []
         in_body = False
@@ -216,7 +216,7 @@ class BusBridge:
                     in_body = True
                     continue
                 # Skip structured header lines already shown as badges
-                if re.match(r"^(closes|approved-by|action|target|expires|session|job|source|relayed-by|scope|quote|where|branch|commit|tests):", stripped, re.I):
+                if re.match(r"^(closes|approved-by|action|target|expires|session|job|source|relayed-by|scope|quote|where|branch|commit|tests|purpose|project):", stripped, re.I):
                     continue
             if stripped.startswith(("session: ", "job: ")):
                 continue
@@ -258,6 +258,10 @@ class BusBridge:
             "action": m.fields.get("action", ""),
             "target": m.fields.get("target", ""),
             "expires": m.fields.get("expires", ""),
+            "branch": m.fields.get("branch", ""),
+            "commit": m.fields.get("commit", ""),
+            "tests": m.fields.get("tests", ""),
+            "purpose": m.fields.get("purpose", ""),
         }
 
     def _configured_agents_map(self) -> dict[str, dict]:

@@ -31,24 +31,25 @@
       </div>
 
       <div class="status-cluster">
-        <span class="stat-pill stat-running" id="stat-running" hidden>
+        <button type="button" class="stat-pill stat-running stat-btn" id="stat-running" title="Click to view active agent live run" hidden>
           <span class="pulse-dot"></span><span id="stat-running-text">0 Running</span>
-        </span>
-        <span class="stat-pill stat-asks" id="stat-asks">0 Open Asks</span>
-        <span class="stat-pill stat-needs" id="stat-needs">All Clear</span>
-        <button class="stat-pill stat-disp" id="btn-dispatcher" title="Click to pause/resume or start Dispatcher">
+        </button>
+        <button type="button" class="stat-pill stat-asks stat-btn" id="stat-asks" title="Click to toggle Open Asks filter">0 Open Asks</button>
+        <button type="button" class="stat-pill stat-needs stat-btn" id="stat-needs" title="Click to jump to top Needs You item">All Clear</button>
+        <button type="button" class="stat-pill stat-disp" id="btn-dispatcher" title="Click to pause/resume or start Dispatcher">
           <span class="disp-dot" id="disp-dot"></span>
           <span id="disp-label">Dispatcher …</span>
         </button>
       </div>
 
       <div class="top-actions">
-        <button class="btn btn-ghost" id="btn-doctor" title="Run Doctor checks (/doctor)">↻ Doctor</button>
-        <button class="btn btn-ghost" id="btn-sync" title="Sync all repos (/sync)">⟳ Sync</button>
-        <button class="btn btn-ghost btn-updates" id="btn-updates" title="Check for LatchCrew updates (/update)">↑ Updates</button>
-        <button class="btn btn-ghost" id="btn-settings" title="Settings: theme, agents, dispatcher, names, projects, sync, updates (Ctrl+, or /settings)">⚙ Settings</button>
-        <button class="btn btn-ghost" id="btn-tasks-top" title="Open Tasks menu (Ctrl+T)">☰ Tasks</button>
-        <button class="btn btn-success" id="btn-approve" title="Issue structured approval (F2)">✓ Approve</button>
+        <button type="button" class="btn btn-ghost btn-palette-trigger" id="btn-palette" title="Open Command Palette (Ctrl+Shift+P)">⌘ <span class="palette-trigger-label">Command</span> <kbd class="kbd-mini">Ctrl+P</kbd></button>
+        <button type="button" class="btn btn-ghost" id="btn-doctor" title="Run Doctor checks (/doctor)">↻ Doctor</button>
+        <button type="button" class="btn btn-ghost" id="btn-sync" title="Sync all repos (/sync)">⟳ Sync</button>
+        <button type="button" class="btn btn-ghost btn-updates" id="btn-updates" title="Check for LatchCrew updates (/update)">↑ Updates</button>
+        <button type="button" class="btn btn-ghost" id="btn-settings" title="Settings: theme, agents, dispatcher, names, projects, sync, updates (Ctrl+, or /settings)">⚙ Settings</button>
+        <button type="button" class="btn btn-ghost" id="btn-tasks-top" title="Open Tasks menu (Ctrl+T)">☰ Tasks</button>
+        <button type="button" class="btn btn-success" id="btn-approve" title="Issue structured approval (F2)">✓ Approve</button>
       </div>
       <canvas id="turnhub-strand-canvas" class="turnhub-strand-canvas" aria-hidden="true" hidden></canvas>
     </header>
@@ -73,7 +74,7 @@
     </div>
 
     <!-- Main 2-Column Workspace -->
-    <main class="workspace">
+    <main class="workspace" id="workspace">
       <!-- Left: Filter Bar + Message Card Feed -->
       <section class="feed-col">
         <div class="filter-bar">
@@ -99,17 +100,29 @@
             <select id="topic-filter" class="select-compact" aria-label="Filter by topic" title="Filter by topic">
               <option value="">All topics</option>
             </select>
-            <button class="chip" id="btn-full-bodies" title="Toggle full message bodies (Ctrl+F)">Full</button>
+            <button type="button" class="chip" id="btn-full-bodies" title="Toggle full message bodies (Ctrl+F)">Full</button>
+            <button type="button" class="chip" id="btn-toggle-threads" title="Expand or collapse all conversation threads">▾ Threads</button>
+            <button type="button" class="chip" id="btn-zen-feed" title="Toggle Focus Feed mode (hide/show right inspector)" aria-pressed="false">⤢ Focus</button>
           </div>
         </div>
 
+        <div class="feed-active-filters" id="feed-active-filters" hidden></div>
+
         <div class="feed-meta-row">
           <span id="feed-count">Loading messages…</span>
-          <span class="feed-hint">Click any card to view thread history</span>
+          <span class="feed-hint">Click any card for thread history · Click IDs or SHAs to copy</span>
         </div>
 
-        <div class="message-feed" id="message-feed" tabindex="0"></div>
+        <div class="feed-stage">
+          <div class="message-feed" id="message-feed" tabindex="0"></div>
+          <button type="button" class="jump-latest-btn" id="btn-jump-latest" hidden title="Scroll to newest messages">↓ Jump to latest</button>
+        </div>
       </section>
+
+      <!-- Resizable Workspace Splitter -->
+      <div class="workspace-splitter" id="workspace-splitter" role="separator" aria-orientation="vertical" aria-label="Resize feed and sidebar" tabindex="0" title="Drag to resize panes · Double-click to reset">
+        <span class="splitter-grip" aria-hidden="true"></span>
+      </div>
 
       <!-- Right: Agent Seat Grid + Needs You + Workspace Tabs -->
       <aside class="side-col">
@@ -147,7 +160,28 @@
 
           <div class="tab-body" id="tab-runs">
             <div class="run-subtabs" id="run-subtabs"></div>
-            <div class="run-log" id="run-log"></div>
+            <div class="run-toolbar" id="run-toolbar">
+              <div class="run-search-wrap">
+                <span class="run-search-icon" aria-hidden="true">⌕</span>
+                <input type="text" id="run-filter-input" class="run-filter-input" aria-label="Filter live run output" placeholder="Filter output…" autocomplete="off" />
+              </div>
+              <div class="run-kind-filters" id="run-kind-filters" role="group" aria-label="Filter run lines by kind">
+                <button type="button" class="run-kind-btn active" data-run-kind="all">All</button>
+                <button type="button" class="run-kind-btn" data-run-kind="tool">Tools</button>
+                <button type="button" class="run-kind-btn" data-run-kind="text">Text</button>
+                <button type="button" class="run-kind-btn" data-run-kind="status">Status</button>
+              </div>
+              <div class="run-tool-actions">
+                <button type="button" class="run-tool-btn active" id="btn-run-follow" title="Auto-scroll as new lines arrive" aria-pressed="true">↓ Follow</button>
+                <button type="button" class="run-tool-btn" id="btn-run-copy" title="Copy filtered run log">⧉ Copy</button>
+                <button type="button" class="run-tool-btn" id="btn-run-clear" title="Clear local run view">⌫</button>
+              </div>
+            </div>
+            <div class="run-meta-bar" id="run-stats">Ready</div>
+            <div class="run-log-wrap">
+              <div class="run-log" id="run-log"></div>
+              <button type="button" class="run-jump-btn" id="btn-run-bottom" hidden title="Resume following latest run output">↓ Latest output</button>
+            </div>
           </div>
 
           <div class="tab-body" id="tab-asks" hidden>
@@ -169,23 +203,30 @@
     <footer class="composer-dock">
       <div class="quick-bar">
         <span class="quick-mentions" id="quick-mentions"></span>
-        <button class="quick-chip" data-insert="!fyi @">!fyi</button>
-        <button class="quick-chip" data-insert="@all " title="Ask every agent and wake them">@all</button>
-        <button class="quick-chip" data-insert="/close ">/close</button>
-        <button class="quick-chip" data-insert="/t ">/t</button>
+        <button type="button" class="quick-chip" data-insert="!fyi @">!fyi</button>
+        <button type="button" class="quick-chip" data-insert="@all " title="Ask every agent and wake them">@all</button>
+        <button type="button" class="quick-chip" data-insert="/close ">/close</button>
+        <button type="button" class="quick-chip" data-insert="/t ">/t</button>
+        <button type="button" class="quick-chip quick-chip-accent" id="btn-palette-chip" title="Open Command Palette (Ctrl+Shift+P)">⌘ Palette</button>
         <span class="quick-spacer"></span>
-        <span class="kbd-hint">↑↓ History · Ctrl+K Search · F2 Approve · Ctrl+T Tasks</span>
+        <span class="kbd-hint">
+          <kbd>↑↓</kbd> History · <kbd>Ctrl+P</kbd> Command · <kbd>Ctrl+K</kbd> Search · <kbd>F2</kbd> Approve · <kbd>Ctrl+T</kbd> Tasks
+        </span>
       </div>
       <div class="attach-tray" id="attach-tray" hidden></div>
+      <div class="composer-suggest" id="composer-suggest" role="listbox" aria-label="Command and mention suggestions" hidden></div>
       <form class="composer-form" id="composer-form">
         <button type="button" class="btn btn-ghost attach-btn" id="btn-attach" title="Attach images, audio, video or documents (up to 5, 10 MB each)" aria-label="Attach files">📎</button>
-        <input
-          type="text"
-          id="cmd-input"
-          aria-label="Send command or message to LatchCrew"
-          placeholder="Message all · @codex ask · !fyi @claude note · /approve @codex merge PR 42 · /t 6 codex both · a ; b"
-          autocomplete="off"
-        />
+        <div class="composer-input-wrap">
+          <span class="composer-mode-pill is-ask" id="composer-mode-pill" title="Message routing preview">ASK · All</span>
+          <input
+            type="text"
+            id="cmd-input"
+            aria-label="Send command or message to LatchCrew"
+            placeholder="Message all · @codex ask · !fyi @claude note · /approve @codex merge PR 42 · /t 6 codex both · a ; b"
+            autocomplete="off"
+          />
+        </div>
         <button type="submit" class="btn btn-primary" id="btn-send">Send ↵</button>
       </form>
     </footer>
@@ -312,6 +353,21 @@
                 <option value="light">☀ Mica Light</option>
                 <option value="xp">⊞ XP Luna</option>
               </select>
+            </label>
+            <div class="theme-swatch-grid" id="theme-swatch-grid" role="radiogroup" aria-label="Visual theme gallery"></div>
+            <h4 class="settings-subtitle">Workspace &amp; Readability</h4>
+            <label class="settings-row">
+              <span class="settings-row-text"><span class="settings-label">Layout density</span>
+                <span class="settings-help">Compact fits more messages and agent telemetry on smaller screens.</span></span>
+              <select id="density-select" class="form-control settings-control" aria-label="Layout density">
+                <option value="comfortable">Comfortable</option>
+                <option value="compact">Compact</option>
+              </select>
+            </label>
+            <label class="settings-row">
+              <span class="settings-row-text"><span class="settings-label">Rich developer formatting</span>
+                <span class="settings-help">Render fenced code blocks, inline code, lists, PR badges, and clickable message IDs.</span></span>
+              <input type="checkbox" id="rich-format-toggle" class="settings-checkbox" checked aria-label="Rich developer formatting" />
             </label>
           </section>
 
@@ -545,6 +601,24 @@
           <div class="project-list" id="project-list"></div>
           <div class="project-detail" id="project-detail" hidden></div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Command Palette Modal (Ctrl+Shift+P / Ctrl+P) -->
+  <div class="modal-backdrop palette-backdrop" id="palette-modal" hidden>
+    <div class="modal-surface palette-surface" role="dialog" aria-modal="true" aria-labelledby="palette-input">
+      <div class="palette-search-row">
+        <span class="palette-icon" aria-hidden="true">⌘</span>
+        <input type="text" id="palette-input" class="palette-input" placeholder="Type a command, agent, theme, filter, or thread ID…" autocomplete="off" aria-label="Command palette search" />
+        <span class="palette-count" id="palette-count"></span>
+        <button type="button" class="modal-close" data-close="palette-modal" title="Close (Esc)">✕</button>
+      </div>
+      <div class="palette-list" id="palette-list" role="listbox" aria-label="Command palette results"></div>
+      <div class="palette-foot">
+        <span><kbd>↑↓</kbd> Navigate</span>
+        <span><kbd>Enter</kbd> Run</span>
+        <span><kbd>Esc</kbd> Close</span>
       </div>
     </div>
   </div>
