@@ -54,6 +54,8 @@ try {
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid app version in app_version.py' }
     $installerVersion = [regex]::Match((Get-Content installer\latchcrew.iss -Raw), '#define AppVersion "([^"]+)"').Groups[1].Value
     if ($installerVersion -ne $version) { throw "installer\latchcrew.iss says $installerVersion, app_version.py says $version" }
+    $notesVersion = (cmd /c "`"$Python`" -c `"import whats_new; print(whats_new.CHANGES[0][0])`"")
+    if ($notesVersion -ne $version) { throw "whats_new.py has no entry for $version. Cut the version with tools\set_version.py." }
     Step "Releasing $version from $($commit.Substring(0, 7))"
 
     $repo = gh repo view --json nameWithOwner --jq .nameWithOwner
@@ -93,6 +95,13 @@ try {
     Write-Host "Built $($setup.FullName)"
     Write-Host "SHA-256 $hash"
 
+    # The fresh-PC walkthrough for this exact installer (docs\RELEASE-CHECKLIST.md, with the hash filled in).
+    $checklist = Join-Path $setup.DirectoryName "LatchCrew-$version-fresh-pc-checklist.md"
+    $steps = (Get-Content docs\RELEASE-CHECKLIST.md -Raw)
+    "# LatchCrew $version fresh-PC walkthrough`r`n`r`nCommit $commit`r`nInstaller $($setup.Name)`r`nSHA-256 $hash`r`n`r`n$steps" |
+        Set-Content $checklist -Encoding utf8
+    Write-Host "Fresh-PC checklist: $checklist"
+
     if ($DryRun) {
         Write-Host 'Dry run: nothing was published.' -ForegroundColor Yellow
         return
@@ -101,7 +110,8 @@ try {
     gh release create "v$version" $setup.FullName "$($setup.FullName).sha256" --repo $repo --draft `
         --target $commit --title "LatchCrew $version" --generate-notes
     if ($LASTEXITCODE) { throw 'Could not create the draft release' }
-    Write-Host 'Draft created. Check it on the Releases page and publish it when you are ready.' -ForegroundColor Green
+    Write-Host 'Draft created. Run the fresh-PC checklist on a clean VM with this exact installer, then publish it.' -ForegroundColor Green
+    Write-Host "Checklist: $checklist" -ForegroundColor Green
 } finally {
     Pop-Location
 }
