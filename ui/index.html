@@ -50,7 +50,7 @@
         <button type="button" class="btn btn-ghost btn-updates" id="btn-updates" title="Check for LatchCrew updates (/update)" hidden>↑ Updates</button>
         <button type="button" class="icon-btn" id="btn-sync" title="Sync all repos (/sync)" aria-label="Sync all repos">⟳</button>
         <button type="button" class="icon-btn" id="btn-settings" title="Settings: theme, agents, dispatcher, names, projects, sync, updates (Ctrl+, or /settings)" aria-label="Settings">⚙</button>
-        <button type="button" class="icon-btn btn-inspector-toggle" id="btn-inspector-toggle" title="Toggle Inspector panel" aria-label="Toggle Inspector panel" aria-pressed="false" hidden>◫</button>
+        <button type="button" class="icon-btn btn-inspector-toggle" id="btn-inspector-toggle" title="Toggle Inspector panel" aria-label="Toggle Inspector panel" aria-controls="inspector-panel" aria-expanded="false" aria-pressed="false">◫</button>
       </div>
       <canvas id="turnhub-strand-canvas" class="turnhub-strand-canvas" aria-hidden="true" hidden></canvas>
     </header>
@@ -272,7 +272,7 @@
             </div>
             <div class="section-head-right">
               <button type="button" class="btn-inline-manage btn-approve-inline" id="btn-approve" title="Issue structured approval (F2)">✓ Approve</button>
-              <button type="button" class="rail-icon-btn inspector-close-btn" id="btn-inspector-close" title="Close Inspector" aria-label="Close Inspector" hidden>✕</button>
+              <button type="button" class="rail-icon-btn inspector-close-btn" id="btn-inspector-close" title="Close Inspector" aria-label="Close Inspector">✕</button>
             </div>
           </div>
           <div class="needs-list" id="needs-list"></div>

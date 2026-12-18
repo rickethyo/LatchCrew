@@ -7425,8 +7425,6 @@ html[data-theme] .seat-name {
 
 /* Respect HTML hidden attribute on flex/grid buttons */
 .topbar .btn-updates[hidden],
-.topbar .btn-inspector-toggle[hidden],
-.inspector .inspector-close-btn[hidden],
 .work-tab-count[hidden],
 .work-tab-dot[hidden] {
   display: none !important;
@@ -8476,21 +8474,28 @@ html[data-density="compact"] .status-strip {
   min-height: 30px;
 }
 
+/* Responsive-only Inspector drawer controls: hidden on wide viewports, shown at <=1280px */
+.topbar .btn-inspector-toggle,
+.inspector .inspector-close-btn {
+  display: none;
+}
+
 /* ---- Responsive Workbench Breakpoints (<1280px slide-over inspector, <1000px compact crew rail) ---- */
 @media (max-width: 1280px) {
-  html[data-theme] .workspace.workbench-grid {
+  html[data-theme] .workspace.workbench-grid,
+  html[data-theme] .workspace.workbench-grid.is-zen {
     grid-template-columns: 248px minmax(0, 1fr);
   }
   html[data-theme] .workspace.workbench-grid .workspace-splitter {
     display: none;
   }
-  .btn-inspector-toggle {
-    display: inline-grid !important;
+  .topbar .btn-inspector-toggle,
+  .inspector .inspector-close-btn {
+    display: inline-grid;
   }
-  .inspector-close-btn {
-    display: inline-grid !important;
-  }
-  html[data-theme] .workspace.workbench-grid .inspector.side-col {
+  html[data-theme] .workspace.workbench-grid .inspector.side-col,
+  html[data-theme] .workspace.workbench-grid.is-zen .inspector.side-col {
+    display: flex;
     position: absolute;
     top: 0;
     right: 0;
@@ -8498,11 +8503,18 @@ html[data-density="compact"] .status-strip {
     width: min(400px, 90vw);
     z-index: 30;
     transform: translateX(100%);
-    transition: transform 200ms ease;
+    transition: transform 200ms ease, visibility 0s linear 200ms;
     box-shadow: -8px 0 28px rgba(0, 0, 0, 0.28);
+    pointer-events: none;
+    visibility: hidden;
   }
-  html[data-theme] .workspace.workbench-grid.is-inspector-open .inspector.side-col {
+  html[data-theme] .workspace.workbench-grid.is-inspector-open .inspector.side-col,
+  html[data-theme] .workspace.workbench-grid.is-zen.is-inspector-open .inspector.side-col {
+    display: flex;
     transform: translateX(0);
+    transition: transform 200ms ease, visibility 0s linear 0s;
+    pointer-events: auto;
+    visibility: visible;
   }
 }
 
@@ -8542,5 +8554,9 @@ html[data-density="compact"] .status-strip {
   .jump-latest-btn:hover,
   .theme-swatch-card:hover {
     transform: none;
+  }
+  html[data-theme] .workspace.workbench-grid .inspector.side-col,
+  html[data-theme] .workspace.workbench-grid.is-inspector-open .inspector.side-col {
+    transition: none;
   }
 }

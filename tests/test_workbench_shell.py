@@ -271,6 +271,10 @@ const windowObj = {
   },
   addEventListener() {},
   removeEventListener() {},
+  matchMedia(query) {
+    return { matches: query.includes("1280px") ? Boolean(windowObj.__NARROW_1280__) : false };
+  },
+  __NARROW_1280__: false,
 };
 
 const ctx = {
@@ -358,6 +362,36 @@ const palList = elements.get("palette-list").innerHTML;
 assert(palList.includes("Switch View: Work") && palList.includes("Switch View: Live Runs") && palList.includes("Switch View: Releases"), "Palette should list Workbench view tabs");
 assert(palList.includes("Run Doctor Checks"), "Palette should still include Run Doctor Checks");
 
+// 7. Responsive Inspector controls are not HTML-hidden and toggle/close/Escape/Ctrl+T work cleanly
+const inspToggle = elements.get("btn-inspector-toggle");
+const inspClose = elements.get("btn-inspector-close");
+const workspace = elements.get("workspace");
+assert(inspToggle.hidden === false, "Inspector toggle button must not carry HTML hidden attribute");
+assert(inspClose.hidden === false, "Inspector close button must not carry HTML hidden attribute");
+assert(!workspace.classList.contains("is-inspector-open"), "Inspector drawer should start closed");
+
+inspToggle.click();
+assert(workspace.classList.contains("is-inspector-open"), "Clicking #btn-inspector-toggle should open Inspector drawer");
+assert(inspToggle.getAttribute("aria-pressed") === "true" && inspToggle.getAttribute("aria-expanded") === "true", "Toggle ARIA state should update on open");
+
+inspClose.click();
+assert(!workspace.classList.contains("is-inspector-open"), "Clicking #btn-inspector-close should close Inspector drawer");
+assert(inspToggle.getAttribute("aria-pressed") === "false" && inspToggle.getAttribute("aria-expanded") === "false", "Toggle ARIA state should reset on close");
+
+inspToggle.click();
+assert(workspace.classList.contains("is-inspector-open"), "Inspector drawer should reopen on second toggle click");
+for (const fn of (docListeners.keydown || [])) {
+  fn({ key: "Escape", preventDefault() {} });
+}
+assert(!workspace.classList.contains("is-inspector-open"), "Escape should close open Inspector drawer");
+
+windowObj.__NARROW_1280__ = true;
+for (const fn of (docListeners.keydown || [])) {
+  fn({ ctrlKey: true, key: "t", preventDefault() {} });
+}
+assert(workspace.classList.contains("is-inspector-open"), "Ctrl+T at <=1280px should open Inspector drawer");
+assert(elements.get("tab-tasks").hidden === false, "Ctrl+T should switch Inspector to Tasks tab");
+
 console.log("WORKBENCH_SHELL_OK");
 """
 
@@ -394,6 +428,24 @@ class WorkbenchShellTests(unittest.TestCase):
         # Legacy topbar clutter buttons removed from topbar markup
         self.assertNotIn('id="btn-doctor"', html)
         self.assertNotIn('id="btn-tasks-top"', html)
+
+        # Responsive Inspector buttons must not rely on HTML hidden attribute (CSS breakpoint controls visibility)
+        import re
+        toggle_tag = re.search(r'<button[^>]*id="btn-inspector-toggle"[^>]*>', html)
+        close_tag = re.search(r'<button[^>]*id="btn-inspector-close"[^>]*>', html)
+        self.assertIsNotNone(toggle_tag)
+        self.assertIsNotNone(close_tag)
+        self.assertNotRegex(toggle_tag.group(0), r"\bhidden\b")
+        self.assertNotRegex(close_tag.group(0), r"\bhidden\b")
+        self.assertIn('aria-controls="inspector-panel"', toggle_tag.group(0))
+
+        # CSS must not hide responsive Inspector controls via higher-specificity [hidden] !important rules
+        self.assertNotIn(".btn-inspector-toggle[hidden]", css)
+        self.assertNotIn(".inspector-close-btn[hidden]", css)
+        media_1280 = css.split("@media (max-width: 1280px)", 1)[1]
+        self.assertIn(".topbar .btn-inspector-toggle", media_1280)
+        self.assertIn(".inspector .inspector-close-btn", media_1280)
+        self.assertIn("display: inline-grid;", media_1280)
 
         # Required responsive breakpoints & shell classes
         for rule in (

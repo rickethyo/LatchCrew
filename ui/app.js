@@ -2964,6 +2964,13 @@
     showToast(res.output, !res.ok);
   }
 
+  function isNarrowInspectorViewport() {
+    return Boolean(
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(max-width: 1280px)").matches
+    );
+  }
+
   function toggleInspectorDrawer(explicit = null) {
     state.inspectorOpen = explicit == null ? !state.inspectorOpen : Boolean(explicit);
     const ws = $("workspace");
@@ -2972,6 +2979,7 @@
     if (btn) {
       btn.classList.toggle("active", state.inspectorOpen);
       btn.setAttribute("aria-pressed", state.inspectorOpen ? "true" : "false");
+      btn.setAttribute("aria-expanded", state.inspectorOpen ? "true" : "false");
     }
   }
 
@@ -3771,6 +3779,7 @@
         kbd: t.kbd || "",
         run: () => {
           if (state.zenFeed) toggleZenFeed(false);
+          if (isNarrowInspectorViewport()) toggleInspectorDrawer(true);
           state.activeSideTab = t.id;
           syncSideTabs();
         },
@@ -4780,6 +4789,7 @@
       } else if (e.ctrlKey && e.key.toLowerCase() === "t") {
         e.preventDefault();
         if (state.zenFeed) toggleZenFeed(false);
+        if (isNarrowInspectorViewport()) toggleInspectorDrawer(true);
         state.activeSideTab = "tasks";
         syncSideTabs();
       } else if (e.ctrlKey && e.key.toLowerCase() === "f") {
