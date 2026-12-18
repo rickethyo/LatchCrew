@@ -10,16 +10,16 @@
   const TWO_PI = Math.PI * 2;
 
   const MARDI = {
-    purple: "#B36BFF",
-    purpleDeep: "#5A21A8",
-    gold: "#FFD038",
-    goldDeep: "#C48A08",
-    green: "#34E088",
-    greenDeep: "#0E7A44",
-    amethyst: "#A855F7",
-    bg: "#130B22",
+    purple: "#7B3FBF",
+    purpleDeep: "#4E2485",
+    gold: "#F2B84B",
+    goldDeep: "#B57F1E",
+    green: "#2FAE6B",
+    greenDeep: "#14683B",
+    amethyst: "#7B3FBF",
+    bg: "#110D18",
     cord: "#3E2A5C",
-    eyeBg: "#130B22",
+    eyeBg: "#110D18",
   };
 
   const BEAD_COLORS = [
@@ -29,32 +29,32 @@
   ];
 
   const HOLIDAY = {
-    bg: "#0C1C16",
-    red: "#FF5463",
-    gold: "#FFD257",
-    ice: "#9AD4FF",
+    bg: "#0E1714",
+    red: "#C8302B",
+    gold: "#F6BB4A",
+    ice: "#8CBBFF",
     goldGlint: "#FFE08A",
     iceGlint: "#BBE6FF",
     wire: "#1A1418",
-    bulbs: ["#FF4D5E", "#FFD257", "#7CD4FF", "#FF8A4C", "#56E896"],
+    bulbs: ["#FF6B66", "#F6BB4A", "#8CBBFF", "#FFB454", "#4CD68C"],
   };
 
   const GRAPHITE = {
-    bg: "#0B0D13",
-    accent: "#F6BB4A",
-    accentHi: "#FFE299",
-    accentLo: "#C48A20",
-    active: "#3DDBB1",
-    warn: "#FFA24C",
+    bg: "#111318",
+    accent: "#8CBBFF",
+    accentHi: "#B5D4FF",
+    accentLo: "#5B8CE0",
+    active: "#4CD68C",
+    warn: "#FFB454",
   };
 
   const LIGHT = {
-    bg: "#F3F4F8",
-    accent: "#9A5D00",
-    accentHi: "#C27A0A",
-    accentLo: "#7E4C00",
-    active: "#00775E",
-    warn: "#A35200",
+    bg: "#F4F2F7",
+    accent: "#6A3FB5",
+    accentHi: "#8B5CF6",
+    accentLo: "#4D2B8A",
+    active: "#0F6E3C",
+    warn: "#8F4E00",
   };
 
   function rgba(hex, alpha) {
@@ -326,33 +326,26 @@
     }
   }
 
-  function drawAmbientBackdrop(ctx, w, h, theme, nowSec, reduceMotion) {
+  function drawAmbientBackdrop(ctx, w, h, theme, nowSec, reduceMotion, showParticles) {
     ctx.clearRect(0, 0, w, h);
-    if (theme === "xp") return;
+    if (theme === "xp" || theme === "obsidian") return;
 
     const isMardi = theme === "mardi_gras";
     const isHoliday = theme === "christmas";
     const isLight = theme === "light";
-    const pal = isMardi ? MARDI : (isHoliday ? HOLIDAY : (isLight ? LIGHT : GRAPHITE));
+    const pal = isMardi ? MARDI : (isHoliday ? HOLIDAY : LIGHT);
 
     ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, w, h);
 
-    const amber = reduceMotion ? 0.40 : triangleWave(nowSec, 22);
-    const copper = reduceMotion ? 0.65 : 1 - triangleWave(nowSec, 34);
-    const gold = reduceMotion ? 0.30 : triangleWave(nowSec, 26);
-    const rotRad = reduceMotion ? (12 * Math.PI) / 180 : ((nowSec / 240) * TWO_PI) % TWO_PI;
-    const wave = reduceMotion ? 0.35 : (nowSec % 6.4) / 6.4;
+    const minDim = Math.min(w, h);
+    const radius = minDim * 0.72;
     const fall = reduceMotion ? 0.30 : (nowSec % 48) / 48;
 
-    const minDim = Math.min(w, h);
-    const radius = minDim * 0.85;
-    const baseAlpha = isMardi || isHoliday ? 0.34 : (isLight ? 0.10 : 0.22);
-
-    function wash(hex, cx, cy, phase, spread) {
+    function wash(hex, cx, cy, alpha, spread) {
       const r = radius * spread;
       const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
-      grad.addColorStop(0, rgba(hex, baseAlpha * (0.6 + 0.4 * phase)));
+      grad.addColorStop(0, rgba(hex, alpha));
       grad.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = grad;
       ctx.beginPath();
@@ -360,65 +353,25 @@
       ctx.fill();
     }
 
-    if (isHoliday) {
-      wash(HOLIDAY.red, w * 0.04, h * (0.18 + 0.04 * amber), amber, 0.95 + 0.18 * amber);
-      wash(HOLIDAY.gold, w * 0.96, h * (0.48 - 0.05 * copper), copper, 0.90 + 0.18 * copper);
-      wash(HOLIDAY.red, w * 0.86, h * 0.92, gold, 0.85 + 0.15 * gold);
-      wash(HOLIDAY.ice, w * 0.16, h * 0.82, copper, 0.72 + 0.14 * amber);
-    } else if (isMardi) {
-      wash(MARDI.green, w * 0.04, h * (0.18 + 0.04 * amber), amber, 0.94 + 0.18 * amber);
-      wash(MARDI.gold, w * 0.96, h * (0.46 - 0.05 * copper), copper, 0.90 + 0.18 * copper);
-      wash(MARDI.amethyst, w * 0.84, h * 0.90, gold, 0.88 + 0.16 * gold);
-      wash(MARDI.green, w * 0.16, h * 0.84, copper, 0.76 + 0.14 * amber);
-    } else {
-      wash(pal.accent, w * 0.04, h * (0.14 + 0.04 * amber), amber, 0.92 + 0.18 * amber);
-      wash(pal.active, w * 0.96, h * (0.48 - 0.05 * copper), copper, 0.88 + 0.18 * copper);
-      wash(pal.warn, w * 0.18, h * 0.94, gold, 0.82 + 0.15 * gold);
-      wash(pal.active, w * 0.84, h * 0.96, amber, 0.72 + 0.14 * copper);
-    }
-
-    // Beacon glow + concentric expanding signal rings
-    const bx = w * 0.88;
-    const by = h * 0.22;
-    const pulseRadius = minDim * 0.30;
-    const accentHex = isMardi ? MARDI.gold : (isHoliday ? HOLIDAY.gold : pal.accent);
-    const signal = isLight ? 0.18 : 0.28;
-
-    const beaconGrad = ctx.createRadialGradient(bx, by, 0, bx, by, pulseRadius * 1.7);
-    beaconGrad.addColorStop(0, rgba(accentHex, signal * (0.65 + 0.35 * gold)));
-    beaconGrad.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = beaconGrad;
-    ctx.beginPath();
-    ctx.arc(bx, by, pulseRadius * 1.7, 0, TWO_PI);
-    ctx.fill();
-
-    ctx.lineWidth = 1.3;
-    for (let i = 0; i < 3; i++) {
-      const rt = reduceMotion ? (i + 1) / 3.5 : (wave + i / 3) % 1;
-      ctx.strokeStyle = rgba(accentHex, signal * (1 - rt));
-      ctx.beginPath();
-      ctx.arc(bx, by, pulseRadius * (0.35 + 1.3 * rt), 0, TWO_PI);
-      ctx.stroke();
-    }
-
-    const gearEdge = minDim * (0.235 + 0.012 * gold);
-    const ink = rgba(accentHex, isLight ? 0.075 : 0.10);
-
-    if (isHoliday) {
-      drawSnowflake(ctx, bx, by, gearEdge * 0.50, rgba(accentHex, signal * 1.5), 2.2);
-      drawSnowflake(ctx, w * 0.10, h * 0.80, minDim * 0.30, ink, 1.4);
-      drawSnowfall(ctx, w, h, fall, 64);
-    } else if (isMardi) {
-      drawFleurDeLis(ctx, bx, by, gearEdge * 0.48, rgba(accentHex, signal * 1.55), true);
-      drawFleurDeLis(ctx, w * 0.10, h * 0.80, minDim * 0.28, ink, true);
-      drawCarnivalConfetti(ctx, w, h, fall, 56);
-    } else {
-      const gGrad = ctx.createLinearGradient(0, -gearEdge / 2, 0, gearEdge / 2);
-      gGrad.addColorStop(0, rgba(pal.accentHi, signal));
-      gGrad.addColorStop(0.5, rgba(pal.accent, signal * 0.8));
-      gGrad.addColorStop(1, rgba(pal.accentLo, signal * 0.6));
-      drawGearCutout(ctx, bx, by, gearEdge, -rotRad, gGrad);
-      drawGearOutline(ctx, w * 0.04, h * 0.78, minDim * 0.58, rotRad + (15 * Math.PI) / 180, ink);
+    if (isMardi) {
+      wash(MARDI.purple, w * 0.06, h * 0.88, 0.14, 0.90);
+      wash(MARDI.gold, w * 0.94, h * 0.12, 0.08, 0.72);
+      wash(MARDI.green, w * 0.18, h * 0.96, 0.07, 0.65);
+      // Faint fleur-de-lis wash bottom left (personality on the frame edges)
+      drawFleurDeLis(ctx, w * 0.09, h * 0.82, minDim * 0.24, rgba(MARDI.gold, 0.06), true);
+      if (showParticles && !reduceMotion) {
+        drawCarnivalConfetti(ctx, w, h, fall, 44);
+      }
+    } else if (isHoliday) {
+      wash("#1F6B46", w * 0.08, h * 0.86, 0.18, 0.92);
+      wash(HOLIDAY.gold, w * 0.92, h * 0.14, 0.07, 0.72);
+      drawSnowflake(ctx, w * 0.09, h * 0.82, minDim * 0.24, rgba(HOLIDAY.gold, 0.055), 1.3);
+      if (showParticles && !reduceMotion) {
+        drawSnowfall(ctx, w, h, fall, 52);
+      }
+    } else if (isLight) {
+      wash(LIGHT.accent, w * 0.12, h * 0.06, 0.055, 0.85);
+      wash("#2A62C9", w * 0.88, h * 0.08, 0.035, 0.75);
     }
   }
 
@@ -753,6 +706,7 @@
 
   // ---- Runtime controller ----
   let currentTheme = "mardi_gras";
+  let particlesEnabled = false;
   let rafId = 0;
   let lastDrawMs = 0;
   let startedAt = 0;
@@ -767,6 +721,25 @@
     } catch (_) {
       return false;
     }
+  }
+
+  function isDecember() {
+    try {
+      return new Date().getMonth() === 11;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function shouldShowStrand() {
+    if (currentTheme === "mardi_gras") return true;
+    if (currentTheme === "christmas") return isDecember();
+    return false;
+  }
+
+  function shouldAnimate() {
+    if (document.hidden || prefersReducedMotion()) return false;
+    return particlesEnabled && (currentTheme === "mardi_gras" || currentTheme === "christmas");
   }
 
   function sizeCanvas(canvas, cssW, cssH) {
@@ -793,10 +766,10 @@
   }
 
   function syncVisibility() {
-    const isSeasonal = currentTheme === "mardi_gras" || currentTheme === "christmas";
-    if (ambientCanvas) ambientCanvas.hidden = currentTheme === "xp";
-    if (strandCanvas) strandCanvas.hidden = !isSeasonal;
-    if (emblemCanvas) emblemCanvas.hidden = !isSeasonal;
+    const showAmbient = currentTheme !== "xp" && currentTheme !== "obsidian";
+    if (ambientCanvas) ambientCanvas.hidden = !showAmbient;
+    if (strandCanvas) strandCanvas.hidden = !shouldShowStrand();
+    if (emblemCanvas) emblemCanvas.hidden = true;
     if (crestCanvas) crestCanvas.hidden = currentTheme === "xp";
   }
 
@@ -809,7 +782,7 @@
 
     if (ambientCanvas && !ambientCanvas.hidden) {
       const sized = sizeCanvas(ambientCanvas, window.innerWidth || 1280, window.innerHeight || 800);
-      if (sized) drawAmbientBackdrop(sized.ctx, sized.w, sized.h, currentTheme, nowSec, reduce);
+      if (sized) drawAmbientBackdrop(sized.ctx, sized.w, sized.h, currentTheme, nowSec, reduce, particlesEnabled);
     }
 
     if (strandCanvas && !strandCanvas.hidden) {
@@ -819,33 +792,24 @@
       const sized = sizeCanvas(strandCanvas, sw, sh);
       if (sized) {
         if (currentTheme === "mardi_gras") {
-          const shimmer = reduce ? 0.22 : (nowSec % 4.0) / 4.0;
+          const shimmer = reduce || !particlesEnabled ? 0.22 : (nowSec % 4.0) / 4.0;
           drawMardiGrasBeads(sized.ctx, sized.w, sized.h, shimmer);
         } else if (currentTheme === "christmas") {
-          const twinkle = reduce ? 0.22 : (nowSec % 3.6) / 3.6;
+          const twinkle = reduce || !particlesEnabled ? 0.22 : (nowSec % 3.6) / 3.6;
           drawHolidayLights(sized.ctx, sized.w, sized.h, twinkle);
         }
       }
     }
 
-    if (emblemCanvas && !emblemCanvas.hidden) {
-      const sized = sizeCanvas(emblemCanvas, 76, 34);
-      if (sized) {
-        const pulse = reduce ? 0.25 : (nowSec % 2.8) / 2.8;
-        if (currentTheme === "mardi_gras") drawMardiGrasMaskEmblem(sized.ctx, sized.w, sized.h, pulse);
-        else if (currentTheme === "christmas") drawHolidayHeaderEmblem(sized.ctx, sized.w, sized.h, pulse);
-      }
-    }
-
     if (crestCanvas && !crestCanvas.hidden) {
       const sized = sizeCanvas(crestCanvas, 28, 28);
-      if (sized) drawBrandCrest(sized.ctx, sized.w, sized.h, currentTheme, nowSec, reduce);
+      if (sized) drawBrandCrest(sized.ctx, sized.w, sized.h, currentTheme, 0, true);
     }
   }
 
   function tick(nowMs) {
     rafId = 0;
-    if (document.hidden || currentTheme === "xp" || prefersReducedMotion()) return;
+    if (!shouldAnimate()) return;
     if (nowMs - lastDrawMs >= 32) {
       lastDrawMs = nowMs;
       renderFrame(nowMs);
@@ -860,7 +824,7 @@
       rafId = 0;
     }
     renderFrame(window.performance ? window.performance.now() : Date.now());
-    if (!document.hidden && currentTheme !== "xp" && !prefersReducedMotion() && window.requestAnimationFrame) {
+    if (shouldAnimate() && window.requestAnimationFrame) {
       rafId = window.requestAnimationFrame(tick);
     }
   }
@@ -870,6 +834,15 @@
     startOrStop();
   }
 
+  function setParticles(enabled) {
+    particlesEnabled = Boolean(enabled);
+    startOrStop();
+  }
+
+  function getParticles() {
+    return particlesEnabled;
+  }
+
   if (typeof window !== "undefined" && typeof document !== "undefined") {
     window.addEventListener("resize", () => {
       renderFrame(window.performance ? window.performance.now() : Date.now());
@@ -877,6 +850,6 @@
     document.addEventListener("visibilitychange", () => {
       startOrStop();
     });
-    window.TurnHubAmbient = { setTheme, resize: startOrStop };
+    window.TurnHubAmbient = { setTheme, setParticles, getParticles, resize: startOrStop };
   }
 })();
