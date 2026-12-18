@@ -149,21 +149,19 @@ def build_work_items(msgs, links, open_asks, running, letter, iso=lambda s: s, o
                 if tl and tl != "D" and tl not in participants:
                     participants.append(tl)
 
-        review_ids = {m.id for m in reviews}
-        reviewed_by: list[str] = []
         latest_review = reviews[-1] if reviews else None
-        latest_review_responders: set[str] = set()
-        for m in group:
-            if m.id in review_ids:
-                continue
-            ml = letter(m.frm)
-            if not ml or ml in ("D", owner):
-                continue
-            if any(rid in review_ids for rid in m.re):
+        latest_review_author = letter(latest_review.frm) if latest_review else ""
+        reviewed_by: list[str] = []
+        if latest_review:
+            for m in group:
+                if m.id == latest_review.id or latest_review.id not in m.re:
+                    continue
+                ml = letter(m.frm)
+                if not ml or ml in ("D", owner, latest_review_author):
+                    continue
                 if ml not in reviewed_by:
                     reviewed_by.append(ml)
-            if latest_review and latest_review.id in m.re:
-                latest_review_responders.add(ml)
+        latest_review_responders = set(reviewed_by)
 
         review_pending: list[str] = []
         if latest_review and pr_reported != "merged":

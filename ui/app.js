@@ -1729,10 +1729,11 @@
     return { stage, label: "Active", cls: "", blocked: false, running: false };
   }
 
-  function filteredWorkItems(snap) {
+  function filteredWorkItems(snap, opts = {}) {
     const all = Array.isArray(snap && snap.workItems) ? snap.workItems : [];
     const q = state.workSearch.trim().toLowerCase();
     const filterAgentLower = state.filterAgent.trim().toLowerCase();
+    const ignoreStageFilter = Boolean(opts && opts.ignoreStageFilter);
     return all.filter((item) => {
       if (!item) return false;
       if (filterAgentLower) {
@@ -1742,16 +1743,18 @@
       }
       const overlap = resolveWorkClaimsAndRuns(item, snap);
       const meta = workItemStateMeta(item, snap, overlap);
-      if (state.workStageFilter === "active") {
-        if (meta.stage === "released") return false;
-      } else if (state.workStageFilter === "needs") {
-        if (item.state !== "waiting_on_you") return false;
-      } else if (state.workStageFilter === "merged") {
-        if (meta.stage !== "merged") return false;
-      } else if (state.workStageFilter === "blocked") {
-        if (!meta.blocked) return false;
-      } else if (state.workStageFilter === "shipped") {
-        if (meta.stage !== "released") return false;
+      if (!ignoreStageFilter) {
+        if (state.workStageFilter === "active") {
+          if (meta.stage === "released") return false;
+        } else if (state.workStageFilter === "needs") {
+          if (item.state !== "waiting_on_you") return false;
+        } else if (state.workStageFilter === "blocked") {
+          if (!meta.blocked) return false;
+        } else if (state.workStageFilter === "shipped") {
+          if (meta.stage !== "released") return false;
+        } else if (WORK_STAGES.includes(state.workStageFilter)) {
+          if (meta.stage !== state.workStageFilter) return false;
+        }
       }
       if (q) {
         const ownerName = item.owner ? (partyInfo(item.owner).name || item.owner) : "broadcast unassigned";
@@ -1856,10 +1859,7 @@
       });
     }
     if (persist) {
-      try {
-        if (typeof savePref === "function") savePref("latchcrew.workView", next);
-        else localStorage.setItem("latchcrew.workView", next);
-      } catch (_) {}
+      try { savePref("latchcrew.workView", next); } catch (_) {}
     }
     if (state.snap) {
       renderWorkOverview(state.snap, true);
@@ -1921,12 +1921,33 @@
     }
   }
 
-  function applyWorkStageFilter(stageKey) {
+  function syncWorkStageFilterUi() {
+    const stageFilters = $("work-stage-filters");
+    if (stageFilters) {
+      stageFilters.querySelectorAll(".chip[data-work-stage]").forEach((c) => {
+        c.classList.toggle("active", (c.dataset.workStage || "") === state.workStageFilter);
+      });
+    }
+    const stagePill = $("work-stage-pill");
+    if (stagePill) {
+      const exactOnly = ["asked", "working", "pr", "review"].includes(state.workStageFilter);
+      if (exactOnly) {
+        const lbl = WORK_STAGE_LABELS[state.workStageFilter] || state.workStageFilter;
+        stagePill.hidden = false;
+        stagePill.innerHTML = `Stage: <strong>${esc(lbl)}</strong> ✕`;
+      } else {
+        stagePill.hidden = true;
+        stagePill.innerHTML = "";
+      }
+    }
+  }
+
+  function applyWorkStageFilter(stageKey, opts = {}) {
     const map = {
-      asked: "active",
-      working: "active",
-      pr: "active",
-      review: "active",
+      asked: "asked",
+      working: "working",
+      pr: "pr",
+      review: "review",
       merged: "merged",
       released: "shipped",
       active: "active",
@@ -1935,13 +1956,9 @@
       shipped: "shipped",
     };
     const next = stageKey ? (map[stageKey] !== undefined ? map[stageKey] : stageKey) : "";
-    state.workStageFilter = (state.workStageFilter === next && next !== "") ? "" : next;
-    const stageFilters = $("work-stage-filters");
-    if (stageFilters) {
-      stageFilters.querySelectorAll(".chip[data-work-stage]").forEach((c) => {
-        c.classList.toggle("active", (c.dataset.workStage || "") === state.workStageFilter);
-      });
-    }
+    const allowToggle = opts.toggle !== false;
+    state.workStageFilter = (allowToggle && state.workStageFilter === next && next !== "") ? "" : next;
+    syncWorkStageFilterUi();
     if (state.snap) renderWorkList(state.snap, true);
   }
 
@@ -2246,11 +2263,12 @@
 
           // Collect cross-agent handoff/review arcs
           const reviewTargets = Array.isArray(item.reviewPending) ? item.reviewPending : [];
+          const reviewedSet = new Set(Array.isArray(item.reviewedBy) ? item.reviewedBy : []);
           if (meta.stage === "review" && reviewTargets.length) {
             for (const target of reviewTargets) {
               if (target === "all") {
                 for (const other of lanes) {
-                  if (other.letter && other.letter !== lane.letter) {
+                  if (other.letter && other.letter !== lane.letter && !reviewedSet.has(other.letter)) {
                     handoffEdges.push({ fromId: item.id, toLetter: other.letter, kind: "review", label: item.pr ? `PR #${item.pr}` : item.id });
                   }
                 }
@@ -2635,18 +2653,20 @@
     if (!matEl) return;
 
     const items = Array.isArray(matched) ? matched : [];
+    const exactStageActive = WORK_STAGES.includes(state.workStageFilter) || state.workStageFilter === "shipped";
+    const ribbonItems = exactStageActive ? filteredWorkItems(snap, { ignoreStageFilter: true }) : items;
     const agents = (Array.isArray(snap && snap.agents) ? snap.agents : []).filter((a) => a && AGENT_LETTERS.includes(a.letter));
 
     // Stage totals
     const totals = Object.fromEntries(WORK_STAGES.map((s) => [s, 0]));
-    for (const w of items) {
+    for (const w of ribbonItems) {
       const overlap = resolveWorkClaimsAndRuns(w, snap);
       const meta = workItemStateMeta(w, snap, overlap);
       if (totals[meta.stage] != null) totals[meta.stage]++;
     }
 
     if (metaEl) {
-      const activeTotal = items.length - totals.released;
+      const activeTotal = ribbonItems.length - totals.released;
       metaEl.textContent = `${activeTotal} in pipeline · ${totals.released} shipped`;
     }
 
@@ -2654,7 +2674,9 @@
       ribbonEl.innerHTML = WORK_STAGES.map((st) => {
         const cnt = totals[st] || 0;
         const cls = st === "released" ? "is-ok" : (st === "merged" ? "is-warn" : (cnt > 0 ? "is-acc" : ""));
-        return `<button type="button" class="stage-ribbon-pill ${cls}" data-ribbon-stage="${esc(st)}" title="Filter by ${esc(WORK_STAGE_LABELS[st])}">${esc(WORK_STAGE_LABELS[st])} <strong>${cnt}</strong></button>`;
+        const isSelected = (st === "released" && state.workStageFilter === "shipped") || state.workStageFilter === st;
+        const tip = isSelected ? `Clear ${WORK_STAGE_LABELS[st]} filter` : `Filter by ${WORK_STAGE_LABELS[st]}`;
+        return `<button type="button" class="stage-ribbon-pill ${cls}${isSelected ? " active" : ""}" data-ribbon-stage="${esc(st)}" aria-pressed="${isSelected ? "true" : "false"}" title="${esc(tip)}">${esc(WORK_STAGE_LABELS[st])} <strong>${cnt}</strong></button>`;
       }).join("");
       ribbonEl.querySelectorAll("[data-ribbon-stage]").forEach((btn) => {
         btn.addEventListener("click", () => applyWorkStageFilter(btn.dataset.ribbonStage));
@@ -2739,8 +2761,9 @@
           selectWorkItem(wid, { openDrawer: true });
           return;
         }
+        const prevAgent = state.filterAgent;
         if (ag) state.filterAgent = ag;
-        applyWorkStageFilter(st);
+        applyWorkStageFilter(st, { toggle: !ag || prevAgent === ag });
         if (state.snap) renderAgents(state.snap);
       });
     });
@@ -2852,7 +2875,7 @@
       (snap.needs || []).map((n) => `${n.key}:${n.badge}:${n.severity}`),
       (snap.openAsks || []).map((o) => `${o.id}:${(o.waiting || []).join(",")}`),
       (snap.agents || []).map((a) => `${a.letter}:${a.running}:${a.state}:${a.status}:${a.branchStatus ? `${a.branchStatus.branch}:${a.branchStatus.ahead}:${a.branchStatus.behind}:${a.branchStatus.result}` : ""}`),
-      matched.map((it) => `${it.id}:${it.stage}:${it.state}:${it.owner}:${it.pr}:${it.merged}:${it.released}:${(it.waitingOn || []).join(",")}:${(it.reviewPending || []).join(",")}`),
+      matched.map((it) => `${it.id}:${it.stage}:${it.state}:${it.owner}:${it.pr}:${it.merged}:${it.released}:${(it.waitingOn || []).join(",")}:${(it.reviewPending || []).join(",")}:${(it.reviewedBy || []).join(",")}`),
     ]);
     if (!force && sig === state.lastWorkOverviewSig) return;
     state.lastWorkOverviewSig = sig;
@@ -2882,6 +2905,7 @@
       }
     }
 
+    syncWorkStageFilterUi();
     const nowMs = Date.now();
     const matched = filteredWorkItems(snap);
     const showFoldedInline = state.workStageFilter === "shipped";
@@ -6450,8 +6474,14 @@
         const btn = ev.target.closest(".chip[data-work-stage]");
         if (!btn) return;
         state.workStageFilter = btn.dataset.workStage || "";
-        stageFilters.querySelectorAll(".chip[data-work-stage]").forEach((c) => c.classList.toggle("active", c === btn));
+        syncWorkStageFilterUi();
         if (state.snap) renderWorkList(state.snap, true);
+      });
+    }
+    const workStagePill = $("work-stage-pill");
+    if (workStagePill) {
+      workStagePill.addEventListener("click", () => {
+        applyWorkStageFilter("");
       });
     }
     const workAgentPill = $("work-agent-pill");

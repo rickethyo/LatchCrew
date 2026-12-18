@@ -10253,6 +10253,24 @@ button.insp-meta-pill:hover {
 .stage-ribbon-pill.is-acc { background: var(--accent-bg); color: var(--accent); border-color: transparent; }
 .stage-ribbon-pill.is-warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
 .stage-ribbon-pill.is-ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.stage-ribbon-pill.active {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.stage-ribbon-pill.is-warn.active {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: var(--warn);
+  box-shadow: 0 0 0 1px var(--warn);
+}
+.stage-ribbon-pill.is-ok.active {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: var(--ok);
+  box-shadow: 0 0 0 1px var(--ok);
+}
 
 .wsm-table {
   width: 100%;
