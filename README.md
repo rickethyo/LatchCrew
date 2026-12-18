@@ -35,7 +35,7 @@ Settings writes the same files as before (`agents.json` with a backup in `state/
 
 ## Usage & Limits
 
-Each agent card shows read-only **provider quota** where the signed-in local CLI supports it (`agy usage --json` for Antigravity and `codex app-server` `account/rateLimits/read` over stdio for Codex) alongside **LatchCrew's hourly run cap** (`used/limit` per hour) and **dispatcher cooldowns** as separate values. CLIs without a live quota endpoint (Claude Code, GitHub Copilot CLI, Grok Build) display `Quota: N/A` explicitly while still tracking run caps and reactive rate-limit pauses.
+Each agent card shows read-only **provider quota** where the signed-in local CLI supports it (`claude -p /usage` for Claude Code, `codex app-server` `account/rateLimits/read` over stdio for Codex, and `agy usage --json` for Antigravity) alongside **LatchCrew's hourly run cap** (`used/limit` per hour) and **dispatcher cooldowns** as separate values. CLIs without a live quota endpoint (GitHub Copilot CLI, Grok Build) display `Quota: N/A` explicitly while still tracking run caps and reactive rate-limit pauses.
 
 Click any agent's quota strip, press **◔ Usage** in the Agents header, or type `/usage` to inspect all quota windows, reset times, cached freshness (`stale` if a refresh fails), hourly run caps, and cooldown state. Usage polling is advisory, uses local CLI sign-in with zero token spend, caches results per provider, and refreshes automatically after a headless run finishes or when you press **↻**; actual dispatcher pauses remain driven by `core/limits.py`.
 

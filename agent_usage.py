@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -22,13 +23,18 @@ import agent_permissions
 import agent_tools
 from app_version import VERSION
 
-SUPPORTED_PROVIDERS = ("agy", "codex")
+SUPPORTED_PROVIDERS = ("claude", "codex", "agy")
 PROVIDER_LABELS = {
     "claude": "Claude Code",
     "codex": "Codex",
     "agy": "Antigravity",
     "copilot": "GitHub Copilot",
     "grok": "Grok Build",
+}
+PROVIDER_SOURCES = {
+    "claude": "claude -p /usage",
+    "agy": "agy usage --json",
+    "codex": "codex app-server",
 }
 
 CACHE_TTL_SECONDS = 240
@@ -494,6 +500,323 @@ def parse_codex_rate_limits(payload: dict, observed_at: str = "") -> dict:
     }
 
 
+def _extract_json_objects(raw_text: str) -> list[dict]:
+    """Parse either a single JSON object or NDJSON stream lines into a list of dicts."""
+    text = str(raw_text or "").strip()
+    if not text:
+        return []
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            return [parsed]
+    except ValueError:
+        pass
+    objs: list[dict] = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not (s.startswith("{") and s.endswith("}")):
+            continue
+        try:
+            parsed = json.loads(s)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            objs.append(parsed)
+    return objs
+
+
+def _pick_claude_primary(buckets: list[dict], model: str = "") -> dict | None:
+    """Pick the tightest applicable Claude bucket (all-model windows + matching model-specific windows)."""
+    if not buckets:
+        return None
+    low_model = str(model or "").strip().lower()
+    if low_model:
+        applicable = []
+        for b in buckets:
+            scope = str(b.get("scope") or "").strip().lower()
+            if not scope or scope in low_model or low_model in scope:
+                applicable.append(b)
+        if applicable:
+            return _pick_primary_bucket(applicable)
+    return _pick_primary_bucket(buckets)
+
+
+def _claude_limit_meta(kind_raw: str, group_raw: str, scope_raw: str) -> tuple[str, str, str, str, str, int]:
+    """Return (bucket_id, window, label, display_name, scope_tag, sort_mins)."""
+    kind = str(kind_raw or "").strip().lower()
+    group = str(group_raw or "").strip().lower()
+    scope = str(scope_raw or "").strip()
+
+    if kind == "session" or group == "session" or "5h" in kind or "five_hour" in kind:
+        name = f"Current Session ({scope})" if scope else "Current Session"
+        bid = f"claude-session-{scope.lower()}" if scope else "claude-session"
+        return bid, "5h", "5h", name, scope.lower(), 300
+
+    if kind in ("weekly_all", "weekly", "week") and not scope:
+        return "claude-weekly-all", "weekly", "7d", "Weekly (All Models)", "", 10080
+
+    if group == "weekly" or kind.startswith("weekly"):
+        inferred = scope
+        if not inferred and kind.startswith("weekly_"):
+            tail = kind[len("weekly_"):].strip()
+            if tail and tail not in ("all", "all_models"):
+                inferred = tail.replace("_", " ").title()
+        if not inferred or inferred.lower() in ("all", "all models"):
+            return "claude-weekly-all", "weekly", "7d", "Weekly (All Models)", "", 10080
+        slug = re.sub(r"[^a-z0-9]+", "-", inferred.lower()).strip("-") or "model"
+        return f"claude-weekly-{slug}", "weekly", "7d", f"Weekly ({inferred})", inferred.lower(), 10081
+
+    window, label, sort_mins = _window_meta(group or kind)
+    title = (kind or group or "quota").replace("_", " ").title()
+    if scope:
+        title = f"{title} ({scope})"
+    slug = re.sub(r"[^a-z0-9]+", "-", f"{kind or group or 'quota'}-{scope}".lower()).strip("-")
+    return f"claude-{slug}", window, label, title, scope.lower(), sort_mins
+
+
+def _parse_claude_text_buckets(text: str) -> list[dict]:
+    """Fallback parser for Claude Code `/usage` plain text when structured `usage_report` is absent."""
+    buckets: list[dict] = []
+    for raw_line in str(text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        m_sess = re.match(r"^Current\s+session\s*:\s*(\d+(?:\.\d+)?)\s*%\s*used\b(.*)$", line, re.IGNORECASE)
+        if m_sess:
+            used = max(0, min(100, int(round(float(m_sess.group(1))))))
+            rem = 100 - used
+            tail = m_sess.group(2)
+            m_reset = re.search(r"resets\s+(.+)$", tail, re.IGNORECASE)
+            desc = f"Resets {_sanitize_note(m_reset.group(1), 80)}" if m_reset else f"{rem}% remaining ({used}% used)"
+            buckets.append({
+                "id": "claude-session",
+                "label": "5h",
+                "name": "Current Session",
+                "window": "5h",
+                "scope": "",
+                "remainingPct": rem,
+                "usedPct": used,
+                "resetsAt": "",
+                "description": desc,
+                "_sortMins": 300,
+            })
+            continue
+
+        m_week = re.match(
+            r"^Current\s+week(?:\s*\(([^)]+)\))?\s*:\s*(\d+(?:\.\d+)?)\s*%\s*used\b(.*)$",
+            line,
+            re.IGNORECASE,
+        )
+        if m_week:
+            sub = (m_week.group(1) or "").strip()
+            used = max(0, min(100, int(round(float(m_week.group(2))))))
+            rem = 100 - used
+            tail = m_week.group(3)
+            is_all = not sub or sub.lower() in ("all", "all models")
+            scope = "" if is_all else sub.lower()
+            name = "Weekly (All Models)" if is_all else f"Weekly ({sub})"
+            slug = "all" if is_all else (re.sub(r"[^a-z0-9]+", "-", scope).strip("-") or "model")
+            m_reset = re.search(r"resets\s+(.+)$", tail, re.IGNORECASE)
+            desc = f"Resets {_sanitize_note(m_reset.group(1), 80)}" if m_reset else f"{rem}% remaining ({used}% used)"
+            buckets.append({
+                "id": f"claude-weekly-{slug}",
+                "label": "7d",
+                "name": name,
+                "window": "weekly",
+                "scope": scope,
+                "remainingPct": rem,
+                "usedPct": used,
+                "resetsAt": "",
+                "description": desc,
+                "_sortMins": 10080 if is_all else 10081,
+            })
+    return buckets
+
+
+def parse_claude_usage(raw_text: str, model: str = "", observed_at: str = "") -> dict:
+    """Normalize `claude -p /usage` (stream-json, json, or text) into the shared usage schema."""
+    observed = observed_at or _utc_now_iso()
+    source = PROVIDER_SOURCES["claude"]
+    objs = _extract_json_objects(raw_text)
+
+    usage_report: dict | None = None
+    result_obj: dict | None = None
+    result_text = ""
+
+    for obj in objs:
+        if isinstance(obj.get("usage_report"), dict):
+            usage_report = obj["usage_report"]
+        if obj.get("type") == "result":
+            result_obj = obj
+            if isinstance(obj.get("result"), str) and obj["result"].strip():
+                result_text = obj["result"]
+        elif obj.get("type") == "assistant" and not result_text:
+            msg = obj.get("message")
+            if isinstance(msg, dict) and isinstance(msg.get("content"), list):
+                parts = [
+                    str(block.get("text") or "")
+                    for block in msg["content"]
+                    if isinstance(block, dict) and block.get("type") == "text"
+                ]
+                joined = "\n".join(p for p in parts if p.strip())
+                if joined:
+                    result_text = joined
+
+    if result_obj and result_obj.get("is_error") is True:
+        err = result_obj.get("result") or result_obj.get("error") or result_obj.get("subtype") or "Claude usage command failed."
+        return _unavailable("claude", source, observed, _sanitize_note(err))
+
+    buckets: list[dict] = []
+    credits = None
+    if isinstance(usage_report, dict):
+        rl = usage_report.get("rate_limits")
+        if isinstance(rl, dict):
+            raw_limits = rl.get("limits") if isinstance(rl.get("limits"), list) else []
+            for item in raw_limits:
+                if not isinstance(item, dict):
+                    continue
+                pct_raw = item.get("percent")
+                if pct_raw is None or isinstance(pct_raw, bool):
+                    continue
+                try:
+                    used_pct = max(0, min(100, int(round(float(pct_raw)))))
+                except (TypeError, ValueError):
+                    continue
+                rem_pct = 100 - used_pct
+                bid, window, label, name, scope_tag, sort_mins = _claude_limit_meta(
+                    str(item.get("kind") or ""),
+                    str(item.get("group") or ""),
+                    str(item.get("scope") or ""),
+                )
+                buckets.append({
+                    "id": bid,
+                    "label": label,
+                    "name": name,
+                    "window": window,
+                    "scope": scope_tag,
+                    "remainingPct": rem_pct,
+                    "usedPct": used_pct,
+                    "resetsAt": _normalize_iso(item.get("resets_at") or item.get("resetsAt")),
+                    "description": f"{rem_pct}% remaining ({used_pct}% used)",
+                    "_sortMins": sort_mins,
+                })
+
+            extra = rl.get("extra_usage")
+            if isinstance(extra, dict) and extra.get("is_enabled") is True:
+                util = extra.get("utilization")
+                if util is not None and not isinstance(util, bool):
+                    try:
+                        balance = f"Extra usage: {max(0, min(100, int(round(float(util)))))}% used"
+                    except (TypeError, ValueError):
+                        balance = "Extra usage enabled"
+                else:
+                    balance = "Extra usage enabled"
+                credits = {"hasCredits": True, "unlimited": False, "balance": balance}
+
+    text_source = result_text or ("" if objs else str(raw_text or ""))
+    if not buckets and text_source:
+        buckets = _parse_claude_text_buckets(text_source)
+
+    if buckets:
+        buckets.sort(key=lambda item: (item["_sortMins"], item["id"]))
+        primary = _pick_claude_primary(buckets, model)
+        stripped = [_strip_internal(b) for b in buckets]
+        return {
+            "provider": "claude",
+            "status": "ok",
+            "source": source,
+            "observedAt": observed,
+            "plan": "",
+            "selectedGroup": "Claude Code",
+            "primary": _strip_internal(primary),
+            "buckets": stripped,
+            "groups": [{"name": "Claude Code", "description": "", "buckets": stripped}],
+            "credits": credits,
+            "summary": "",
+            "note": "",
+        }
+
+    first_line = next((ln.strip() for ln in str(text_source or "").splitlines() if ln.strip()), "")
+    if first_line:
+        low_line = first_line.lower()
+        if any(tok in low_line for tok in ("not logged in", "not signed in", "/login", "sign in", "authentication", "unauthorized", "invalid api key", "unknown command")):
+            return _unavailable("claude", source, observed, first_line)
+        return {
+            "provider": "claude",
+            "status": "summary",
+            "source": source,
+            "observedAt": observed,
+            "plan": "",
+            "selectedGroup": "",
+            "primary": None,
+            "buckets": [],
+            "groups": [],
+            "credits": credits,
+            "summary": _sanitize_note(first_line, 180),
+            "note": "",
+        }
+
+    return _unavailable("claude", source, observed, "No usage windows returned by Claude Code CLI.")
+
+
+def _claude_probe_env() -> dict[str, str]:
+    """Build a clean environment for `claude -p /usage` without nesting blocks or LatchCrew bus vars."""
+    env: dict[str, str] = {}
+    for k, v in os.environ.items():
+        if k == "CLAUDECODE":
+            continue
+        if k.startswith(("LATCHCREW_", "AGENTBUS_")):
+            continue
+        if k.startswith("CLAUDE_CODE_") and k != "CLAUDE_CODE_OAUTH_TOKEN":
+            continue
+        env[k] = v
+    return env
+
+
+def probe_claude(cmd=None, timeout: float = PROBE_TIMEOUT_SECONDS) -> dict:
+    """Query Claude Code CLI quota with `claude -p /usage` (zero LLM tokens, local command)."""
+    observed = _utc_now_iso()
+    source = PROVIDER_SOURCES["claude"]
+    exe = _resolve_executable("claude", cmd)
+    if not exe:
+        return _unavailable("claude", source, observed, "Claude Code CLI not found.")
+
+    base_args = [exe, "-p", "/usage", "--no-session-persistence", "--safe-mode", "--output-format", "stream-json", "--verbose"]
+    env = _claude_probe_env()
+    run_kwargs = dict(
+        cwd=tempfile.gettempdir(),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        env=env,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+
+    try:
+        res = subprocess.run(base_args, **run_kwargs)
+        combined = f"{res.stderr or ''}\n{res.stdout or ''}".lower()
+        if res.returncode != 0 and "safe-mode" in combined and ("unknown" in combined or "unrecognized" in combined):
+            fallback_args = [a for a in base_args if a != "--safe-mode"]
+            res = subprocess.run(fallback_args, **run_kwargs)
+    except subprocess.TimeoutExpired:
+        return _unavailable("claude", source, observed, "Claude Code usage check timed out.")
+    except OSError as exc:
+        return _unavailable("claude", source, observed, f"Could not run claude: {_sanitize_note(exc)}")
+
+    if res.returncode != 0:
+        if res.stdout and res.stdout.strip():
+            parsed = parse_claude_usage(res.stdout, observed_at=observed)
+            if parsed.get("status") in ("ok", "summary") or parsed.get("note") != "No usage windows returned by Claude Code CLI.":
+                return parsed
+        err = _sanitize_note(res.stderr or res.stdout or f"exit code {res.returncode}")
+        return _unavailable("claude", source, observed, err or "Claude Code usage unavailable.")
+
+    return parse_claude_usage(res.stdout, observed_at=observed)
+
+
 def _resolve_executable(provider: str, cmd=None) -> str | None:
     if isinstance(cmd, (list, tuple)) and cmd and isinstance(cmd[0], str):
         first = cmd[0].strip()
@@ -676,6 +999,8 @@ def _unsupported(provider: str) -> dict:
 
 def probe_provider(provider: str, cmd=None, timeout: float = PROBE_TIMEOUT_SECONDS) -> dict:
     """Dispatch a live read-only usage probe for a supported provider."""
+    if provider == "claude":
+        return probe_claude(cmd=cmd, timeout=timeout)
     if provider == "agy":
         return probe_agy(cmd=cmd, timeout=timeout)
     if provider == "codex":
@@ -684,7 +1009,7 @@ def probe_provider(provider: str, cmd=None, timeout: float = PROBE_TIMEOUT_SECON
 
 
 def _apply_model_selection(obs: dict, model: str) -> dict:
-    """For multi-group providers like agy, align primary/buckets to the agent's configured model."""
+    """For multi-group or scoped providers, align primary/buckets to the agent's configured model."""
     out = dict(obs)
     groups = obs.get("groups") or []
     if obs.get("provider") == "agy" and groups and obs.get("status") == "ok":
@@ -694,6 +1019,10 @@ def _apply_model_selection(obs: dict, model: str) -> dict:
             out["selectedGroup"] = chosen.get("name", "")
             out["buckets"] = list(buckets)
             out["primary"] = _pick_primary_bucket(buckets)
+    elif obs.get("provider") == "claude" and obs.get("status") == "ok":
+        buckets = obs.get("buckets") or []
+        if buckets:
+            out["primary"] = _pick_claude_primary(buckets, model)
     out["model"] = model
     return out
 
@@ -830,7 +1159,7 @@ class UsageTracker:
             return {
                 "provider": provider,
                 "status": status,
-                "source": "agy usage --json" if provider == "agy" else "codex app-server",
+                "source": PROVIDER_SOURCES.get(provider, provider),
                 "observedAt": "",
                 "stale": False,
                 "refreshing": in_flight,
