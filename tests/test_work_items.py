@@ -1,12 +1,16 @@
 from pathlib import Path
+from contextlib import redirect_stdout
+import io
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import test_bridge
 import work_items
+from core import work_evidence, work_stages
 
 
 class WorkItemTests(unittest.TestCase):
@@ -49,6 +53,61 @@ class WorkItemTests(unittest.TestCase):
         self.assertEqual(self.items()[h]["stage"], "pr")
         self.post("A", "Ben", "fyi", "PR #9 failed: CI", re_=h, force=True)
         self.assertEqual(self.items()[h]["state"], "blocked")
+
+    def handoff_cli(self, *args):
+        with patch.object(sys, "argv", ["bus.py", *args]), redirect_stdout(io.StringIO()), \
+                patch.object(self.bus, "identify", side_effect=lambda letter, _: letter), \
+                patch.object(self.bus, "warn_coverage"), patch.object(self.bus, "report_unread"):
+            self.bus.main()
+        return self.bus.load()[-1]
+
+    def test_late_review_mini_preserves_new_head_and_marks_old_evidence_stale(self):
+        old, current = "a" * 40, "b" * 40
+        with patch.object(self.bus, "active_project", return_value={"id": "sample"}):
+            review = self.handoff_cli("handoff", "S", "A", "Review", "--review", "--pr", "4", "--commit", old)
+            self.handoff_cli("handoff", "S", "A", "Review the revision", "--review", "--pr", "5",
+                             "--commit", current, "--re", review.id)
+            late = self.handoff_cli("mini", "A", review.id, "Old review finished", "--pr", "4",
+                                    "--commit", old, "--tests", "all checks passed", "--evidence", "tests=pass")
+        item = self.items()[review.id]
+        self.assertEqual((item["pr"], item["commit"]), (5, current))
+        self.assertEqual(item["evidence"]["tests"],
+                         {"status": "stale", "reportedStatus": "pass", "project": "sample", "commit": old,
+                          "messageId": late.id})
+        self.assertEqual(item["evidence"]["ci"], {"status": "unknown"})
+
+    def test_cli_evidence_is_validated_and_installer_results_match_the_digest(self):
+        commit, digest = "a" * 40, "b" * 64
+        with patch.object(self.bus, "active_project", return_value={"id": "sample"}):
+            options = ("handoff", "S", "A", "Build", "--commit", commit)
+            for evidence in ("ci=pass", "fresh-pc=pass", "webview2=probably"):
+                with self.subTest(evidence=evidence), self.assertRaises(SystemExit):
+                    self.handoff_cli(*options, "--evidence", evidence)
+            msg = self.handoff_cli(*options, "--evidence", "frozen=pass", "--installer-sha256", digest,
+                                   "--evidence", "ci=not-run", "--evidence-run", "Windows source")
+        self.assertEqual(self.items()[msg.id]["evidence"]["frozen"]["status"], "unknown")
+        self.assertEqual(self.items()[msg.id]["evidence"]["ci"]["run"], "Windows source")
+        self.assertEqual(work_evidence.roll_up([msg], "sample", commit, digest)["frozen"]["status"], "pass")
+        self.assertEqual(work_evidence.roll_up([msg], "sample", commit, "c" * 64)["frozen"]["status"], "stale")
+        self.assertEqual(work_evidence.roll_up([msg], "other", commit, digest)["frozen"]["status"], "unknown")
+
+    def test_snapshot_uses_verification_for_the_scoped_commit_and_explicit_pr(self):
+        commit = "a" * 40
+        path = str(Path(__file__).resolve().parent)
+        project = {"id": "sample", "path": path, "remote": "https://github.com/example/sample"}
+        handoff = self.post("S", "Ann", "handoff", "Mention the unrelated PR #19", extra={
+            "commit": commit, "project": "sample", "pr": "4"
+        })
+        self.post("A", "Ben", "fyi", "PR #9 merged", re_=handoff, extra={"project": "other"}, force=True)
+        subject = work_stages.Subject(path, "example/sample", 4, commit)
+        result = {**work_stages.unknown(), "merged": "verified", "released": "verified",
+                  "release": {"version": "2.0.0"}, "source": "online"}
+        with patch.object(self.bus, "known_projects", return_value=[project]), \
+                patch.object(self.bridge._work_stages, "read", return_value={subject: result}) as stage_read:
+            item = self.items()[handoff]
+            self.assertEqual(list(stage_read.call_args.args[0]), [subject])
+        self.assertEqual((item["pr"], item["stage"]), (4, "released"))
+        self.assertEqual(item["stageVerification"]["release"]["version"], "2.0.0")
 
     def test_dispatcher_only_threads_are_not_work(self):
         self.post("D", "Ann", "ask", "your branch is 1 ahead", force=True)

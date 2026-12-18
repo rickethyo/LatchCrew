@@ -34,6 +34,9 @@ When the main checkout is named `Include`, new worktrees use its parent folder's
 
 To change agents, permission levels, timing, names or the theme later, press **⚙ Settings** in the console header.
 Each handoff gets one headless attempt per agent. Unanswered asks and approvals can get up to three.
+
+To attach a test result to a handoff or mini, use the full tested `--commit` and `--evidence tests=pass`. Use
+`--pr NUMBER` to identify the pull request. Run `bus.py handoff --help` or `bus.py mini --help` for other evidence flags.
 Type `/stats` to see the tokens and costs reported by headless runs, with the number of runs that reported each metric.
 Press **◔ Usage** (or type `/usage`) to view live read-only CLI quota for supported providers (Claude Code, Codex, Antigravity, and GitHub Copilot) separately from each agent's LatchCrew hourly run cap and reactive dispatcher cooldown. Copilot uses its signed-in local CLI's experimental SDK `account.getQuota` interface, with no conversation or model prompt. Its card shows the Chat or legacy Premium requests plan entitlement; the panel includes reported counts and resets plus the separate Completions quota when available. Session and weekly limits are not returned by this endpoint. If quota is unavailable, check Copilot sign-in and update the CLI; LatchCrew does not send `/usage` as a model prompt.
 

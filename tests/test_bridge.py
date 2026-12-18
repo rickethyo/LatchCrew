@@ -19,7 +19,8 @@ class BridgeTests(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="busdesk-test-"))
-        for f in ("bus.py", "dispatch.py", "doctor.py", "align.py", "limits.py", "receipt_store.py", "party_names.py", "tasks.json"):
+        for f in ("bus.py", "dispatch.py", "doctor.py", "align.py", "limits.py", "receipt_store.py", "party_names.py",
+                  "work_evidence.py", "tasks.json"):
             src = self.CORE / f
             if src.is_file():
                 shutil.copy2(src, self.tmp / f)
