@@ -18,6 +18,12 @@ import uuid
 STARTED = time.perf_counter()
 from pathlib import Path
 
+# The installer extracts the onefile build to a temporary directory. Its
+# preflight must run without opening a window or initializing any bus/app data.
+if __name__ == "__main__" and "--installer-preflight" in sys.argv:
+    from installer_preflight import main as preflight_main
+    raise SystemExit(preflight_main(sys.argv[1:]))
+
 import agent_tools
 from bridge import BusBridge, resolve_bus_dir
 from lifecycle import SingleInstance, configure_logging, hide_child_consoles, run_dispatcher

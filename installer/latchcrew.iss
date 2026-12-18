@@ -7,6 +7,9 @@
 #define AppName "LatchCrew"
 #define AppVersion "9.0.1"
 #define AppExe "LatchCrew.exe"
+#ifndef BootstrapExe
+  #define BootstrapExe PayloadDir + "\..\..\v8-onefile\LatchCrew.exe"
+#endif
 
 [Setup]
 ; AppId must never change: it is how an upgrade finds the earlier install.
@@ -55,6 +58,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
+; Extracted only into Setup's temporary folder, before any app/data installation.
+Source: "{#BootstrapExe}"; DestName: "LatchCrew-preflight.exe"; Flags: dontcopy noencryption
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -76,6 +81,94 @@ Filename: "{app}\{#AppExe}"; Parameters: "--bus-dir ""{code:BusDirectory}"""; De
 var
   BusPage: TInputDirWizardPage;
   NamePage: TInputQueryWizardPage;
+
+function GetCurrentProcessId: LongWord;
+  external 'GetCurrentProcessId@kernel32.dll stdcall';
+
+function RunReleasePreflight(Mode: String): String;
+var ResultCode: Integer; ResultFile, Arguments: String;
+begin
+  ResultFile := ExpandConstant('{tmp}\release-preflight.ini');
+  DeleteFile(ResultFile);
+  Arguments := '--installer-preflight ' + Mode + ' --current-version {#AppVersion} --result "' + ResultFile + '"';
+  if not Exec(ExpandConstant('{tmp}\LatchCrew-preflight.exe'), Arguments, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    RaiseException('Could not start the GitHub release check.');
+  Result := GetIniString('preflight', 'status', 'error', ResultFile);
+  Log('GitHub pre-install release check: ' + Result);
+end;
+
+function StartLatestInstaller(InstallerPath, SHA256: String): Boolean;
+var ResultCode, I: Integer; Arguments, ReadyFile, Status: String;
+begin
+  Result := False;
+  ReadyFile := ExpandConstant('{tmp}\release-handoff.ini');
+  DeleteFile(ReadyFile);
+  Arguments := '--installer-preflight handoff --result "' + ReadyFile +
+    '" --installer "' + InstallerPath + '" --sha256 ' + SHA256 +
+    ' --parent-pid ' + IntToStr(GetCurrentProcessId);
+  if not Exec(ExpandConstant('{tmp}\LatchCrew-preflight.exe'), Arguments, '', SW_HIDE, ewNoWait, ResultCode) then Exit;
+  for I := 1 to 60 do begin
+    Status := GetIniString('preflight', 'status', '', ReadyFile);
+    if Status = 'error' then Exit;
+    if Status = 'ready' then begin
+      Result := SaveStringToFile(ChangeFileExt(InstallerPath, '.approved'), 'approved', False);
+      Exit;
+    end;
+    Sleep(500);
+  end;
+end;
+
+function InitializeSetup: Boolean;
+var Status, ResultFile, Version, InstallerPath, SHA256, MessageText: String; Choice: Integer;
+begin
+  Result := False;
+  ExtractTemporaryFile('LatchCrew-preflight.exe');
+  ResultFile := ExpandConstant('{tmp}\release-preflight.ini');
+  try
+    Status := RunReleasePreflight('check');
+    if Status = 'current' then begin
+      Result := True;
+      Exit;
+    end;
+    if Status = 'available' then begin
+      Version := GetIniString('preflight', 'version', '', ResultFile);
+      if WizardSilent then begin
+        Log('A newer LatchCrew ' + Version + ' is available. Run the latest installer. Nothing was installed.');
+        Exit;
+      end;
+      Choice := MsgBox('LatchCrew ' + Version + ' is available on GitHub. This installer contains {#AppVersion}.' + #13#10#13#10 +
+        'Yes: download and run the latest version.' + #13#10 +
+        'No: install this version instead.' + #13#10 + 'Cancel: stop without installing.', mbConfirmation, MB_YESNOCANCEL);
+      if Choice = IDNO then begin
+        Result := True;
+        Exit;
+      end;
+      if Choice <> IDYES then Exit;
+      Status := RunReleasePreflight('download');
+      if Status = 'downloaded' then begin
+        InstallerPath := GetIniString('preflight', 'installer', '', ResultFile);
+        SHA256 := GetIniString('preflight', 'sha256', '', ResultFile);
+        if not StartLatestInstaller(InstallerPath, SHA256) then
+          MsgBox('Could not hand over to the latest installer. Nothing was installed. Run Setup again.', mbError, MB_OK);
+        // The helper waits for this process to exit, then re-verifies and launches
+        // the download. The two installers never run installation concurrently.
+        Exit;
+      end;
+      if Status = 'current' then begin
+        Result := True;
+        Exit;
+      end;
+    end;
+    MessageText := GetIniString('preflight', 'message', 'GitHub could not be checked.', ResultFile);
+  except
+    MessageText := GetExceptionMessage;
+  end;
+  Log('Pre-install update check failed: ' + MessageText);
+  if WizardSilent then Exit;
+  Result := MsgBox('Could not check or download the latest LatchCrew:' + #13#10 + MessageText + #13#10#13#10 +
+    'Continue installing the included version {#AppVersion}? Choose No to stop without installing.',
+    mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+end;
 
 function BusDirectory(Param: String): String;
 begin

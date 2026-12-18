@@ -1,6 +1,7 @@
 """Release updater: check GitHub's latest release, download the installer, verify its SHA-256, install only on request.
 
-Stdlib only. Network access goes through an injectable `opener(url, headers) -> file-like`, so tests never touch the network.
+Windows HTTPS uses native certificate-chain validation, including trusted-root retrieval on fresh PCs.
+Network access goes through an injectable `opener(url, headers) -> file-like`, so tests never touch the network.
 Nothing here publishes releases, and nothing installs unless the caller invokes `install_update` with `confirmed=True`.
 """
 from __future__ import annotations
@@ -12,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import ssl
 import sys
 import urllib.error
 import urllib.request
@@ -71,10 +73,22 @@ class _TrustedRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_OPENER = urllib.request.build_opener(_TrustedRedirects)
+def _https_context():
+    if sys.platform == "win32":
+        # A snapshot of Windows' cached roots cannot bootstrap a fresh Windows
+        # install. CryptoAPI validates the chain and retrieves missing trust roots.
+        import truststore
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    return ssl.create_default_context()
+
+
+_OPENER = None
 
 
 def default_opener(url: str, headers: dict | None = None):
+    global _OPENER
+    if _OPENER is None:
+        _OPENER = urllib.request.build_opener(_TrustedRedirects, urllib.request.HTTPSHandler(context=_https_context()))
     req = urllib.request.Request(_trusted(url), headers={"User-Agent": "LatchCrew-updater", **(headers or {})})
     resp = _OPENER.open(req, timeout=30)
     try: _trusted(resp.geturl())

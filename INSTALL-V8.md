@@ -2,6 +2,11 @@
 
 1. Double-click **LatchCrew-v8-Setup.exe**. No administrator password is needed. Windows may warn about an unrecognized
    app because the installer is not code-signed.
+   Before installing program files or preparing your data folder, it checks GitHub for a newer stable release.
+   Choose **Yes** to download the latest installer, verify its SHA-256 and switch to it; **No** installs the included
+   version, and **Cancel** stops. If GitHub is unavailable, you can explicitly continue offline or cancel.
+   Silent installs stop if a newer version is found or the check fails. The check needs no Python, Git or GitHub sign-in.
+   Windows HTTPS uses native certificate validation, including automatic retrieval of missing trusted roots on fresh PCs.
 2. Keep the suggested folders unless you have a reason to change them.
 3. Enter your display name: one word, for example your first name. Agents address you by it, and your bus messages are numbered with a letter from it (Mia: M1, M2). Agents run headless at most 12 times an hour each by default; change it under **⚙ Settings > Agents**.
 4. Finish the install with **Set up your agents** ticked. Setup first checks GitHub for a newer LatchCrew. If there is

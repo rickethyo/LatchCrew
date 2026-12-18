@@ -1,5 +1,6 @@
 """Opt-in real executables: RUN_FROZEN_PACKAGING=1 python -m unittest discover -s tests -p test_frozen_packaging.py -v"""
 import json
+import configparser
 import os
 from pathlib import Path
 import statistics
@@ -16,6 +17,15 @@ import build_exe
 
 @unittest.skipUnless(os.name == "nt" and os.environ.get("RUN_FROZEN_PACKAGING") == "1", "opt-in frozen Windows verification")
 class FrozenPackagingTests(unittest.TestCase):
+    def test_installer_preflight_checks_github_without_initializing_app_data(self):
+        result = self.root / "preflight.ini"
+        profile = self.root / "unused-profile"
+        subprocess.run([str(self.entry), "--installer-preflight", "check", "--result", str(result)],
+            cwd=self.root, env=dict(os.environ, LOCALAPPDATA=str(profile)), check=True, timeout=60)
+        data = configparser.ConfigParser(); data.read(result, encoding="utf-16")
+        self.assertIn(data["preflight"]["status"], ("current", "available"))
+        self.assertFalse(profile.exists())
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="v8-frozen-test-")
         self.root = Path(self.tmp.name)
