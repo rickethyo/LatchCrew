@@ -244,3 +244,11 @@ class AgentWorktreeTests(unittest.TestCase):
         self.assertTrue(again["ok"])
         self.assertEqual(Path(again["cwd"]).resolve(), (self.tmp / "app-Copilot").resolve())
         self.assertFalse(self.bridge.make_agent_worktree(str(self.tmp), "grok/main")["ok"])   # not a repository
+
+    def test_a_deleted_worktree_folder_is_ignored_and_made_again(self):
+        shutil.rmtree(self.tmp / "app-Copilot")   # deleted by hand, still registered with git
+        data = {"agents": {"P": {"cwd": str(self.repo), "branch": "copilot/main"}}}
+        self.assertEqual(self.bridge._place(data), {})
+        out = self.bridge.make_agent_worktree(str(self.repo), "copilot/main", "Copilot")
+        self.assertTrue(out["ok"], out)
+        self.assertTrue((self.tmp / "app-Copilot").is_dir())

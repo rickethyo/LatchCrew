@@ -134,7 +134,8 @@ class SetupBridge:
         """cwd itself when it is on branch, else the repository's worktree that is, else None."""
         ok, current = projects._git(cwd, "branch", "--show-current")
         if ok and current.strip() == branch: return cwd
-        return next((t["path"] for t in projects.worktrees(cwd) if t["branch"] == branch), None)
+        # A worktree folder deleted by hand stays listed until pruned; skip it.
+        return next((t["path"] for t in projects.worktrees(cwd) if t["branch"] == branch and Path(t["path"]).is_dir()), None)
 
     def _place(self, data):
         """Point each enabled agent with a Git branch at the worktree on that branch when its folder isn't on it,
@@ -161,6 +162,7 @@ class SetupBridge:
         if existing: return {"ok": True, "cwd": existing, "message": f"Using the worktree on {branch}: {existing}"}
         top = Path(info["top"])
         folder = str(top.parent / f"{top.name}-{str(name).strip() or branch.split('/')[0]}")
+        projects._git(str(top), "worktree", "prune")   # forget worktrees whose folders were deleted, so the branch is free
         project = {"path": str(top), "allowedBranches": [branch], "baseBranch": info.get("defaultBranch") or "main"}
         problem = projects.make_worktree(project, folder, branch)
         if problem: return {"ok": False, "message": f"Could not make the worktree: {problem}"}
