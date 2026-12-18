@@ -32,7 +32,7 @@ repositories.
 When the main checkout is named `Include`, new worktrees use its parent folder's name, for example
 `Example\Example-Copilot` alongside `Example\Include`.
 
-To change agents, permission levels, timing, names or the theme later, press **⚙ Settings** in the console header.
+To change agents, permission levels, timing, names or the theme later, press **⚙ Settings** in the console header. Your theme and layout choices are kept when you install an update. While the console is open it checks for a new LatchCrew version every hour and tells you when one is available.
 Name one recipient on each implementation ask or handoff. For independent answers from the crew, use
 `/ask-all` or `@all` in Conversation, chain several agents (`@ann @ben`, `@ann,ben` or `@ann:ben`, as many as you
 have), or use `--shared` with `bus.py post --ask`. Use `bus.py handoff --review` for group reviews.

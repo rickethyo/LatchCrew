@@ -56,6 +56,27 @@ def apply_windows_dark_titlebar(window_title: str) -> None:
         pass
 
 
+def flash_windows_taskbar(window_title: str) -> None:
+    """Flash the taskbar button until the window is focused, so a new update is noticed in the background."""
+    if sys.platform != "win32":
+        return
+    try:
+        from ctypes import wintypes
+
+        class FLASHWINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.UINT), ("hwnd", wintypes.HWND), ("dwFlags", wintypes.DWORD),
+                        ("uCount", wintypes.UINT), ("dwTimeout", wintypes.DWORD)]
+
+        user32 = ctypes.windll.user32
+        hwnd = user32.FindWindowW(None, window_title)
+        if not hwnd or user32.GetForegroundWindow() == hwnd:
+            return
+        info = FLASHWINFO(ctypes.sizeof(FLASHWINFO), hwnd, 0x2 | 0xC, 0, 0)   # FLASHW_TRAY | FLASHW_TIMERNOFG
+        user32.FlashWindowEx(ctypes.byref(info))
+    except Exception:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="LatchCrew Desktop")
     parser.add_argument("--bus-dir", help="Path to the bus folder")
@@ -114,6 +135,8 @@ def start_services(bridge, bus_dir, logger):
         if not result.get("ok"): logger.warning("dispatcher not started: %s", result.get("output"))
     bridge.start_doctor()
     bridge.check_updates()
+    if hasattr(bridge, "start_update_schedule"):
+        bridge.start_update_schedule()   # then once an hour while the console stays open
     if hasattr(bridge, "start_usage"):
         bridge.start_usage()
 
@@ -145,6 +168,8 @@ def run_window(args, bus_dir, instance, logger):
     )
 
     bridge._window = win
+    if hasattr(bridge, "_on_update_found"):
+        bridge._on_update_found = lambda _version: flash_windows_taskbar(title)
 
     def _on_shown():
         logger.info("window shown: %s", title)

@@ -30,6 +30,7 @@ import console_settings
 import diagnostics
 import party_names
 import projects
+import ui_prefs
 import whats_new
 import work_items
 from lifecycle import DispatcherController
@@ -108,6 +109,8 @@ class BusBridge:
                         "update_available": False, "phase": "idle", "progress": 0,
                         "error": "", "release_url": "https://github.com/rickethyo/LatchCrew/releases", "notes": "",
                         "release": None, "verified": False, "downloaded_path": "", "checked_at": ""}
+        self._update_timer = None
+        self._on_update_found = None   # app.py sets this to flash the taskbar when a new version appears
 
     # ---- helpers ----
     def _meta(self, name: str) -> dict:
@@ -812,20 +815,63 @@ class BusBridge:
         threading.Thread(target=run, daemon=True).start()
         return {"ok": True, "phase": phase}
 
+    def _apply_check(self, info):
+        """Record a check result. Call with self._lock held."""
+        self._update_info, self._update_file = info, None
+        self._update.update(phase="available" if info else "up_to_date", update_available=bool(info),
+            latest_version=info.version if info else VERSION,
+            release_url=info.page_url if info else "https://github.com/rickethyo/LatchCrew/releases",
+            notes=info.notes if info else "", progress=0, verified=False, downloaded_path="",
+            checked_at=datetime.now(timezone.utc).isoformat(),
+            release={"version": info.version, "tag": info.tag, "notes": info.notes, "page_url": info.page_url,
+                     "asset_name": info.asset_name, "asset_url": info.asset_url, "size": info.size,
+                     "sha256": info.sha256} if info else None)
+
     def check_updates(self):
         def check():
             info = release_updater.check_for_update(VERSION, repo="rickethyo/LatchCrew")
-            with self._lock:
-                self._update_info, self._update_file = info, None
-                self._update.update(phase="available" if info else "up_to_date", update_available=bool(info),
-                    latest_version=info.version if info else VERSION,
-                    release_url=info.page_url if info else "https://github.com/rickethyo/LatchCrew/releases",
-                    notes=info.notes if info else "", progress=0, verified=False, downloaded_path="",
-                    checked_at=datetime.now(timezone.utc).isoformat(),
-                    release={"version": info.version, "tag": info.tag, "notes": info.notes, "page_url": info.page_url,
-                             "asset_name": info.asset_name, "asset_url": info.asset_url, "size": info.size,
-                             "sha256": info.sha256} if info else None)
+            with self._lock: self._apply_check(info)
         return self._update_worker("checking", check)
+
+    UPDATE_CHECK_SECONDS = 3600
+    QUIET_SKIP_PHASES = ("checking", "downloading", "installing", "downloaded", "installer_started")
+
+    def background_update_check(self) -> bool:
+        """The hourly check: quiet (no "Checking..." state, no error shown when offline) and it never disturbs
+        a download or install in progress. Returns True when it found a version the user had not been told about."""
+        if self.readonly: return False
+        with self._lock:
+            if self._update["phase"] in self.QUIET_SKIP_PHASES: return False
+            known = self._update_info.version if self._update_info else None
+        try:
+            info = release_updater.check_for_update(VERSION, repo="rickethyo/LatchCrew")
+        except Exception:
+            return False   # offline or GitHub unreachable: try again next hour
+        with self._lock:
+            if self._update["phase"] in self.QUIET_SKIP_PHASES: return False   # the user started something meanwhile
+            if info and known == info.version:
+                self._update["checked_at"] = datetime.now(timezone.utc).isoformat()
+                return False
+            self._apply_check(info)
+        found = bool(info)
+        if found and callable(self._on_update_found):
+            try: self._on_update_found(info.version)
+            except Exception: pass
+        return found
+
+    def start_update_schedule(self, interval: float | None = None):
+        """Check for an update every hour while the console is open (the first check runs at startup)."""
+        if self.readonly or self._update_timer is not None: return
+        wait = float(interval or self.UPDATE_CHECK_SECONDS)
+        stop = threading.Event()
+        def loop():
+            while not stop.wait(wait):
+                self.background_update_check()
+        self._update_timer = stop
+        threading.Thread(target=loop, daemon=True, name="latchcrew-update-check").start()
+
+    def stop_update_schedule(self):
+        if self._update_timer is not None: self._update_timer.set(); self._update_timer = None
 
     def download_update(self):
         with self._lock:
@@ -1210,6 +1256,15 @@ class BusBridge:
         elif "names" in result.get("saved", []):
             self._bus.refresh_names()
         return result
+
+    # ---- console look and feel (theme, density, layout): kept in the bus folder so updates keep it ----
+    def get_ui_prefs(self) -> dict:
+        return {"ok": True, "prefs": ui_prefs.read(self._bus_dir)}
+
+    def save_ui_prefs(self, changes: dict) -> dict:
+        if self.readonly: return {"ok": False, "output": "Read-only preview mode."}
+        try: return ui_prefs.save(self._bus_dir, changes)
+        except OSError as e: return {"ok": False, "output": f"Could not save preferences: {e}"}
 
     # ---- What's new (once after an update, and from Settings > About) ----
     def get_whats_new(self) -> dict:

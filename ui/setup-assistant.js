@@ -4,6 +4,8 @@
  * Fixes run only when the user presses a button here or in setup; nothing runs from the answer by itself.
  */
 (() => {
+  // Look-and-feel preferences persist in the bus folder via prefs.js (WebView2 forgets localStorage).
+  const savePref = (k, v) => { if (window.LatchPrefs) window.LatchPrefs.set(k, v); else localStorage.setItem(k, v); };
   const $ = (id) => document.getElementById(id);
   const api = () => (window.pywebview && window.pywebview.api) || null;
   const STORE = "latchcrew.setupHelper";
@@ -165,7 +167,7 @@
       if (res && res.ok) { turns.length = 0; renderLog(); }
     });
     $("assist-agent").addEventListener("change", async () => {
-      localStorage.setItem(STORE, $("assist-agent").value);
+      savePref(STORE, $("assist-agent").value);
       if (api()) await api().reset_assistant();
       turns.length = 0; renderLog(); updateNote();
     });
