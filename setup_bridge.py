@@ -69,7 +69,7 @@ class SetupBridge:
             if not isinstance(previous, dict): previous = {}
             result["agents"] = {key: {**previous.get(key, {}), **value} if isinstance(value, dict) else value
                                for key, value in data["agents"].items()}
-        return result
+        return agent_setup.resolve_commands(result)
 
     def _warnings(self, data):
         if not isinstance(data.get("agents"), dict): return []

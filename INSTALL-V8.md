@@ -25,6 +25,8 @@ pull requests use the GitHub CLI (`gh`) by default; **Sign in** runs `gh auth lo
 Windows Package Manager. Each install opens its own window: accept any terms there, and any Windows
 permission prompt (Codex installs the Visual C++ runtime, and the GitHub CLI installs for all users). When the window closes, setup checks the program and marks it
 installed, or says why it failed; you don't need to restart setup. A Python installed without "Add to PATH" is found too.
+If WinGet installs Codex but cannot create its command shortcut, Setup finds the packaged executable directly
+and uses its full path for sign-in and saved agent commands. No Windows setting changes are needed.
 
 Permission levels for agents running unattended:
 

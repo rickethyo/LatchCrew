@@ -1,10 +1,10 @@
 """Installation-time agent configuration. Validates without launching any agent."""
 import hashlib
+import copy
 import json
 import math
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import uuid
 
@@ -39,7 +39,7 @@ def validate_config(data, previous=None):
         old_argv = old.get("cmd") if isinstance(old.get("cmd"), list) else []
         activating = not old.get("enabled", True) and agent.get("enabled", True)
         executable = argv[0]
-        if (not old_argv or old_argv[0] != executable or activating) and (not executable or not (shutil.which(executable) or Path(executable).is_absolute() and Path(executable).is_file())):
+        if (not old_argv or old_argv[0] != executable or activating) and (not executable or not (agent_tools.executable(executable) or Path(executable).is_absolute() and Path(executable).is_file())):
             problems.append(f"{letter}: executable not found")
         if not any("{prompt}" in v for v in argv): problems.append(f"{letter}: command must contain {{prompt}}")
         # A new or edited command must say what the agent may do; an untouched one is left alone.
@@ -103,7 +103,17 @@ def read_config(bus_dir):
     return {"exists": True, "config": data, "sha256": hashlib.sha256(raw).hexdigest()}
 
 
+def resolve_commands(data):
+    data = copy.deepcopy(data)
+    if isinstance(data, dict) and isinstance(data.get("agents"), dict):
+        for agent in data["agents"].values():
+            if isinstance(agent, dict) and isinstance(agent.get("cmd"), list):
+                agent["cmd"] = agent_tools.resolve_command(agent["cmd"])
+    return data
+
+
 def save_config(bus_dir, data, replace=False, expected_sha256=None):
+    data = resolve_commands(data)
     root = Path(bus_dir).resolve()
     try: previous = read_config(root)["config"]
     except (ValueError, OSError): previous = None
