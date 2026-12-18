@@ -77,10 +77,49 @@
       </div>
     </div>
 
-    <!-- Main 2-Column Onboarding Workspace -->
+    <!-- Main 2-Column Onboarding Workspace (Left: Overview Rail, Right: Active Step) -->
     <main class="setup-workspace">
-      <!-- Left: Active Step Content -->
-      <section class="setup-main">
+      <!-- Left: Live Setup Summary & Preflight Checklist Rail -->
+      <aside class="setup-side" aria-label="Setup overview">
+        <section class="panel-block summary-card summary-overview-card">
+          <div class="section-head">
+            <span class="section-title">Setup Summary</span>
+            <span class="count-badge" id="enabled-count-badge">0 Enabled</span>
+          </div>
+          <div class="summary-list">
+            <div class="summary-block">
+              <div class="summary-label">Target Bus Folder</div>
+              <div class="summary-value mono-text" id="sum-bus-dir">—</div>
+            </div>
+            <div class="summary-block">
+              <div class="summary-label">Configuration Mode</div>
+              <div class="summary-value" id="sum-mode">Fresh Configuration</div>
+            </div>
+            <div class="summary-block">
+              <div class="summary-label">Your Display Name</div>
+              <div class="summary-value mono-text" id="sum-owner">—</div>
+            </div>
+            <div class="summary-block">
+              <div class="summary-label">GitHub Access</div>
+              <div class="summary-value" id="sum-github">GitHub CLI (checking…)</div>
+            </div>
+            <div class="summary-block summary-block-agents">
+              <div class="summary-label">Agent Roster</div>
+              <div class="summary-agents" id="sum-agents"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel-block summary-card preflight-card">
+          <div class="section-head">
+            <span class="section-title">Preflight Checklist</span>
+          </div>
+          <ul class="checklist" id="preflight-list"></ul>
+        </section>
+      </aside>
+
+      <!-- Right: Active Step Content -->
+      <section class="setup-main" aria-label="Setup step">
         <!-- STEP 1: Bus Folder & Mode -->
         <div class="step-panel" id="step-1">
           <div class="panel-block setup-card">
@@ -402,43 +441,6 @@
           </div>
         </div>
       </section>
-
-      <!-- Right: Live Setup Summary Rail -->
-      <aside class="setup-side">
-        <section class="panel-block summary-card">
-          <div class="section-head">
-            <span class="section-title">Setup Summary</span>
-            <span class="count-badge" id="enabled-count-badge">0 Enabled</span>
-          </div>
-          <div class="summary-block">
-            <div class="summary-label">Target Bus Folder</div>
-            <div class="summary-value mono-text" id="sum-bus-dir">—</div>
-          </div>
-          <div class="summary-block">
-            <div class="summary-label">Configuration Mode</div>
-            <div class="summary-value" id="sum-mode">Fresh Configuration</div>
-          </div>
-          <div class="summary-block">
-            <div class="summary-label">Your Display Name</div>
-            <div class="summary-value mono-text" id="sum-owner">—</div>
-          </div>
-          <div class="summary-block">
-            <div class="summary-label">GitHub Access</div>
-            <div class="summary-value" id="sum-github">GitHub CLI (checking…)</div>
-          </div>
-          <div class="summary-block">
-            <div class="summary-label">Agent Roster</div>
-            <div class="summary-agents" id="sum-agents"></div>
-          </div>
-        </section>
-
-        <section class="panel-block summary-card">
-          <div class="section-head">
-            <span class="section-title">Preflight Checklist</span>
-          </div>
-          <ul class="checklist" id="preflight-list"></ul>
-        </section>
-      </aside>
     </main>
 
     <!-- Bottom Wizard Navigation Dock -->
