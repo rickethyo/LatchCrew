@@ -14,8 +14,12 @@ request with only that change, and merge it before building.
 
 ## 2. Build the candidate
 
-Run `tools/release.ps1` on the release machine. It builds `origin/main`, creates a **draft** release, and writes
-`dist\setup\LatchCrew-<version>-fresh-pc-checklist.md` with the installer's SHA-256 filled in.
+Run the **Release** workflow on `main` from the Actions tab, or `gh workflow run release.yml --ref main`. It runs on
+GitHub's Windows runner: tests, both builds, packaging checks, the installer, then a **draft** release. The run's
+artifact holds the installer, its `.sha256` and `LatchCrew-<version>-fresh-pc-checklist.md` with the SHA-256 filled in.
+Tick `dry_run` to build without a release.
+
+If GitHub Actions is down, `tools/release.ps1` does the same on your own Windows machine.
 
 ## 3. Fresh-PC walkthrough (before publishing)
 
