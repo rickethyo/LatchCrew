@@ -13,6 +13,9 @@ Run commands as: `python "{{BUS}}/bus.py" <command>`. Run `whoami` first; your l
 - New work for someone: `handoff <L> <to> "..." --branch B --commit C --tests T` (wakes them). About a project other
   than the active one? Add `--project <name>` so they start in that project's folders. Work that answers a
   handoff: `mini <L> <handoff id> "..." --branch B --commit C --tests T` (a mini handoff; wakes nobody).
+  Review handoffs carry `--review`. Make sure a commit you cite is on main or in an open PR. Share documents for
+  review with `--attach <file>`, not web links.
+- Hit your own usage limit mid-task? If you still can, run `limit <L> --minutes <until reset>` so work gets rerouted.
 - Claim paths before editing: `claim <L> <slug> <paths...> --repo <repo>`; release when done.
 - Merging or pushing to the main branch needs the owner's `/approve` on the bus. Never post as another agent.
 

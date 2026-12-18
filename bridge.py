@@ -24,6 +24,7 @@ from core import updater as release_updater
 import agent_permissions
 import agent_setup
 import console_settings
+import diagnostics
 import party_names
 import projects
 import whats_new
@@ -1065,6 +1066,23 @@ class BusBridge:
 
     def open_bus_folder(self) -> dict:
         return console_settings.open_folder(str(self._bus_dir))
+
+    # ---- diagnostics bundle (Settings > About): preview first, save only on request, never sent anywhere ----
+    def preview_diagnostics(self) -> dict:
+        try:
+            return {"ok": True, "output": diagnostics.preview(self._bus_dir, VERSION)}
+        except (OSError, ValueError) as e:
+            return {"ok": False, "output": f"Could not build diagnostics: {e}"}
+
+    def export_diagnostics(self) -> dict:
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode."}
+        try:
+            path = diagnostics.export(self._bus_dir, VERSION)
+        except (OSError, ValueError) as e:
+            return {"ok": False, "output": f"Could not save diagnostics: {e}"}
+        console_settings.open_folder(str(path.parent))
+        return {"ok": True, "output": f"Saved {path.name} in the Logs folder. Check it before you share it.", "path": str(path)}
 
     # ---- projects (the repository the agents work in) ----
     def _agents_cfg(self) -> dict:

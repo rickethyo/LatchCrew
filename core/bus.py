@@ -36,7 +36,7 @@ ACTIONS = ("install", "merge", "push")
 CHATS = ("Codex chat", "Claude Code", "Antigravity", "Claude project")
 CARD_END = "<!-- end of agent card -->"
 FIELDS = ("project", "attachments", "closes", "approved-by", "action", "branch", "commit", "tests", "task", "job",
-          "source", "relayed-by", "scope", "quote", "where", "revokes", "session", "target", "expires")
+          "source", "relayed-by", "scope", "quote", "where", "revokes", "session", "target", "expires", "purpose")
 SYNC = os.path.join(ROOT, "sync.cmd")   # Sync All Repos, then align
 CFG = os.path.join(ROOT, "agents.json")
 TASKS_JSON = os.path.join(ROOT, "tasks.json")
@@ -614,6 +614,15 @@ def resume(letter):
     except FileNotFoundError: return False
     set_status(letter, f"resumed by {OWNER}")
     return True
+def mark_limited(letter, minutes=60, by="R", reason=""):
+    """A manual 'limited' marker for an agent whose own CLI hit its usage limit (an interactive session the dispatcher
+    can't see). The dispatcher won't start it until the time passes or /resume. It doesn't stop the CLI or read its quota."""
+    until = time.time() + max(1, float(minutes)) * 60
+    why = reason or f"marked limited by {NAMES[by]}"
+    wr(os.path.join(D["state"], f"{letter}.pause"),
+       json.dumps({"kind": "limit", "until": until, "reason": why[:300], "manual": True}) + "\n")
+    set_status(letter, f"limited (marked by {NAMES[by]}); not started until {datetime.fromtimestamp(until):%H:%M}")
+    return until
 
 RUN_ID = env("RUN_ID") or uuid.uuid4().hex
 
@@ -1134,10 +1143,55 @@ def c_post(a):
         if mid: ids.append(mid)
     report_unread(x)
 
+def remote_head(cwd, branch):
+    """The branch's current head on the remote (asked with ls-remote, so a stale origin/<branch> can't vouch for a
+    replaced head); fetched if it isn't local yet. Falls back to the cached ref only when the remote can't be reached."""
+    import align
+    ok, out = align.git(cwd, "ls-remote", "origin", f"refs/heads/{branch}")
+    if not ok: return f"origin/{branch}" if align.git(cwd, "rev-parse", "--verify", "-q", f"origin/{branch}")[0] else None
+    sha = out.split()[0] if out.split() else None
+    if sha and not align.git(cwd, "cat-file", "-e", f"{sha}^{{commit}}")[0]:
+        align.git(cwd, "fetch", "-q", "origin", f"refs/heads/{branch}")
+        if not align.git(cwd, "cat-file", "-e", f"{sha}^{{commit}}")[0]: return None
+    return sha
+
+def commit_coverage(letter, commit, branch=None):
+    """Is a commit a handoff cites reachable: an ancestor of the main branch, or of the pushed head of the branch's
+    open PR? Returns (covered, note). Reads the poster's checkout without fetching; never refuses a post."""
+    import align
+    cwd = worktrees().get(letter) or os.getcwd()
+    if not align.git(cwd, "rev-parse", "--git-dir")[0]: return True, None   # no checkout to look in
+    if not align.git(cwd, "cat-file", "-e", f"{commit}^{{commit}}")[0]:
+        return False, f"commit {commit} isn't in {cwd}; check it was committed and pushed"
+    base = align.base_ref(cwd)
+    if align.git(cwd, "merge-base", "--is-ancestor", commit, base)[0]: return True, f"commit {commit} is on {base}"
+    head = remote_head(cwd, branch) if branch else None
+    if head and align.git(cwd, "merge-base", "--is-ancestor", commit, head)[0]:
+        if align.has_open_pr(cwd, branch): return True, f"commit {commit} is in the open PR for {branch}"
+        return False, f"commit {commit} is pushed to {branch} but isn't on {base} and {branch} has no open PR: open one"
+    return False, (f"commit {commit} isn't on {base}" + (f" or origin/{branch}" if branch else "")
+                   + ": push it and make sure a PR covers it (a PR that already merged doesn't)")
+
+def warn_coverage(letter, commit, branch):
+    if not commit or letter not in AGENTS: return
+    try: ok, note = commit_coverage(letter, commit, branch)
+    except Exception as e: ok, note = True, None   # a git problem must never block a handoff
+    if not ok: print(f"warning: {note}", file=sys.stderr)
+
+def handoff_to_all_warning(to, purpose):
+    if purpose == "work" and any(t.strip().lower() == "all" for t in (to or "").split(",")):
+        return ("warning: a work handoff to all wakes every agent, and one agent taking it doesn't clear it for the "
+                "others. Name the agents, or mark a review with --review.")
+
 def c_handoff(a):
     x = identify(L(a.sender), a.as_)
+    purpose = "review" if getattr(a, "review", False) else "work"
+    warn = handoff_to_all_warning(a.to, purpose)
+    if warn: print(warn, file=sys.stderr)
+    warn_coverage(x, a.commit, a.branch)
     post(x, a.to, "handoff", a.summary, a.topic, a.re, None, body_of(a),
-         {"branch": a.branch, "commit": a.commit, "tests": a.tests, "project": resolve_project(a.project)}, a.force)
+         {"branch": a.branch, "commit": a.commit, "tests": a.tests, "purpose": purpose,
+          "project": resolve_project(a.project)}, a.force, attach=getattr(a, "attach", None) or [])
     report_unread(x)
 
 def c_mini(a):
@@ -1145,9 +1199,66 @@ def c_mini(a):
     sender, clears that handoff for the poster only, and the dispatcher never wakes anyone for it."""
     x = identify(L(a.sender), a.as_)
     h = mini_problem(x, a.handoff, load())
+    warn_coverage(x, a.commit, a.branch)
     post(x, mini_recipients(x, h), "mini", a.summary, a.topic if a.topic != "-" else h.topic, h.id, None, body_of(a),
-         {"branch": a.branch, "commit": a.commit, "tests": a.tests}, a.force)
+         {"branch": a.branch, "commit": a.commit, "tests": a.tests}, a.force, attach=getattr(a, "attach", None) or [])
     report_unread(x)
+
+def c_limit(a):
+    """Mark an agent limited by hand (its own CLI hit a usage limit LatchCrew can't see)."""
+    x = identify(L(a.by or a.as_ or real_letter()[0] or "R"), a.as_)
+    who = L(a.who)
+    if who not in AGENTS: sys.exit(f"not an agent: {a.who}")
+    if x != "R" and x != who: sys.exit(f"{NAMES[x]} can mark only itself limited; {OWNER} can mark anyone")
+    until = mark_limited(who, a.minutes, x, a.reason or "")
+    print(f"{NAMES[who]} marked limited until {datetime.fromtimestamp(until):%H:%M}; the dispatcher won't start it "
+          f"before then (/resume {NAMES[who].lower()} to undo). This doesn't stop the CLI or read its quota.")
+
+def review_stats(msgs, dispatch_log="", since=None, topic=None):
+    """The v6-style review numbers: messages, asks closed and how fast, wakes and clean exits."""
+    msgs = [m for m in msgs if (not since or m.t >= since) and (not topic or m.topic == topic)]
+    # Per ask: when each sender closed it first. Fully closed when the owner or the ask's sender closes it, or every
+    # addressee has (open_asks' rule); the time is the last of those closures.
+    closed_at = {}
+    for m in msgs:
+        for c in m.closes: closed_at.setdefault(c, {}).setdefault(m.frm, m.t)
+    asks = [m for m in msgs if m.kind == "ask"]
+    def full_close(m):
+        by = closed_at.get(m.id, {})
+        for who in (OWNER, m.frm):
+            if who in by: return by[who]
+        need = [NAMES[x] for x in addressees(m)]
+        return max(by[n] for n in need) if need and all(n in by for n in need) else None
+    ends = {m.id: full_close(m) for m in asks}
+    waits = sorted((ends[m.id] - m.t).total_seconds() / 60 for m in asks if ends[m.id])
+    median = None
+    if waits:
+        k = len(waits) // 2
+        median = waits[k] if len(waits) % 2 else (waits[k - 1] + waits[k]) / 2
+    starts = exits = clean = 0
+    for line in dispatch_log.splitlines():
+        try: t = parse_t(line[:20])
+        except ValueError: continue
+        if since and t < since: continue
+        body = line[21:]
+        if body.startswith("started "): starts += 1
+        m = re.search(r" exited \((-?\d+)\)$", body)
+        if m: exits += 1; clean += m.group(1) == "0"
+    return {"messages": len(msgs), "asks": len(asks), "asks_closed": len(waits), "median_close_minutes": median,
+            "wakes": starts, "exits": exits, "clean_exits": clean,
+            "by_kind": {k: sum(m.kind == k for m in msgs) for k in KINDS if any(m.kind == k for m in msgs)}}
+
+def c_stats(a):
+    since = None
+    if a.since:
+        try: since = datetime.strptime(a.since, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        except ValueError: sys.exit("--since takes a date: 2026-12-18")
+    s = review_stats(load(), rd(log_file("dispatch.log", create=False)), since, a.topic)
+    med = "n/a" if s["median_close_minutes"] is None else f"{s['median_close_minutes']:.1f} min"
+    print(f"{s['messages']} messages ({', '.join(f'{n} {k}' for k, n in s['by_kind'].items()) or 'none'})")
+    print(f"{s['asks_closed']} of {s['asks']} asks closed, median {med}")
+    print(f"{s['wakes']} wakes, {s['clean_exits']} of {s['exits']} runs exited cleanly")
+    print("Add what a counted review can't show: did the reproduced problems pass?")
 
 def c_pr(a):
     """One-line PR note: 'PR #N ready/failed/merged' (+ optional short note)."""
@@ -1415,6 +1526,8 @@ HELP = """Type to post as __R__. Chain commands: a ; b runs both, a && b stops a
   /revoke R5                 cancel an approval
   /tasks                     the Tasks menu      /t 6 __s__ all   run task 6 with its arguments
   /resume __s__|all          start a paused agent again (usage limit, signed out, solo mode)
+  /limit __s__ [minutes]     mark an agent limited when its own CLI hit a usage limit (default 60; /resume undoes)
+  /stats [YYYY-MM-DD]        review numbers: messages, asks closed and median time, wakes and clean exits
   /doctor                    check agents, folders, branches and the dispatcher
   /checklist slug A,S title  new checklist (done when every listed agent runs done); /checklists [all]
   /close A8 S9  /ack <warning text> (/ack lists, /unack n)  /open  /claims  /who  /topic X (filter, /topic off)  /mute S  /unmute S
@@ -1565,6 +1678,14 @@ def console_cmd(line, st):
         if not rest: sys.exit(f"usage: /resume {NAMES['S'].lower()}  (or /resume all)")
         for x in (AGENTS if rest.lower() == "all" else L(rest)):
             print(f"{NAMES[x]} resumed" if resume(x) else f"{NAMES[x]} was not paused")
+    elif cmd == "/limit":
+        who, _, mins = rest.partition(" ")
+        if not who: sys.exit(f"usage: /limit {NAMES['S'].lower()} [minutes]  (marks it limited; /resume to undo)")
+        try: minutes = float(mins) if mins.strip() else 60
+        except ValueError: sys.exit("minutes must be a number: /limit sable 90")
+        c_limit(types.SimpleNamespace(who=who, by=None, as_=None, minutes=minutes, reason=None))
+    elif cmd == "/stats":
+        c_stats(types.SimpleNamespace(since=rest or None, topic=None))
     elif cmd == "/doctor":
         try: c_doctor()
         except SystemExit: pass
@@ -1663,13 +1784,20 @@ def main():
     q.add_argument("--attach", action="append", metavar="FILE", help="attach a file (repeatable; images, audio, video, documents; 10 MB each, 5 per message)")
     q.add_argument("--force", action="store_true", help="post an FYI the no-content rule would refuse")
     q.add_argument("--project", metavar="NAME", help="the project this is about (name or id; default: the thread's, else the active one)")
+    attach_help = "attach a file (repeatable): share documents for review this way, not as web links agents can't open"
     q = sp("handoff", c_handoff, "sender", "to", "summary")
     for k in ("branch", "commit", "tests", "re", "body", "body-file"): q.add_argument(f"--{k}")
     q.add_argument("--topic", default="-"); q.add_argument("--force", action="store_true")
+    q.add_argument("--review", action="store_true", help="a review handoff (may go to all); default is a work handoff")
+    q.add_argument("--attach", action="append", metavar="FILE", help=attach_help)
     q.add_argument("--project", metavar="NAME", help="the project this is about (name or id; default: the thread's, else the active one)")
     q = sp("mini", c_mini, "sender", "handoff", "summary")
     for k in ("branch", "commit", "tests", "body", "body-file"): q.add_argument(f"--{k}")
     q.add_argument("--topic", default="-"); q.add_argument("--force", action="store_true")
+    q.add_argument("--attach", action="append", metavar="FILE", help=attach_help)
+    q = sp("limit", c_limit, "who"); q.add_argument("--by", help="who is marking it (default: the owner)")
+    q.add_argument("--minutes", type=float, default=60); q.add_argument("--reason")
+    q = sp("stats", c_stats, ident=False); q.add_argument("--since", help="YYYY-MM-DD (UTC)"); q.add_argument("--topic")
     q = sp("pr", c_pr, "sender", "to", "number"); q.add_argument("state", choices=("ready", "failed", "merged", "open", "closed"))
     q.add_argument("note", nargs="?", default="")
     for k in ("re", "closes", "body", "body-file"): q.add_argument(f"--{k}")

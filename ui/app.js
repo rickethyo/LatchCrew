@@ -2320,6 +2320,20 @@
       const res = await api().open_bus_folder();
       showToast((res && res.output) || "", !(res && res.ok));
     });
+    $("btn-settings-diag-preview").addEventListener("click", async () => {
+      if (!api() || !api().preview_diagnostics) return;
+      const res = await api().preview_diagnostics();
+      const box = $("settings-diag");
+      box.textContent = (res && res.output) || "";
+      box.hidden = false;
+      $("btn-settings-diag-save").disabled = !(res && res.ok) || Boolean(state.settings && state.settings.readonly);
+      if (!(res && res.ok)) showToast((res && res.output) || "Could not build diagnostics", true);
+    });
+    $("btn-settings-diag-save").addEventListener("click", async () => {
+      if (!api() || !api().export_diagnostics) return;
+      const res = await api().export_diagnostics();
+      showToast((res && res.output) || "", !(res && res.ok));
+    });
     $("btn-settings-whats-new").addEventListener("click", () => {
       closeSettings();
       openWhatsNew(false);

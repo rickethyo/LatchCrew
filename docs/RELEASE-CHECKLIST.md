@@ -1,0 +1,43 @@
+# Release checklist
+
+One person owns each release. Feature pull requests never change the version; the release owner does it once,
+right before building, with `tools/set_version.py`.
+
+## 1. Cut the version (release owner only)
+
+```
+python tools/set_version.py 9.2.0 --note "One short line per change, written for the person using the app" --note "..."
+```
+
+This sets `app_version.py`, `installer/latchcrew.iss` and the top entry of `whats_new.py` together. Open a pull
+request with only that change, and merge it before building.
+
+## 2. Build the candidate
+
+Run `tools/release.ps1` on the release machine. It builds `origin/main`, creates a **draft** release, and writes
+`dist\setup\LatchCrew-<version>-fresh-pc-checklist.md` with the installer's SHA-256 filled in.
+
+## 3. Fresh-PC walkthrough (before publishing)
+
+Use a clean Windows VM checkpoint, and the exact installer from the draft. Check its SHA-256 first:
+
+```
+Get-FileHash .\LatchCrew-v8-Setup.exe -Algorithm SHA256
+```
+
+- [ ] The SHA-256 matches the draft's `.sha256` file.
+- [ ] First install on the clean checkpoint finishes, and setup opens.
+- [ ] Setup finds Python, Git and the GitHub CLI after installing them, without a restart.
+- [ ] At least one agent CLI is found after install, and its sign-in works from setup.
+- [ ] One agent answers an ask on the bus.
+- [ ] Offline: the installer's GitHub check offers to continue with the included version, and nothing breaks.
+- [ ] Update check: an older installed version is offered this one.
+- [ ] Upgrade on a used bus keeps custom names, message letters and existing messages.
+
+Publish the draft only when every box is ticked. If a box fails, fix it on `main`, and build a new candidate with a
+new version: never replace the installer on a draft you already tested.
+
+## 4. After publishing
+
+Copy the installer to the USB folder if you keep one, and note the release in the bus so agents know which commit
+shipped.
