@@ -2,7 +2,7 @@
 """LatchCrew dispatcher: starts an agent CLI headless ONLY when work arrives for it and it isn't running.
 An agent that hits its usage limit or is signed out is paused; one whose checkout is unsound isn't started.
 Plain Python, no model calls, so watching costs zero tokens. Config: agents.json next to this file."""
-import json, os, shutil, subprocess, sys, time, uuid
+import json, os, re, shutil, subprocess, sys, time, uuid
 from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bus, align, doctor, limits
@@ -43,7 +43,8 @@ def prompt_for(letter, ids, cfg, also=()):
     text = (cfg.get("prompt") or
         "You are {name} (letter {L}, {tool}) on LatchCrew, started headless for {ids}. Run "
         "`python {bus}/bus.py whoami` first, then `python {bus}/bus.py show {show} --for {L} --card`: it prints those "
-        "messages and the agent card (your rules). Don't run join. You may read the whole bus with `python {bus}/bus.py inbox {L} --all` for context. "
+        "messages and the agent card (your rules). Don't run join. Read your assigned IDs and use "
+        "`python {bus}/bus.py show <id> --for {L}` for a specific related message. Avoid whole-bus history in headless runs. "
         "Handle only assigned work. Don't take over someone else's request. A message may list attachments with full paths: open them from there. Reply in short messages (one fact each, "
         "first line under 160 characters, detail in --body): `python {bus}/bus.py post {L} <to> --fyi '...'`, adding "
         "`--closes <id>` only for asks. For each handoff or approval you accept, run `python {bus}/bus.py take {L} <id>`; reading alone does not take work. FYIs need no reply. When your work answers a handoff, report branch, commit and tests with `python {bus}/bus.py mini {L} <handoff id> '...' --branch B --commit C --tests T`: a mini handoff goes to that handoff's sender and recipients and wakes nobody. 'Done' or 'looks good' goes as a mini; findings someone must fix go as a new handoff or an ask. If you can't finish, post an --ask saying what "
@@ -116,10 +117,83 @@ def launch(letter, ids, acfg, also=(), why="", project=""):
 # ---------- usage limits and sign-in failures ----------
 LAST_PAUSE = {}   # letter -> kind of its latest run's failure, so a limit that outlives one pause isn't announced again
 
-def after_run(letter, start, code):
+
+def sum_tokens(values):
+    counts = [n for v in values if (n := bus.reported_tokens(v)) is not None]
+    return sum(counts) if counts else None
+
+
+def result_usage(event):
+    """Read only CLI completion events. Token fields have different inclusion rules by provider."""
+    kind = event.get("type")
+    if kind == "session.shutdown":   # Copilot JSON: cache and reasoning are already included in input/output
+        data = event.get("data")
+        models = data.get("modelMetrics") if isinstance(data, dict) else None
+        if not isinstance(models, dict): return {}
+        usages = [model.get("usage") for model in models.values() if isinstance(model, dict)]
+        tokens = sum_tokens(u.get(k) for u in usages if isinstance(u, dict) for k in ("inputTokens", "outputTokens"))
+        nano_credits = bus.reported_amount(data.get("totalNanoAiu"))
+        return {"tokens": tokens, "ai_credits": nano_credits / 1e9 if nano_credits is not None else None}
+    if event.get("event") == "result":   # Antigravity
+        event = event.get("result")
+        if not isinstance(event, dict): return {}
+    elif kind not in ("result", "turn.completed"):   # Claude, Grok and Codex
+        return {}
+    usage = event.get("usage")
+    cost = bus.reported_amount(event.get("total_cost_usd"))
+    if not isinstance(usage, dict): return {"cost_usd": cost}
+    tokens = bus.reported_tokens(usage.get("total_tokens"))
+    if tokens is None:
+        keys = ("input_tokens", "output_tokens")
+        if kind == "result":   # Claude-style result totals exclude both cache bands from input_tokens
+            keys += ("cache_creation_input_tokens", "cache_read_input_tokens")
+        tokens = sum_tokens(usage.get(key) for key in keys)
+    return {"tokens": tokens, "cost_usd": cost}
+
+
+DECIMAL_COUNT = r"[0-9]{1,18}(?:\.[0-9]{1,9})?"
+COPILOT_COUNT = rf"({DECIMAL_COUNT})([kKmMbB]?)"
+COPILOT_FOOTER = re.compile(
+    rf"(?:^|\n)AI Credits ({DECIMAL_COUNT}) \([^\r\n]*\)\r?\n"
+    rf"Tokens[ \t]+↑ {COPILOT_COUNT}(?: \([^\r\n]*?\))? • ↓ {COPILOT_COUNT}(?: \([^\r\n]*?\))?"
+    r"(?:\r?\nResume[ \t]+copilot --resume=\S+)?\s*\Z"
+)
+CODEX_FOOTER = re.compile(r"(?m)^tokens used\r?\n([0-9]{1,3}(?:,[0-9]{3}){1,5}|[0-9]{1,18})\r?$")
+
+
+def plain_usage(text, provider):
+    if provider == "codex":
+        # Stdout can print the final response after stderr prints the token total.
+        totals = CODEX_FOOTER.findall(text)
+        return {"tokens": int(totals[-1].replace(",", ""))} if totals else {}
+    if provider != "copilot": return {}
+    copilot = COPILOT_FOOTER.search(text)
+    if not copilot: return {}
+    credits, incoming, in_unit, outgoing, out_unit = copilot.groups()
+    scale = {"": 1, "k": 1_000, "m": 1_000_000, "b": 1_000_000_000}
+    tokens = round(float(incoming) * scale[in_unit.lower()] + float(outgoing) * scale[out_unit.lower()])
+    return {"tokens": tokens, "approximate_tokens": bool(in_unit or out_unit), "ai_credits": float(credits)}
+
+
+def run_usage(text, provider=""):
+    """Take the latest completion with usage, or the CLI's plain-text footer."""
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if not line.startswith("{"): continue
+        try: event = json.loads(line)
+        except ValueError: continue
+        if not isinstance(event, dict): continue
+        usage = {k: v for k, v in result_usage(event).items() if v is not None}
+        if usage: return usage
+    return plain_usage(text, provider)
+
+
+def after_run(letter, start, code, ids, provider):
     """Look at what a finished run printed; pause the agent if its provider refused it. True if paused."""
     with open(bus.log_file(f"{letter}.run.log", create=False), "rb") as f:
         f.seek(start); text = f.read().decode("utf-8", "replace")
+    usage = {"agent": bus.NAMES[letter], "ids": ids, "tokens": None, "cost_usd": None, **run_usage(text, provider)}
+    log(bus.RUN_USAGE_PREFIX + json.dumps(usage))
     hit = limits.find(text, code)
     if not hit: LAST_PAUSE.pop(letter, None); return False
     kind, until, line = hit
@@ -213,7 +287,21 @@ def take_lock():
     sys.exit("could not take dispatch.lock")
 
 RUNNING = {}
-RETRY_SECONDS, MAX_TRIES = 600, 3   # same unanswered messages: wait between runs, then give up until something changes
+RETRY_SECONDS = 600
+MAX_TRIES = {"handoff": 1, "ask": 3, "approve": 3}
+
+
+def retryable(letter, need, attempts):
+    """Filter by message so other work cannot reopen an exhausted handoff."""
+    eligible = []
+    for m in need:
+        tries, limit = attempts.get(m.id, 0), MAX_TRIES[m.kind]
+        if tries < limit:
+            eligible.append(m)
+        elif tries == limit:
+            log(f"{bus.NAMES[letter]} left {m.id} unanswered after {tries} {'run' if tries == 1 else 'runs'}; not retrying")
+            attempts[m.id] += 1   # log each exhausted message once
+    return eligible
 
 def kill_tree(p):
     if os.name == "nt": subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
@@ -242,7 +330,7 @@ def main():
             acfg = cfg["agents"].get(letter, {"enabled": False})
             # reap finished runs
             if letter in running:
-                p, out, t0, start = running[letter]
+                p, out, t0, start, ids, provider = running[letter]
                 limit, killed = acfg.get("timeout_minutes", 30) * 60, False
                 if p.poll() is None and time.time() - t0 > limit:
                     kill_tree(p); killed = True; log(f"{bus.NAMES[letter]} hit {limit // 60} min limit; killed")
@@ -250,23 +338,20 @@ def main():
                     bus.release_session(letter, pid=p.pid)
                     out.close(); del running[letter]; ended[letter] = time.time()
                     log(f"{bus.NAMES[letter]} exited ({p.returncode})")
-                    if after_run(letter, start, 0 if killed else p.returncode): tried.pop(letter, None)   # a refused run isn't an attempt
+                    if after_run(letter, start, 0 if killed else p.returncode, ids, provider):
+                        for mid in ids: tried[letter][mid] -= 1   # a provider refusal isn't an attempt
                     elif not bus.active_session(letter): bus.set_status(letter, "idle (headless run ended)", "cli")
                 continue
             if paused or not acfg.get("enabled", True): continue
             if paused_agent(letter): continue
-            need = pending_for(letter, msgs)
+            attempts = tried.setdefault(letter, {})
+            need = retryable(letter, pending_for(letter, msgs), attempts)
             if not need: first_seen.pop(letter, None); blocked(letter, []); continue
             if live(letter, live_min, ended.get(letter)): continue          # an interactive session will pick it up
-            ids = frozenset(m.id for m in need)
-            last, tries = tried.get(letter, (None, 0))
-            if ids == last:
-                if tries >= MAX_TRIES:
-                    if tries == MAX_TRIES:
-                        log(f"{bus.NAMES[letter]} left {', '.join(sorted(ids))} unanswered after {tries} runs; not retrying")
-                        tried[letter] = (ids, tries + 1)
-                    continue
-                if time.time() - ended.get(letter, 0) < cfg.get("retry_seconds", RETRY_SECONDS): continue
+            ids = tuple(m.id for m in need)
+            retries = [mid for mid in ids if attempts.get(mid)]
+            if len(retries) == len(ids) and time.time() - ended.get(letter, 0) < cfg.get("retry_seconds", RETRY_SECONDS):
+                continue
             first_seen.setdefault(letter, time.time())
             if time.time() - first_seen[letter] < debounce: continue   # batch a burst into one run
             recent = [t for t in starts.get(letter, []) if time.time() - t < 3600]
@@ -278,20 +363,20 @@ def main():
                 continue
             if time.time() < next_check.get(letter, 0): continue
             if blocked(letter, doctor.launch_problems(acfg)): next_check[letter] = time.time() + 60; continue
-            tries = tries + 1 if ids == last else 1
-            if tries > 1: log(f"retrying {', '.join(sorted(ids))} for {bus.NAMES[letter]}")
-            tried[letter] = (ids, tries)
             align.safe(letters=[letter], notify=False, cfg=cfg)   # start from current master
             also = [m.id for m in bus.unread(letter, msgs) if m.frm == bus.OWNER and m.id not in ids]   # always read the owner's
             why = wake_reason(letter, live_min, ended.get(letter))
             planned = (cfg.get("project") or {}).get("id", "") if isinstance(cfg.get("project"), dict) else ""
-            try: p, out, start = launch(letter, [m.id for m in need], acfg, also, why, planned)
+            try: p, out, start = launch(letter, ids, acfg, also, why, planned)
             except Switched:
                 log(f"{bus.NAMES[letter]} not started: agents.json changed (project switch); planning again")
-                tried.pop(letter, None); continue
+                continue
             except (OSError, SystemExit) as e:
                 blocked(letter, [f"could not start its command: {e}"]); next_check[letter] = time.time() + 600; continue
-            running[letter] = (p, out, time.time(), start); starts[letter] = recent + [time.time()]
+            if retries: log(f"retrying {', '.join(retries)} for {bus.NAMES[letter]}")
+            for mid in ids: attempts[mid] = attempts.get(mid, 0) + 1
+            provider = os.path.splitext(os.path.basename(acfg["cmd"][0]))[0].lower()
+            running[letter] = (p, out, time.time(), start, ids, provider); starts[letter] = recent + [time.time()]
             first_seen.pop(letter, None)
         time.sleep(poll)
 

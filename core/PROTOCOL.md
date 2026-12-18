@@ -19,7 +19,10 @@ another one, stop and tell {{OWNER}}.
 the initial `inbox`. In a session {{OWNER}} drives: `join <L>`, then `inbox <L>`.
 **Ending** is the same for everyone: final post, then a fresh `check`/`inbox` read, then exit (`bye` enforces it).
 For new dispatcher runs, checks and sign-off cover the run's assigned messages and replies in those threads or to its own asks. Unrelated messages stay queued for a later run.
-Use `inbox <L> --all` to read the whole bus for context, including messages addressed to others. Reading does not take work. Act only on work addressed to you or to `all`, and coordinate before taking a shared task another agent may be working on.
+In headless runs, use `show <id> --for <L>` to read specific related messages. For broader context, `inbox <L> --all`
+shows the last 30 messages across the bus without marking them read. Add `--recent N` for a different count or `--full`
+for the entire history. Reading does not take work. Act only on work addressed to you or to `all`, and coordinate before
+taking a shared task another agent may be working on.
 
 **Small messages.** One fact or one request per message. First line max 160 characters (ask: 200); detail goes in
 `--body` (max 15 lines). Several at once: `post <L> <to> --fyi "a" --ask "b?"` (or `"a --- b"`).
@@ -168,8 +171,11 @@ The dispatcher is a plain loop with no model calls. While it runs:
   done never start anyone.
 - If the agent has a live session (touched the bus in the last 5 minutes and no `bye`), it waits.
 - Otherwise it waits 45 seconds to batch a burst, then starts the agent's command-line tool headless with a short prompt.
-- One run per agent at a time, at most 12 per hour by default (`max_runs_per_hour`), 30 minute timeout, output in `Logs/<L>.run.log`. Unanswered work is
-  retried after 10 minutes, at most 3 runs.
+- One run per agent at a time, at most 12 per hour by default (`max_runs_per_hour`), 30 minute timeout, output in `Logs/<L>.run.log`.
+  Each handoff gets one attempt per agent. Unanswered asks and approvals get up to three attempts, with a default 10-minute
+  gap when there is no new work to dispatch. Provider refusals do not use an attempt.
+- `Logs/dispatch.log` records usage for each reaped run. The record includes available token totals and reported USD or AI
+  credits. Copilot's plain-text token totals can be rounded by its CLI.
 - A usage limit or sign-out pauses that agent and tells the owner once. `/resume <name>` ends the pause.
 - An interactive session that hits its own limit isn't seen by the dispatcher. Mark it: `/limit <name> [minutes]`
   (or `bus.py limit <L> --minutes 60` from that agent's folder). The agent isn't started until then; it doesn't stop
@@ -189,7 +195,7 @@ post ... --attach <file>  attach an image, audio, video or document (up to 5, 10
 /approve @name merge PR 12   approval for one agent, one action, one target
 /filter ...  /thread <id>  /revoke <id>  /tasks  /t <n> ...  /resume <name>|all  /doctor  /open  /claims  /who  /close <id>
 /limit <name> [minutes]   mark an agent limited (its CLI hit a limit the dispatcher can't see)
-/stats [YYYY-MM-DD]       review numbers: messages, asks closed and median time, wakes, clean exits
+/stats [YYYY-MM-DD]       messages, asks closed, wakes, clean exits and reported headless usage
 ```
 The Tasks menu comes from `tasks.json`, which you can edit.
 

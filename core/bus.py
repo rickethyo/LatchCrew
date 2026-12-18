@@ -945,13 +945,27 @@ def c_join(a):
     c_who(a)
     print(f"\nYou are {NAMES[x]} ({id_prefix(x)}, {TOOLS[x]}), session {session()}. Unread for you: {len(unread(x))}. Next: bus.py inbox {id_prefix(x)}")
 
+INBOX_RECENT = 30
+
+
+def positive_int(value):
+    count = int(value)
+    if count < 1: raise argparse.ArgumentTypeError("must be a positive integer")
+    return count
+
+
 def c_inbox(a):
-    x = identify(L(a.who), a.as_); touch(x); msgs = load(); new = unread(x, msgs)
-    if getattr(a, "all", False):
-        for m in msgs:
+    recent, full = getattr(a, "recent", None), getattr(a, "full", False)
+    wider = getattr(a, "all", False)
+    if (recent is not None or full) and not wider:
+        sys.exit("--recent and --full require --all")
+    x = identify(L(a.who), a.as_); touch(x); msgs = load()
+    if wider:
+        for m in msgs if full else msgs[-(recent or INBOX_RECENT):]:
             print(m.text.rstrip() + "\n")
         if not msgs: print("bus empty")
         return  # Reading the wider bus for context never takes work or changes receipts.
+    new = unread(x, msgs)
     for m in new: print(m.text.rstrip() + "\n")
     if not new: print("inbox empty")
     if not a.peek: mark_read(x, [m.id for m in new], how="inbox")
@@ -1242,8 +1256,19 @@ def c_limit(a):
     print(f"{NAMES[who]} marked limited until {datetime.fromtimestamp(until):%H:%M}; the dispatcher won't start it "
           f"before then (/resume {NAMES[who].lower()} to undo). This doesn't stop the CLI or read its quota.")
 
+RUN_USAGE_PREFIX = "run usage "
+
+
+def reported_tokens(value):
+    return value if type(value) is int and value >= 0 else None
+
+
+def reported_amount(value):
+    return value if type(value) in (int, float) and 0 <= value <= sys.float_info.max else None
+
+
 def review_stats(msgs, dispatch_log="", since=None, topic=None):
-    """The v6-style review numbers: messages, asks closed and how fast, wakes and clean exits."""
+    """Messages, asks closed and how fast, wakes, clean exits and reported usage."""
     msgs = [m for m in msgs if (not since or m.t >= since) and (not topic or m.topic == topic)]
     # Per ask: when each sender closed it first. Fully closed when the owner or the ask's sender closes it, or every
     # addressee has (open_asks' rule); the time is the last of those closures.
@@ -1263,7 +1288,9 @@ def review_stats(msgs, dispatch_log="", since=None, topic=None):
     if waits:
         k = len(waits) // 2
         median = waits[k] if len(waits) % 2 else (waits[k - 1] + waits[k]) / 2
-    starts = exits = clean = 0
+    starts = exits = clean = token_runs = cost_runs = credit_runs = tokens = 0
+    cost_usd = ai_credits = 0.0
+    approximate_tokens = False
     for line in dispatch_log.splitlines():
         try: t = parse_t(line[:20])
         except ValueError: continue
@@ -1272,8 +1299,22 @@ def review_stats(msgs, dispatch_log="", since=None, topic=None):
         if body.startswith("started "): starts += 1
         m = re.search(r" exited \((-?\d+)\)$", body)
         if m: exits += 1; clean += m.group(1) == "0"
+        if body.startswith(RUN_USAGE_PREFIX):
+            try: usage = json.loads(body[len(RUN_USAGE_PREFIX):])
+            except ValueError: continue
+            if not isinstance(usage, dict): continue
+            run_tokens = reported_tokens(usage.get("tokens"))
+            run_cost = reported_amount(usage.get("cost_usd"))
+            credits = reported_amount(usage.get("ai_credits"))
+            if run_tokens is not None:
+                tokens += run_tokens; token_runs += 1
+                approximate_tokens |= usage.get("approximate_tokens") is True
+            if run_cost is not None: cost_usd += run_cost; cost_runs += 1
+            if credits is not None: ai_credits += credits; credit_runs += 1
     return {"messages": len(msgs), "asks": len(asks), "asks_closed": len(waits), "median_close_minutes": median,
             "wakes": starts, "exits": exits, "clean_exits": clean,
+            "tokens": tokens, "token_runs": token_runs, "approximate_tokens": approximate_tokens,
+            "cost_usd": cost_usd, "cost_runs": cost_runs, "ai_credits": ai_credits, "credit_runs": credit_runs,
             "by_kind": {k: sum(m.kind == k for m in msgs) for k in KINDS if any(m.kind == k for m in msgs)}}
 
 def c_stats(a):
@@ -1286,6 +1327,15 @@ def c_stats(a):
     print(f"{s['messages']} messages ({', '.join(f'{n} {k}' for k, n in s['by_kind'].items()) or 'none'})")
     print(f"{s['asks_closed']} of {s['asks']} asks closed, median {med}")
     print(f"{s['wakes']} wakes, {s['clean_exits']} of {s['exits']} runs exited cleanly")
+
+    def runs(n):
+        return f"{n} {'run' if n == 1 else 'runs'}"
+
+    approx = "~" if s["approximate_tokens"] else ""
+    tokens = f"{approx}{s['tokens']:,} tokens from {runs(s['token_runs'])}" if s["token_runs"] else "no token totals reported"
+    cost = f"${s['cost_usd']:,.6f} USD from {runs(s['cost_runs'])}" if s["cost_runs"] else "no USD cost reported"
+    credits = f", {s['ai_credits']:,.3f} AI credits from {runs(s['credit_runs'])}" if s["credit_runs"] else ""
+    print(f"Headless usage: {tokens}, {cost}{credits}")
     print("Add what a counted review can't show: did the reproduced problems pass?")
 
 def c_pr(a):
@@ -1555,7 +1605,7 @@ HELP = """Type to post as __R__. Chain commands: a ; b runs both, a && b stops a
   /tasks                     the Tasks menu      /t 6 __s__ all   run task 6 with its arguments
   /resume __s__|all          start a paused agent again (usage limit, signed out, solo mode)
   /limit __s__ [minutes]     mark an agent limited when its own CLI hit a usage limit (default 60; /resume undoes)
-  /stats [YYYY-MM-DD]        review numbers: messages, asks closed and median time, wakes and clean exits
+  /stats [YYYY-MM-DD]        messages, asks closed, wakes, clean exits and reported headless usage
   /doctor                    check agents, folders, branches and the dispatcher
   /checklist slug A,S title  new checklist (done when every listed agent runs done); /checklists [all]
   /close A8 S9  /ack <warning text> (/ack lists, /unack n)  /open  /claims  /who  /topic X (filter, /topic off)  /mute S  /unmute S
@@ -1801,7 +1851,11 @@ def main():
     q = sp("install-check", c_install_check); q.add_argument("who", nargs="?"); q.add_argument("--approved-by", required=True); q.add_argument("--target", required=True)
     sp("doctor", c_doctor, ident=False)
     q = sp("inbox", c_inbox, "who"); q.add_argument("--peek", action="store_true")
-    q.add_argument("--all", action="store_true", help="read the whole bus for context, without changing receipts")
+    q.add_argument("--all", action="store_true",
+                   help=f"read the last {INBOX_RECENT} messages across the bus, without changing receipts")
+    history = q.add_mutually_exclusive_group()
+    history.add_argument("--recent", type=positive_int, metavar="N", help="with --all, read the last N messages")
+    history.add_argument("--full", action="store_true", help="with --all, read the entire history")
     q = sp("wait", c_wait); q.add_argument("who", nargs="?")
     q.add_argument("--until", help="an ask id or checklist: return when it closes")
     q.add_argument("--timeout", type=float, default=9, help="minutes (default 9, under the 10-min tool limit)")
