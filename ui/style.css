@@ -1,67 +1,121 @@
-/* LatchCrew Desktop — TurnHub Visual Language (Mardi Gras, Christmas & Graphite Dark)
- * + Windows 11 Mica Light + Windows XP Luna
- * Shared TurnHub design tokens, frosted ambient surfaces, precision corner reticles,
- * festive draped header strands, and WCAG AA/AAA verified typography & contrast.
+/* LatchCrew Desktop — LatchCrew 10 Phase 2 Content Layer & Per-Theme Ambient Frame
+ * Shared dark & light content surfaces (WCAG 2.1 AA verified), per-theme ambient tokens
+ * (Mardi Gras, Christmas, Graphite Dark, Mica Light, XP Luna), clean type scale & identity colours.
  */
 
 :root {
-  --canvas: #0B0D13;
-  --surface: rgba(21, 24, 33, 0.89);
-  --surface-solid: #151821;
-  --surface-hover: rgba(29, 33, 43, 0.94);
-  --panel: rgba(29, 33, 43, 0.88);
-  --panel-strong: #292E3A;
-  --well: rgba(11, 13, 19, 0.78);
-  --border: rgba(255, 255, 255, 0.10);
-  --border-strong: rgba(255, 255, 255, 0.22);
-  --border-top: rgba(246, 187, 74, 0.22);
-  --input-bg: rgba(255, 255, 255, 0.065);
-  --input-bottom: rgba(255, 255, 255, 0.34);
-  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  --card-top-sheen: linear-gradient(90deg, transparent, rgba(246, 187, 74, 0.56), rgba(61, 219, 177, 0.46), transparent);
-  --card-top-wash: linear-gradient(180deg, rgba(246, 187, 74, 0.06) 0%, transparent 38%);
-  --eyebrow-rule: linear-gradient(90deg, rgba(246, 187, 74, 0.55), rgba(61, 219, 177, 0.30), transparent);
-  --tick-color: rgba(246, 187, 74, 0.34);
+  /* ---- Shared Dark Content Layer ---- */
+  --canvas: #110D18;
+  --surface-1: #18131F;
+  --surface-2: #1F1928;
+  --surface-3: #282132;
+  --hair: rgba(255, 255, 255, 0.07);
+  --hair-strong: rgba(255, 255, 255, 0.13);
 
-  --text-primary: #F4F6FA;
-  --text-body: #C8D0DF;
-  --text-muted: #8C95A6;
+  --text-1: #F1EDF6;
+  --text-2: #C3BCCF;
+  --text-3: #9A93A8;
 
-  --accent: #F6BB4A;
-  --accent-hover: #FFD072;
-  --accent-pressed: #E0A53A;
-  --accent-on: #1B1303;
-  --accent-subtle: rgba(246, 187, 74, 0.15);
-  --accent-border: rgba(246, 187, 74, 0.42);
-  --turn-active: #3DDBB1;
-  --turn-on: #03231A;
-  --turn-subtle: rgba(61, 219, 177, 0.16);
+  --ok: #4CD68C;
+  --warn: #FFB454;
+  --err: #FF6B66;
+  --info: #8CBBFF;
+  --ok-bg: rgba(76, 214, 140, 0.13);
+  --ok-soft: rgba(76, 214, 140, 0.13);
+  --warn-bg: rgba(255, 180, 84, 0.13);
+  --warn-soft: rgba(255, 180, 84, 0.13);
+  --err-bg: rgba(255, 107, 102, 0.13);
+  --info-bg: rgba(140, 187, 255, 0.12);
+  --info-soft: rgba(140, 187, 255, 0.12);
 
-  /* Semantic aliases retained for downstream sheets */
-  --brand-violet: #F6BB4A;
-  --brand-indigo: #3DDBB1;
-  --focus-blue: #8CBBFF;
-  --ok-green: #45D98A;
-  --ok-mint: #3DDBB1;
-  --warn-amber: #FFA24C;
-  --warn-gold: #F6BB4A;
-  --err-red: #FF6B66;
-  --err-soft: #FF9996;
+  /* ---- Per-Theme Ambient Layer (Default: Mardi Gras) ---- */
+  --accent: #F2B84B;
+  --accent-hover: #F7CA70;
+  --accent-pressed: #DDA235;
+  --accent-on: #1D1404;
+  --accent-bg: rgba(242, 184, 75, 0.14);
+  --accent-soft: rgba(242, 184, 75, 0.14);
+  --accent-subtle: rgba(242, 184, 75, 0.14);
+  --accent-border: rgba(242, 184, 75, 0.36);
+  --amb-1: #7B3FBF;
+  --amb-2: #F2B84B;
+  --amb-3: #2FAE6B;
+  --amb-rule: linear-gradient(90deg, var(--amb-1) 0 33%, var(--amb-2) 33% 66%, var(--amb-3) 66%);
 
-  --party-a: #F6BB4A;
-  --party-s: #72AEFF;
-  --party-g: #C084FC;
-  --party-r: #45D98A;
-  --party-d: #8C95A6;
+  /* ---- Agent Identity Colours (Separate from status colours) ---- */
+  --id-alder: #FF8A65;
+  --id-sable: #6FA8FF;
+  --id-leo: #B98CFF;
+  --id-copilot: #34D1BF;
+  --id-grok: #F27DB8;
+  --id-owner: #E9E4F0;
+  --id-system: #9A93A8;
+  --id-monogram-on: #110D18;
 
-  --radius-xl: 18px;
-  --radius-lg: 14px;
-  --radius-md: 10px;
-  --radius-sm: 7px;
+  /* ---- Legacy Surface & Semantic Aliases (mapped to calm content layer) ---- */
+  --surface: var(--surface-1);
+  --surface-solid: var(--surface-1);
+  --surface-hover: var(--surface-3);
+  --panel: var(--surface-2);
+  --panel-strong: var(--surface-3);
+  --well: var(--canvas);
+  --border: var(--hair);
+  --border-strong: var(--hair-strong);
+  --border-top: var(--hair);
+  --input-bg: var(--surface-3);
+  --input-bottom: var(--hair-strong);
+  --card-highlight: none;
+  --card-top-sheen: none;
+  --card-top-wash: none;
+  --eyebrow-rule: none;
+  --tick-color: transparent;
+
+  --text-primary: var(--text-1);
+  --text-body: var(--text-2);
+  --text-muted: var(--text-3);
+
+  --turn-active: var(--ok);
+  --turn-on: #042415;
+  --turn-subtle: var(--ok-bg);
+
+  --brand-violet: var(--amb-1);
+  --brand-indigo: var(--amb-2);
+  --focus-blue: var(--info);
+  --ok-green: var(--ok);
+  --ok-mint: var(--ok);
+  --warn-amber: var(--warn);
+  --warn-gold: var(--warn);
+  --err-red: var(--err);
+  --err-soft: var(--err);
+
+  --party-a: var(--id-alder);
+  --party-s: var(--id-sable);
+  --party-g: var(--id-leo);
+  --party-p: var(--id-copilot);
+  --party-x: var(--id-grok);
+  --party-r: var(--id-owner);
+  --party-d: var(--id-system);
+
+  /* ---- Shape & Space (4 px grid) ---- */
+  --r-lg: 12px;
+  --r-md: 8px;
+  --r-sm: 6px;
+  --radius-xl: 12px;
+  --radius-lg: 12px;
+  --radius-md: 8px;
+  --radius-sm: 6px;
   --radius-pill: 999px;
 
-  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --font-mono: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  /* ---- Type Scale ---- */
+  --sans: "Segoe UI Variable Text", "Segoe UI", Inter, system-ui, -apple-system, sans-serif;
+  --mono: "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --font-sans: var(--sans);
+  --font-mono: var(--mono);
+  --type-label: 11px;
+  --type-meta: 12px;
+  --type-body: 13.5px;
+  --type-section: 15px;
+  --type-title: 16px;
 }
 
 * {
@@ -75,10 +129,10 @@ html, body {
   overflow: hidden;
   color-scheme: dark;
   background: var(--canvas);
-  color: var(--text-primary);
+  color: var(--text-2);
   font-family: var(--font-sans);
-  font-size: 13.5px;
-  line-height: 1.45;
+  font-size: var(--type-body);
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -463,14 +517,8 @@ html, body {
   gap: 8px;
   flex-wrap: wrap;
   padding: 9px 12px;
-  background-color: var(--surface);
-  background-image: var(--card-top-sheen), var(--card-top-wash);
-  background-size: 100% 2px, 100% 100%;
-  background-position: 0 0, 0 0;
-  background-repeat: no-repeat;
-  backdrop-filter: blur(14px);
-  border: 1px solid var(--border);
-  box-shadow: var(--card-highlight), 0 6px 22px rgba(0, 0, 0, 0.24);
+  background-color: var(--surface-1);
+  border: 1px solid var(--hair);
   border-radius: var(--radius-lg);
 }
 
@@ -606,21 +654,15 @@ html, body {
   outline: none;
 }
 
-/* ---- Message Cards (TurnHub Frosted Card + Top Shimmer + Inset 3px Accent Pill) ---- */
+/* ---- Message Cards (Calm Content Surface + Inset 3px Identity Accent) ---- */
 .msg-card {
   position: relative;
-  background-color: var(--surface);
-  background-image: var(--card-top-sheen), var(--card-top-wash);
-  background-size: 100% 2px, 100% 100%;
-  background-position: 0 0, 0 0;
-  background-repeat: no-repeat;
-  backdrop-filter: blur(12px);
-  border: 1px solid var(--border);
+  background-color: var(--surface-1);
+  border: 1px solid var(--hair);
   border-radius: var(--radius-lg);
   padding: 12px 15px 12px 18px;
-  box-shadow: var(--card-highlight), 0 4px 16px rgba(0, 0, 0, 0.22);
   cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, transform 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 .msg-card::before {
@@ -821,35 +863,10 @@ html, body {
 
 .panel-block {
   position: relative;
-  background-color: var(--surface);
-  background-image: var(--card-top-sheen), var(--card-top-wash);
-  background-size: 100% 2px, 100% 100%;
-  background-position: 0 0, 0 0;
-  background-repeat: no-repeat;
-  backdrop-filter: blur(14px);
-  border: 1px solid var(--border);
-  box-shadow: var(--card-highlight), 0 6px 22px rgba(0, 0, 0, 0.26);
+  background-color: var(--surface-1);
+  border: 1px solid var(--hair);
   border-radius: var(--radius-lg);
   padding: 12px 14px;
-}
-
-/* TurnHub precision horology corner calibration ticks (Brass.kt drawSignatureCornerTicks) */
-.panel-block::after,
-.modal-surface::after {
-  content: "";
-  position: absolute;
-  inset: 6px;
-  pointer-events: none;
-  z-index: 2;
-  background:
-    linear-gradient(var(--tick-color), var(--tick-color)) 0 0 / 7px 1.25px no-repeat,
-    linear-gradient(var(--tick-color), var(--tick-color)) 0 0 / 1.25px 7px no-repeat,
-    linear-gradient(var(--tick-color), var(--tick-color)) 100% 0 / 7px 1.25px no-repeat,
-    linear-gradient(var(--tick-color), var(--tick-color)) 100% 0 / 1.25px 7px no-repeat,
-    linear-gradient(var(--tick-color), var(--tick-color)) 0 100% / 7px 1.25px no-repeat,
-    linear-gradient(var(--tick-color), var(--tick-color)) 0 100% / 1.25px 7px no-repeat,
-    linear-gradient(var(--tick-color), var(--tick-color)) 100% 100% / 7px 1.25px no-repeat,
-    linear-gradient(var(--tick-color), var(--tick-color)) 100% 100% / 1.25px 7px no-repeat;
 }
 
 .section-head {
@@ -863,20 +880,14 @@ html, body {
 .section-title {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex: 1;
   min-width: 0;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: var(--type-label);
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: var(--accent);
-}
-.section-title::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--eyebrow-rule);
+  letter-spacing: 0.06em;
+  color: var(--text-3);
 }
 
 .section-meta {
@@ -1355,15 +1366,10 @@ html, body {
   position: relative;
   width: min(680px, 94vw);
   max-height: 86vh;
-  background-color: rgba(21, 24, 33, 0.94);
-  background-image: var(--card-top-sheen), var(--card-top-wash);
-  background-size: 100% 2px, 100% 100%;
-  background-position: 0 0, 0 0;
-  background-repeat: no-repeat;
-  backdrop-filter: blur(28px) saturate(140%);
-  border: 1px solid var(--border-strong);
+  background-color: var(--surface-1);
+  border: 1px solid var(--hair-strong);
   border-radius: var(--radius-xl);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.48);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1646,50 +1652,92 @@ html, body {
 }
 
 /* =====================================================================
- * Windows XP Luna Theme (R78 — Classic Royal Blue + Warm #ECE9D8 Chrome)
+ * Windows XP Luna Theme — Shared Light Content Layer + Nostalgic Blue Frame
  * ===================================================================== */
 html[data-theme="xp"] {
   color-scheme: light;
-  --canvas: #ECE9D8;
-  --surface: #FFFFFF;
-  --surface-hover: #F5F8FF;
-  --panel: #F5F4EA;
-  --panel-strong: #E3DFCE;
-  --well: #FFFFFF;
-  --border: #ACA899;
-  --border-strong: #7F9DB9;
-  --border-top: #FFFFFF;
-  --input-bg: #FFFFFF;
-  --input-bottom: #7F9DB9;
-  --card-highlight: inset 0 1px 0 #FFFFFF;
+  --canvas: #F4F2F7;
+  --surface-1: #FFFFFF;
+  --surface-2: #FBFAFD;
+  --surface-3: #EFECF4;
+  --hair: rgba(20, 10, 40, 0.08);
+  --hair-strong: rgba(20, 10, 40, 0.15);
 
-  --text-primary: #111827;
-  --text-body: #1E293B;
-  --text-muted: #525B6B;
+  --text-1: #1C1724;
+  --text-2: #4A4356;
+  --text-3: #6B6478;
 
-  --accent: #0054E3;
-  --accent-hover: #245EDB;
-  --accent-pressed: #003C74;
+  --ok: #0F6E3C;
+  --warn: #8F4E00;
+  --err: #C8302B;
+  --info: #2A62C9;
+  --ok-bg: #E6F4EC;
+  --ok-soft: #E6F4EC;
+  --warn-bg: #FBF1E3;
+  --warn-soft: #FBF1E3;
+  --err-bg: #FDECEC;
+  --info-bg: #EAF1FC;
+  --info-soft: #EAF1FC;
+
+  --accent: #2C62B8;
+  --accent-hover: #2454A3;
+  --accent-pressed: #1D458A;
   --accent-on: #FFFFFF;
-  --accent-subtle: #DCEBFF;
-  --accent-border: #7F9DB9;
+  --accent-bg: #E9F0FA;
+  --accent-soft: #E9F0FA;
+  --accent-subtle: #E9F0FA;
+  --accent-border: rgba(44, 98, 184, 0.34);
 
-  --brand-violet: #0054E3;
-  --brand-indigo: #245EDB;
-  --focus-blue: #316AC5;
-  --ok-green: #2B8214;
-  --ok-mint: #15803D;
-  --warn-amber: #B45309;
-  --warn-gold: #92400E;
-  --err-red: #C81E1E;
-  --err-soft: #991B1B;
+  --amb-1: #0A61E8;
+  --amb-2: #2C62B8;
+  --amb-3: #2B8214;
+  --amb-rule: linear-gradient(90deg, #0A61E8, #2C62B8);
 
-  --radius-lg: 8px;
-  --radius-md: 6px;
-  --radius-sm: 4px;
+  --id-alder: #B8421E;
+  --id-sable: #245DC0;
+  --id-leo: #6B3AC4;
+  --id-copilot: #0B7367;
+  --id-grok: #AC2B6E;
+  --id-owner: #3B3446;
+  --id-system: #5B5568;
+  --id-monogram-on: #FFFFFF;
 
-  --font-sans: Tahoma, "Segoe UI", Verdana, sans-serif;
-  --font-mono: "Lucida Console", Consolas, monospace;
+  --surface: var(--surface-1);
+  --surface-solid: var(--surface-1);
+  --surface-hover: var(--surface-3);
+  --panel: var(--surface-2);
+  --panel-strong: var(--surface-3);
+  --well: var(--canvas);
+  --border: var(--hair);
+  --border-strong: var(--hair-strong);
+  --border-top: var(--hair);
+  --input-bg: var(--surface-1);
+  --input-bottom: var(--hair-strong);
+  --card-highlight: none;
+
+  --text-primary: var(--text-1);
+  --text-body: var(--text-2);
+  --text-muted: var(--text-3);
+
+  --brand-violet: var(--accent);
+  --brand-indigo: var(--accent-hover);
+  --focus-blue: var(--accent);
+  --ok-green: var(--ok);
+  --ok-mint: var(--ok);
+  --warn-amber: var(--warn);
+  --warn-gold: var(--warn);
+  --err-red: var(--err);
+  --err-soft: var(--err);
+
+  --r-lg: 12px;
+  --r-md: 8px;
+  --r-sm: 6px;
+  --radius-lg: 12px;
+  --radius-md: 8px;
+  --radius-sm: 6px;
+
+  --font-sans: var(--sans);
+  --font-mono: var(--mono);
 }
 html[data-theme="xp"] .theme-select option,
 html[data-theme="xp"] .select-compact option,
@@ -1890,11 +1938,9 @@ html[data-theme="xp"] .msg-card.kind-ask.is-open {
   border-left: 4px solid #D97706;
 }
 html[data-theme="xp"] .msg-sender {
-  background: #EFF3FA;
-  border: 1px solid #CBD5E1;
-  padding: 1px 7px;
-  border-radius: 4px;
-  color: #0F172A !important;
+  background: transparent;
+  border: none;
+  padding: 0;
 }
 html[data-theme="xp"] .msg-first {
   color: #0F172A;
@@ -3192,43 +3238,82 @@ html[data-theme="xp"] .perm-agent-card::before {
 }
 
 /* =====================================================================
- * Windows 11 Mica Light Theme (Fluent 2 Light — #F3F3F3 Canvas, #FFFFFF Cards, #0067C0 Accent)
+ * Windows 11 Mica Light Theme — Shared Light Content Layer + Violet Ambient Frame
  * ===================================================================== */
 html[data-theme="light"] {
   color-scheme: light;
-  --canvas: #F3F3F3;
-  --surface: #FFFFFF;
-  --surface-hover: #F9F9F9;
-  --panel: #FBFBFB;
-  --panel-strong: #EFEFEF;
-  --well: #F6F6F6;
-  --border: rgba(0, 0, 0, 0.08);
-  --border-strong: rgba(0, 0, 0, 0.16);
-  --border-top: rgba(0, 0, 0, 0.06);
-  --input-bg: #FFFFFF;
-  --input-bottom: rgba(0, 0, 0, 0.45);
-  --card-highlight: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --canvas: #F4F2F7;
+  --surface-1: #FFFFFF;
+  --surface-2: #FBFAFD;
+  --surface-3: #EFECF4;
+  --hair: rgba(20, 10, 40, 0.08);
+  --hair-strong: rgba(20, 10, 40, 0.15);
 
-  --text-primary: #1A1A1A;
-  --text-body: #424242;
-  --text-muted: #616161;
+  --text-1: #1C1724;
+  --text-2: #4A4356;
+  --text-3: #6B6478;
 
-  --accent: #0067C0;
-  --accent-hover: #005FB8;
-  --accent-pressed: #004E8C;
+  --ok: #0F6E3C;
+  --warn: #8F4E00;
+  --err: #C8302B;
+  --info: #2A62C9;
+  --ok-bg: #E6F4EC;
+  --ok-soft: #E6F4EC;
+  --warn-bg: #FBF1E3;
+  --warn-soft: #FBF1E3;
+  --err-bg: #FDECEC;
+  --info-bg: #EAF1FC;
+  --info-soft: #EAF1FC;
+
+  --accent: #6A3FB5;
+  --accent-hover: #5C35A1;
+  --accent-pressed: #4D2B8A;
   --accent-on: #FFFFFF;
-  --accent-subtle: rgba(0, 103, 192, 0.09);
-  --accent-border: rgba(0, 103, 192, 0.34);
+  --accent-bg: #F1EBF9;
+  --accent-soft: #F1EBF9;
+  --accent-subtle: #F1EBF9;
+  --accent-border: rgba(106, 63, 181, 0.32);
 
-  --brand-violet: #0067C0;
-  --brand-indigo: #005FB8;
-  --focus-blue: #0067C0;
-  --ok-green: #0F7B0F;
-  --ok-mint: #0F7B0F;
-  --warn-amber: #9D5D00;
-  --warn-gold: #8A5000;
-  --err-red: #C42B1C;
-  --err-soft: #A4262C;
+  --amb-1: #6A3FB5;
+  --amb-2: #8B5CF6;
+  --amb-3: #2A62C9;
+  --amb-rule: linear-gradient(90deg, var(--amb-1), var(--amb-2), var(--amb-3));
+
+  --id-alder: #B8421E;
+  --id-sable: #245DC0;
+  --id-leo: #6B3AC4;
+  --id-copilot: #0B7367;
+  --id-grok: #AC2B6E;
+  --id-owner: #3B3446;
+  --id-system: #5B5568;
+  --id-monogram-on: #FFFFFF;
+
+  --surface: var(--surface-1);
+  --surface-solid: var(--surface-1);
+  --surface-hover: var(--surface-3);
+  --panel: var(--surface-2);
+  --panel-strong: var(--surface-3);
+  --well: var(--canvas);
+  --border: var(--hair);
+  --border-strong: var(--hair-strong);
+  --border-top: var(--hair);
+  --input-bg: var(--surface-3);
+  --input-bottom: var(--hair-strong);
+  --card-highlight: none;
+
+  --text-primary: var(--text-1);
+  --text-body: var(--text-2);
+  --text-muted: var(--text-3);
+
+  --brand-violet: var(--accent);
+  --brand-indigo: var(--accent-hover);
+  --focus-blue: var(--info);
+  --ok-green: var(--ok);
+  --ok-mint: var(--ok);
+  --warn-amber: var(--warn);
+  --warn-gold: var(--warn);
+  --err-red: var(--err);
+  --err-soft: var(--err);
 }
 
 html[data-theme="light"],
@@ -3461,11 +3546,9 @@ html[data-theme="light"] .sess-tag.remote {
   color: var(--accent);
 }
 html[data-theme="light"] .msg-sender {
-  color: var(--text-primary) !important;
-  background: rgba(0, 0, 0, 0.045);
-  padding: 1px 7px;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(0, 0, 0, 0.07);
+  background: transparent;
+  padding: 0;
+  border: none;
 }
 html[data-theme="light"] .meta-chip.waiting {
   background: #FFF4CE;
@@ -3538,7 +3621,7 @@ html[data-theme="light"] .agent-seat:hover {
   border-color: rgba(0, 0, 0, 0.16);
 }
 html[data-theme="light"] .seat-name {
-  color: var(--text-primary) !important;
+  font-weight: 600;
 }
 html[data-theme="light"] .state-pill.running  { background: #0F7B0F; color: #FFFFFF; }
 html[data-theme="light"] .state-pill.live     { background: #DFF6DD; color: #0F7B0F; border-color: rgba(15, 123, 15, 0.3); }
@@ -3802,59 +3885,89 @@ html[data-theme="light"] .upd-confirm-head {
 
 
 /* =====================================================================
- * TurnHub Mardi Gras Edition (design/tokens.json "mardi_gras")
- * Royal Purple #130B22 · Surface #1F1336 / #2B1849 / #38205E · Gold #FFD038 · Emerald #34E088
- * Frosted cards over drifting Carnival confetti, draped bead strand & masquerade emblem.
+ * Mardi Gras Theme — Shared Dark Content Layer + Gold/Purple/Green Ambient Frame
  * ===================================================================== */
 html[data-theme="mardi_gras"] {
   color-scheme: dark;
-  --canvas: #130B22;
-  --surface: rgba(31, 19, 54, 0.90);
-  --surface-solid: #1F1336;
-  --surface-hover: rgba(43, 24, 73, 0.94);
-  --panel: rgba(43, 24, 73, 0.88);
-  --panel-strong: #38205E;
-  --well: rgba(19, 11, 34, 0.80);
-  --border: rgba(255, 208, 56, 0.26);
-  --border-strong: rgba(255, 208, 56, 0.52);
-  --border-top: rgba(255, 208, 56, 0.42);
-  --input-bg: rgba(253, 246, 255, 0.085);
-  --input-bottom: rgba(255, 208, 56, 0.48);
-  --card-highlight: inset 0 1px 0 rgba(255, 208, 56, 0.14);
-  --card-top-sheen: linear-gradient(90deg, rgba(179, 107, 255, 0.85), rgba(255, 208, 56, 0.92), rgba(52, 224, 136, 0.85));
-  --card-top-wash: linear-gradient(180deg, rgba(52, 224, 136, 0.09) 0%, rgba(255, 208, 56, 0.05) 28%, transparent 56%);
-  --eyebrow-rule: linear-gradient(90deg, rgba(52, 224, 136, 0.75), rgba(255, 208, 56, 0.55), rgba(179, 107, 255, 0.45), transparent);
-  --tick-color: rgba(255, 208, 56, 0.40);
+  --canvas: #110D18;
+  --surface-1: #18131F;
+  --surface-2: #1F1928;
+  --surface-3: #282132;
+  --hair: rgba(255, 255, 255, 0.07);
+  --hair-strong: rgba(255, 255, 255, 0.13);
 
-  --text-primary: #FDF9F0;
-  --text-body: #E2D6F0;
-  --text-muted: #BAABCF;
+  --text-1: #F1EDF6;
+  --text-2: #C3BCCF;
+  --text-3: #9A93A8;
 
-  --accent: #FFD038;
-  --accent-hover: #FFE27A;
-  --accent-pressed: #E3B21A;
-  --accent-on: #241700;
-  --accent-subtle: rgba(255, 208, 56, 0.20);
-  --accent-border: rgba(255, 208, 56, 0.50);
-  --turn-active: #34E088;
+  --ok: #4CD68C;
+  --warn: #FFB454;
+  --err: #FF6B66;
+  --info: #8CBBFF;
+  --ok-bg: rgba(76, 214, 140, 0.13);
+  --ok-soft: rgba(76, 214, 140, 0.13);
+  --warn-bg: rgba(255, 180, 84, 0.13);
+  --warn-soft: rgba(255, 180, 84, 0.13);
+  --err-bg: rgba(255, 107, 102, 0.13);
+  --info-bg: rgba(140, 187, 255, 0.12);
+  --info-soft: rgba(140, 187, 255, 0.12);
+
+  --accent: #F2B84B;
+  --accent-hover: #F7CA70;
+  --accent-pressed: #DDA235;
+  --accent-on: #1D1404;
+  --accent-bg: rgba(242, 184, 75, 0.14);
+  --accent-soft: rgba(242, 184, 75, 0.14);
+  --accent-subtle: rgba(242, 184, 75, 0.14);
+  --accent-border: rgba(242, 184, 75, 0.36);
+
+  --amb-1: #7B3FBF;
+  --amb-2: #F2B84B;
+  --amb-3: #2FAE6B;
+  --amb-rule: linear-gradient(90deg, var(--amb-1) 0 33%, var(--amb-2) 33% 66%, var(--amb-3) 66%);
+
+  --surface: var(--surface-1);
+  --surface-solid: var(--surface-1);
+  --surface-hover: var(--surface-3);
+  --panel: var(--surface-2);
+  --panel-strong: var(--surface-3);
+  --well: var(--canvas);
+  --border: var(--hair);
+  --border-strong: var(--hair-strong);
+  --border-top: var(--hair);
+  --input-bg: var(--surface-3);
+  --input-bottom: var(--hair-strong);
+  --card-highlight: none;
+  --card-top-sheen: none;
+  --card-top-wash: none;
+  --eyebrow-rule: none;
+  --tick-color: transparent;
+
+  --text-primary: var(--text-1);
+  --text-body: var(--text-2);
+  --text-muted: var(--text-3);
+
+  --turn-active: var(--ok);
   --turn-on: #042415;
-  --turn-subtle: rgba(52, 224, 136, 0.22);
+  --turn-subtle: var(--ok-bg);
 
-  --brand-violet: #B36BFF;
-  --brand-indigo: #FFD038;
-  --focus-blue: #FFE47A;
-  --ok-green: #52E89B;
-  --ok-mint: #34E088;
-  --warn-amber: #FFB347;
-  --warn-gold: #FFD038;
-  --err-red: #FF7885;
-  --err-soft: #FFA3AC;
+  --brand-violet: var(--amb-1);
+  --brand-indigo: var(--amb-2);
+  --focus-blue: var(--info);
+  --ok-green: var(--ok);
+  --ok-mint: var(--ok);
+  --warn-amber: var(--warn);
+  --warn-gold: var(--warn);
+  --err-red: var(--err);
+  --err-soft: var(--err);
 
-  --party-a: #FFD038;
-  --party-s: #8EC8FF;
-  --party-g: #D8A4FF;
-  --party-r: #34E088;
-  --party-d: #BAABCF;
+  --party-a: var(--id-alder);
+  --party-s: var(--id-sable);
+  --party-g: var(--id-leo);
+  --party-p: var(--id-copilot);
+  --party-x: var(--id-grok);
+  --party-r: var(--id-owner);
+  --party-d: var(--id-system);
 }
 
 html[data-theme="mardi_gras"],
@@ -4178,59 +4291,132 @@ html[data-theme="mardi_gras"] .toast {
 }
 
 /* =====================================================================
- * TurnHub Christmas Edition (design/tokens.json "christmas")
- * Evergreen Pine #0C1C16 / #14261E · Cranberry #321920 / #451F28 · Holly Red #FF5463 · Gold #FFD257
- * Frosted pine & cranberry cards over snowfall, twinkling holiday lights & holly sprig emblem.
+ * Christmas Theme — Shared Dark Content Layer + Pine & Gold Ambient Frame
  * ===================================================================== */
 html[data-theme="christmas"] {
   color-scheme: dark;
-  --canvas: #0C1C16;
-  --surface: rgba(20, 38, 30, 0.90);
-  --surface-solid: #14261E;
-  --surface-hover: rgba(50, 25, 32, 0.92);
-  --panel: rgba(50, 25, 32, 0.86);
-  --panel-strong: #451F28;
-  --well: rgba(12, 28, 22, 0.82);
-  --border: rgba(245, 199, 126, 0.26);
-  --border-strong: rgba(245, 199, 126, 0.52);
-  --border-top: rgba(255, 210, 87, 0.40);
-  --input-bg: rgba(255, 245, 232, 0.085);
-  --input-bottom: rgba(245, 199, 126, 0.48);
-  --card-highlight: inset 0 1px 0 rgba(255, 210, 87, 0.14);
-  --card-top-sheen: linear-gradient(90deg, rgba(255, 84, 99, 0.82), rgba(255, 210, 87, 0.92), rgba(255, 84, 99, 0.82));
-  --card-top-wash: linear-gradient(180deg, rgba(255, 84, 99, 0.11) 0%, rgba(255, 210, 87, 0.045) 28%, transparent 56%);
-  --eyebrow-rule: linear-gradient(90deg, rgba(255, 84, 99, 0.75), rgba(255, 210, 87, 0.45), transparent);
-  --tick-color: rgba(255, 210, 87, 0.40);
+  --canvas: #0E1714;
+  --surface-1: #18131F;
+  --surface-2: #1F1928;
+  --surface-3: #282132;
+  --hair: rgba(255, 255, 255, 0.07);
+  --hair-strong: rgba(255, 255, 255, 0.13);
 
-  --text-primary: #FBF7F0;
-  --text-body: #E4D8CC;
-  --text-muted: #BCAE9E;
+  --text-1: #F1EDF6;
+  --text-2: #C3BCCF;
+  --text-3: #9A93A8;
 
-  --accent: #FFD257;
-  --accent-hover: #FFE184;
-  --accent-pressed: #E5B334;
-  --accent-on: #261802;
-  --accent-subtle: rgba(255, 210, 87, 0.20);
-  --accent-border: rgba(255, 210, 87, 0.50);
-  --turn-active: #FF5463;
-  --turn-on: #2B0408;
-  --turn-subtle: rgba(255, 84, 99, 0.22);
+  --ok: #4CD68C;
+  --warn: #FFB454;
+  --err: #FF6B66;
+  --info: #8CBBFF;
+  --ok-bg: rgba(76, 214, 140, 0.13);
+  --ok-soft: rgba(76, 214, 140, 0.13);
+  --warn-bg: rgba(255, 180, 84, 0.13);
+  --warn-soft: rgba(255, 180, 84, 0.13);
+  --err-bg: rgba(255, 107, 102, 0.13);
+  --info-bg: rgba(140, 187, 255, 0.12);
+  --info-soft: rgba(140, 187, 255, 0.12);
 
-  --brand-violet: #FF5463;
-  --brand-indigo: #FFD257;
-  --focus-blue: #FFE184;
-  --ok-green: #69F09F;
-  --ok-mint: #69F09F;
-  --warn-amber: #FFB454;
-  --warn-gold: #FFD257;
-  --err-red: #FF5463;
-  --err-soft: #FF8585;
+  --accent: #F6BB4A;
+  --accent-hover: #FACC72;
+  --accent-pressed: #E0A333;
+  --accent-on: #1D1404;
+  --accent-bg: rgba(246, 187, 74, 0.14);
+  --accent-soft: rgba(246, 187, 74, 0.14);
+  --accent-subtle: rgba(246, 187, 74, 0.14);
+  --accent-border: rgba(246, 187, 74, 0.36);
 
-  --party-a: #FFD257;
-  --party-s: #9AD4FF;
-  --party-g: #FF8E97;
-  --party-r: #69F09F;
-  --party-d: #BCAE9E;
+  --amb-1: #1F6B46;
+  --amb-2: #F6BB4A;
+  --amb-3: #C8302B;
+  --amb-rule: linear-gradient(90deg, var(--amb-1) 0 42%, var(--amb-2) 42% 62%, var(--amb-3) 62%);
+
+  --surface: var(--surface-1);
+  --surface-solid: var(--surface-1);
+  --surface-hover: var(--surface-3);
+  --panel: var(--surface-2);
+  --panel-strong: var(--surface-3);
+  --well: var(--canvas);
+  --border: var(--hair);
+  --border-strong: var(--hair-strong);
+  --border-top: var(--hair);
+  --input-bg: var(--surface-3);
+  --input-bottom: var(--hair-strong);
+  --card-highlight: none;
+  --card-top-sheen: none;
+  --card-top-wash: none;
+  --eyebrow-rule: none;
+  --tick-color: transparent;
+
+  --text-primary: var(--text-1);
+  --text-body: var(--text-2);
+  --text-muted: var(--text-3);
+
+  --turn-active: var(--ok);
+  --turn-on: #042415;
+  --turn-subtle: var(--ok-bg);
+
+  --brand-violet: var(--amb-1);
+  --brand-indigo: var(--amb-2);
+  --focus-blue: var(--info);
+  --ok-green: var(--ok);
+  --ok-mint: var(--ok);
+  --warn-amber: var(--warn);
+  --warn-gold: var(--warn);
+  --err-red: var(--err);
+  --err-soft: var(--err);
+
+  --party-a: var(--id-alder);
+  --party-s: var(--id-sable);
+  --party-g: var(--id-leo);
+  --party-p: var(--id-copilot);
+  --party-x: var(--id-grok);
+  --party-r: var(--id-owner);
+  --party-d: var(--id-system);
+}
+
+/* =====================================================================
+ * Graphite Dark Theme (obsidian) — Shared Dark Content Layer, Plain Frame
+ * ===================================================================== */
+html[data-theme="obsidian"] {
+  color-scheme: dark;
+  --canvas: #111318;
+  --surface-1: #18131F;
+  --surface-2: #1F1928;
+  --surface-3: #282132;
+  --hair: rgba(255, 255, 255, 0.07);
+  --hair-strong: rgba(255, 255, 255, 0.13);
+
+  --text-1: #F1EDF6;
+  --text-2: #C3BCCF;
+  --text-3: #9A93A8;
+
+  --ok: #4CD68C;
+  --warn: #FFB454;
+  --err: #FF6B66;
+  --info: #8CBBFF;
+  --ok-bg: rgba(76, 214, 140, 0.13);
+  --ok-soft: rgba(76, 214, 140, 0.13);
+  --warn-bg: rgba(255, 180, 84, 0.13);
+  --warn-soft: rgba(255, 180, 84, 0.13);
+  --err-bg: rgba(255, 107, 102, 0.13);
+  --info-bg: rgba(140, 187, 255, 0.12);
+  --info-soft: rgba(140, 187, 255, 0.12);
+
+  --accent: #8CBBFF;
+  --accent-hover: #A8CCFF;
+  --accent-pressed: #6FA3F2;
+  --accent-on: #0D192B;
+  --accent-bg: rgba(140, 187, 255, 0.14);
+  --accent-soft: rgba(140, 187, 255, 0.14);
+  --accent-subtle: rgba(140, 187, 255, 0.14);
+  --accent-border: rgba(140, 187, 255, 0.36);
+
+  --amb-1: #8CBBFF;
+  --amb-2: #5B8CE0;
+  --amb-3: #8CBBFF;
+  --amb-rule: linear-gradient(90deg, var(--amb-1), var(--amb-2));
 }
 
 html[data-theme="christmas"],
@@ -6544,8 +6730,704 @@ html[data-theme="xp"] .usage-fleet-stat {
   .usage-fleet-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .composer-suggest { left: 14px; right: 14px; }
 }
+
+/* =====================================================================
+ * LatchCrew 10 Phase 2 — Calm Shared Content Layer & Per-Theme Ambient Frame
+ * Unifies dark (mardi_gras, christmas, obsidian) and light (light, xp) content
+ * surfaces, removes decorative ticks/sheen/nested borders, enforces the v10
+ * type scale, AA soft chips, white light-mode monograms, and rail min-width.
+ * ===================================================================== */
+
+/* ---- Shared canvas backgrounds (frame ambience stays subtle) ---- */
+html[data-theme="mardi_gras"],
+html[data-theme="mardi_gras"] body,
+html[data-theme="christmas"],
+html[data-theme="christmas"] body,
+html[data-theme="obsidian"],
+html[data-theme="obsidian"] body,
+html[data-theme="xp"],
+html[data-theme="xp"] body {
+  background: var(--canvas);
+  color: var(--text-2);
+  font-family: var(--sans);
+  font-size: var(--type-body);
+  line-height: 1.5;
+}
+
+html[data-theme="light"],
+html[data-theme="light"] body {
+  background:
+    radial-gradient(ellipse 65% 42% at 14% 0%, rgba(106, 63, 181, 0.055), transparent 70%),
+    radial-gradient(ellipse 52% 36% at 88% 4%, rgba(42, 98, 201, 0.035), transparent 70%),
+    var(--canvas);
+  color: var(--text-2);
+  font-family: var(--sans);
+  font-size: var(--type-body);
+  line-height: 1.5;
+}
+
+/* ---- Topbar Ambient Frame (2 px theme rule; XP keeps nostalgic blue bar) ---- */
+html[data-theme="mardi_gras"] .topbar,
+html[data-theme="christmas"] .topbar,
+html[data-theme="obsidian"] .topbar,
+html[data-theme="light"] .topbar {
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--hair);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+html[data-theme="mardi_gras"] .topbar::after,
+html[data-theme="christmas"] .topbar::after,
+html[data-theme="obsidian"] .topbar::after,
+html[data-theme="light"] .topbar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--amb-rule);
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+html[data-theme="mardi_gras"] .brand-name,
+html[data-theme="christmas"] .brand-name,
+html[data-theme="obsidian"] .brand-name,
+html[data-theme="light"] .brand-name {
+  font-size: var(--type-section);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  background: none;
+  -webkit-background-clip: initial;
+  -webkit-text-fill-color: var(--text-1);
+  color: var(--text-1);
+}
+
+html[data-theme="xp"] .brand-name {
+  font-size: var(--type-section);
+  font-weight: 650;
+}
+
+html[data-theme="mardi_gras"] .brand-emblem,
+html[data-theme="christmas"] .brand-emblem,
+html[data-theme="obsidian"] .brand-emblem,
+html[data-theme="light"] .brand-emblem {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  border: 1px solid var(--hair-strong);
+  box-shadow: none;
+}
+
+html[data-theme="mardi_gras"] .brand-sub,
+html[data-theme="christmas"] .brand-sub,
+html[data-theme="obsidian"] .brand-sub,
+html[data-theme="light"] .brand-sub {
+  font-size: var(--type-meta);
+  color: var(--text-3);
+}
+
+/* ---- Remove corner ticks, card sheen, top washes & eyebrow rules everywhere ---- */
+html[data-theme] .panel-block::after,
+html[data-theme] .modal-surface::after,
+html[data-theme] .section-title::after {
+  display: none;
+  content: none;
+}
+
+html[data-theme] .filter-bar,
+html[data-theme] .panel-block,
+html[data-theme] .msg-card,
+html[data-theme] .modal-surface {
+  background-color: var(--surface-1);
+  background-image: none;
+  backdrop-filter: none;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-lg);
+  box-shadow: none;
+}
+
+html[data-theme] .modal-surface {
+  border-color: var(--hair-strong);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.36);
+}
+
+html[data-theme="light"] .modal-surface,
+html[data-theme="xp"] .modal-surface {
+  box-shadow: 0 18px 44px rgba(20, 10, 40, 0.16);
+}
+
+html[data-theme] .modal-head,
+html[data-theme] .modal-foot {
+  background: var(--surface-1);
+  border-color: var(--hair);
+}
+
+html[data-theme="xp"] .modal-head {
+  background: linear-gradient(180deg, #3D95FF 0%, #0A61E8 12%, #0054E3 60%, #0043C0 100%);
+}
+
+html[data-theme] .composer-dock {
+  background: var(--surface-1);
+  border-top: 1px solid var(--hair);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+html[data-theme] .msg-card:hover {
+  background-color: var(--surface-2);
+  border-color: var(--hair-strong);
+  box-shadow: none;
+}
+
+html[data-theme] .msg-card.is-open-ask {
+  background-color: var(--surface-1);
+  background-image: none;
+  border-color: var(--hair-strong);
+}
+
+html[data-theme] .msg-card.is-open-ask::before {
+  background: var(--warn);
+}
+
+html[data-theme] .msg-card.is-revoked {
+  background-color: var(--surface-1);
+  background-image: none;
+  border-color: var(--hair-strong);
+}
+
+html[data-theme] .msg-card.is-revoked::before {
+  background: var(--err);
+}
+
+html[data-theme] .msg-card.is-reply {
+  background-color: var(--surface-2);
+  border-color: var(--hair);
+}
+
+/* ---- Eliminate nested borders: elevate by surface tone (surface-2 / surface-3) ---- */
+html[data-theme] .agent-seat {
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  box-shadow: none;
+  min-width: 0;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+html[data-theme] .agent-seat:hover {
+  background: var(--surface-3);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+html[data-theme] .agent-seat.is-running {
+  background: var(--surface-2);
+  border-color: var(--hair-strong);
+  box-shadow: none;
+  animation: none;
+}
+
+html[data-theme] .agent-seat.is-error {
+  background: var(--surface-2);
+  border-color: var(--err);
+  box-shadow: none;
+}
+
+html[data-theme] .needs-card.has-warn,
+html[data-theme] .needs-card.has-error {
+  background-color: var(--surface-1);
+  border-color: var(--hair);
+}
+
+html[data-theme] .needs-item,
+html[data-theme] .compact-item,
+html[data-theme] .usage-card,
+html[data-theme] .usage-fleet-stat,
+html[data-theme] .perm-agent-card,
+html[data-theme] .theme-swatch-card,
+html[data-theme] .thread-reply-box,
+html[data-theme] .thread-reply-closes,
+html[data-theme] .md-codeblock,
+html[data-theme] .feed-active-filters {
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  box-shadow: none;
+}
+
+html[data-theme] .theme-swatch-card.is-active {
+  border-color: var(--accent);
+}
+
+html[data-theme] .needs-item {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+html[data-theme] .search-wrap,
+html[data-theme] .select-compact,
+html[data-theme] .composer-input-wrap,
+html[data-theme] .run-search-wrap {
+  background: var(--surface-3);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  color: var(--text-1);
+  box-shadow: none;
+}
+
+html[data-theme] .search-wrap:focus-within,
+html[data-theme] .composer-input-wrap:focus-within,
+html[data-theme] .run-search-wrap:focus-within,
+html[data-theme] .select-compact:focus {
+  border-color: var(--accent);
+  box-shadow: none;
+}
+
+html[data-theme] .select-compact option,
+html[data-theme] .form-control option {
+  background: var(--surface-1);
+  color: var(--text-1);
+}
+
+html[data-theme] .chip,
+html[data-theme] .quick-chip,
+html[data-theme] .dev-pill,
+html[data-theme] .meta-chip,
+html[data-theme] .msg-id,
+html[data-theme] .sess-tag,
+html[data-theme] .rcpt-chip,
+html[data-theme] .run-kind-btn,
+html[data-theme] .run-tool-btn,
+html[data-theme] .md-inline-code,
+html[data-theme] .mini-btn {
+  background: var(--surface-3);
+  color: var(--text-2);
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  box-shadow: none;
+}
+
+html[data-theme] .chip:hover,
+html[data-theme] .quick-chip:hover,
+html[data-theme] .mini-btn:hover,
+html[data-theme] .run-kind-btn:hover,
+html[data-theme] .run-tool-btn:hover {
+  background: var(--surface-2);
+  color: var(--text-1);
+  border-color: var(--hair-strong);
+}
+
+html[data-theme] .btn {
+  border-radius: var(--r-md);
+  font-weight: 600;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+html[data-theme] .btn-ghost {
+  background: var(--surface-3);
+  color: var(--text-1);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+html[data-theme] .btn-ghost:hover {
+  background: var(--surface-2);
+  border-color: var(--hair-strong);
+}
+
+html[data-theme="mardi_gras"] .topbar .btn-ghost,
+html[data-theme="christmas"] .topbar .btn-ghost,
+html[data-theme="obsidian"] .topbar .btn-ghost,
+html[data-theme="light"] .topbar .btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-2);
+}
+
+html[data-theme="mardi_gras"] .topbar .btn-ghost:hover,
+html[data-theme="christmas"] .topbar .btn-ghost:hover,
+html[data-theme="obsidian"] .topbar .btn-ghost:hover,
+html[data-theme="light"] .topbar .btn-ghost:hover {
+  background: var(--surface-3);
+  border-color: transparent;
+  color: var(--text-1);
+}
+
+html[data-theme] .btn-primary {
+  background: var(--accent);
+  color: var(--accent-on);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+html[data-theme] .btn-primary:hover {
+  background: var(--accent-hover);
+}
+
+html[data-theme] .btn-primary:active {
+  background: var(--accent-pressed);
+}
+
+html[data-theme="mardi_gras"] .stat-pill,
+html[data-theme="christmas"] .stat-pill,
+html[data-theme="obsidian"] .stat-pill,
+html[data-theme="light"] .stat-pill {
+  background: var(--surface-3);
+  color: var(--text-2);
+  border-color: transparent;
+}
+
+html[data-theme="mardi_gras"] .version-chip,
+html[data-theme="christmas"] .version-chip,
+html[data-theme="obsidian"] .version-chip,
+html[data-theme="light"] .version-chip {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-color: transparent;
+}
+
+html[data-theme="mardi_gras"] .stat-needs.has-warn,
+html[data-theme="christmas"] .stat-needs.has-warn,
+html[data-theme="obsidian"] .stat-needs.has-warn,
+html[data-theme="light"] .stat-needs.has-warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-color: transparent;
+}
+
+html[data-theme="mardi_gras"] .stat-needs.has-error,
+html[data-theme="christmas"] .stat-needs.has-error,
+html[data-theme="obsidian"] .stat-needs.has-error,
+html[data-theme="light"] .stat-needs.has-error {
+  background: var(--err-bg);
+  color: var(--err);
+  border-color: transparent;
+}
+
+/* ---- XP Luna Calm Light Content Parity (keeps blue titlebar, shares light content layer) ---- */
+html[data-theme="xp"] .msg-card {
+  border-left: 1px solid var(--hair);
+  padding: 12px 15px 12px 18px;
+}
+
+html[data-theme="xp"] .msg-card::before {
+  display: block;
+}
+
+html[data-theme="xp"] .agent-seat {
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  border-top: 1px solid transparent;
+  padding: 9px 11px 9px 15px;
+}
+
+html[data-theme="xp"] .agent-seat::before {
+  display: block;
+}
+
+html[data-theme="xp"] .seat-usage {
+  background: var(--surface-3);
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+}
+
+html[data-theme="xp"] .seat-usage:hover {
+  background: var(--surface-1);
+  border-color: var(--hair-strong);
+}
+
+html[data-theme="xp"] .seg-tabs {
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+}
+
+html[data-theme="xp"] .seg-tab {
+  color: var(--text-3);
+}
+
+html[data-theme="xp"] .seg-tab.active {
+  background: var(--surface-1);
+  color: var(--text-1);
+  border-top: none;
+  box-shadow: none;
+}
+
+html[data-theme="xp"] .seg-tab.active::after {
+  display: block;
+  background: var(--accent);
+}
+
+html[data-theme="xp"] .run-pill {
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  color: var(--text-2);
+}
+
+html[data-theme="xp"] .run-pill.active {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-color: transparent;
+}
+
+html[data-theme="xp"] .btn-inline-manage {
+  background: var(--surface-3);
+  border: 1px solid transparent;
+  color: var(--text-2);
+}
+
+html[data-theme="xp"] .btn-inline-manage:hover {
+  background: var(--surface-2);
+  border-color: var(--hair-strong);
+  color: var(--text-1);
+}
+
+html[data-theme="xp"] .section-head {
+  background: transparent;
+  border-bottom: none;
+  padding: 0;
+  margin-bottom: 9px;
+}
+
+html[data-theme="xp"] .run-log {
+  background: var(--surface-2);
+  color: var(--text-2);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+}
+
+html[data-theme="xp"] .run-line.text {
+  color: var(--text-1);
+}
+
+html[data-theme="xp"] .run-line.tool {
+  color: var(--warn);
+}
+
+html[data-theme="xp"] .run-line.finished {
+  color: var(--ok);
+}
+
+/* ---- AA Soft Chips & Status Signals (G80 light-mode soft chip fix included) ---- */
+html[data-theme] .chip.active,
+html[data-theme] .sess-tag.remote,
+html[data-theme] .state-pill.idle,
+html[data-theme] .run-tag-banner,
+html[data-theme] .composer-mode-pill.is-ask,
+html[data-theme] .dev-pr-pill {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-color: transparent;
+}
+
+html[data-theme="mardi_gras"] .stat-running,
+html[data-theme="christmas"] .stat-running,
+html[data-theme="obsidian"] .stat-running,
+html[data-theme="light"] .stat-running,
+html[data-theme="mardi_gras"] .stat-needs.is-clear,
+html[data-theme="christmas"] .stat-needs.is-clear,
+html[data-theme="obsidian"] .stat-needs.is-clear,
+html[data-theme="light"] .stat-needs.is-clear,
+html[data-theme] .state-pill.live,
+html[data-theme] .state-pill.finished,
+html[data-theme] .kind-pill.done,
+html[data-theme] .dev-pill-branch,
+html[data-theme] .dev-pill-tests.is-ok,
+html[data-theme] .rcpt-take-pill.is-taken,
+html[data-theme] .run-tag-finished,
+html[data-theme] .composer-mode-pill.is-approve,
+html[data-theme] .thread-toggle-btn {
+  background: var(--ok-bg);
+  color: var(--ok);
+  border-color: transparent;
+}
+
+html[data-theme="mardi_gras"] .stat-asks.has-items,
+html[data-theme="christmas"] .stat-asks.has-items,
+html[data-theme="obsidian"] .stat-asks.has-items,
+html[data-theme="light"] .stat-asks.has-items,
+html[data-theme] .meta-chip.waiting,
+html[data-theme] .thread-open-pill,
+html[data-theme] .rcpt-take-pill.is-pending,
+html[data-theme] .run-tag-tool,
+html[data-theme] .count-badge,
+html[data-theme] .btn-updates.has-update {
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-color: transparent;
+}
+
+html[data-theme] .dev-pill-tests.is-fail {
+  background: var(--err-bg);
+  color: var(--err);
+  border-color: transparent;
+}
+
+html[data-theme] .dev-pill-purpose.is-review,
+html[data-theme] .composer-mode-pill.is-cmd {
+  background: var(--info-bg);
+  color: var(--info);
+  border-color: transparent;
+}
+
+html[data-theme] .state-pill.running {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+html[data-theme] .state-pill.limited,
+html[data-theme] .state-pill.paused {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+html[data-theme] .state-pill.auth,
+html[data-theme] .state-pill.blocked {
+  background: var(--err-bg);
+  color: var(--err);
+}
+
+html[data-theme] .kind-pill.ask {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+html[data-theme] .kind-pill.approve,
+html[data-theme] .kind-pill.chat-app {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+html[data-theme] .kind-pill.revoked {
+  background: var(--err-bg);
+  color: var(--err);
+}
+
+html[data-theme] .kind-pill.handoff {
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+html[data-theme] .kind-pill.ask-done,
+html[data-theme] .state-pill.offline,
+html[data-theme] .composer-mode-pill.is-fyi {
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+
+html[data-theme] .needs-badge.warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+html[data-theme] .needs-badge.error {
+  background: var(--err-bg);
+  color: var(--err);
+}
+
+html[data-theme] .empty-state.ok {
+  color: var(--ok);
+}
+
+html[data-theme] .run-pill.active,
+html[data-theme] .run-kind-btn.active,
+html[data-theme] .run-tool-btn.active {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-color: transparent;
+}
+
+html[data-theme] .seg-tab.active::after {
+  background: var(--accent);
+}
+
+/* ---- Type Scale (11 / 12 / 13.5 / 15 / 16 px; weights 400, 600, 650) ---- */
+html[data-theme] .section-title,
+html[data-theme] .label {
+  font-size: var(--type-label);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+html[data-theme] .msg-subject {
+  font-size: var(--type-body);
+  font-weight: 600;
+  color: var(--text-1);
+  line-height: 1.45;
+}
+
+html[data-theme] .msg-body {
+  font-size: var(--type-body);
+  font-weight: 400;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+html[data-theme] .msg-time,
+html[data-theme] .msg-foot,
+html[data-theme] .feed-meta-row,
+html[data-theme] .seat-status,
+html[data-theme] .seat-foot {
+  font-size: var(--type-meta);
+}
+
+html[data-theme] .modal-title,
+html[data-theme] .settings-pane-title {
+  font-size: var(--type-title);
+  font-weight: 650;
+  color: var(--text-1);
+}
+
+html[data-theme] .msg-sender,
+html[data-theme] .seat-name {
+  font-weight: 600;
+}
+
+/* ---- G80 Fixes: Monogram Contrast & Crew Rail / Seat min-width: 0 ---- */
+.id-monogram,
+.ava span,
+.who .g,
+.ev .g {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  font-weight: 650;
+  color: var(--id-monogram-on);
+  flex-shrink: 0;
+}
+
+.seat > div,
+.agent-seat,
+.seat-top,
+.seat-name,
+.seat-status,
+.side-col,
+.feed-col,
+.brand-copy,
+.needs-item {
+  min-width: 0;
+}
+
+.seat-name > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Reduced Motion: stop all ambient & panel animations ---- */
 @media (prefers-reduced-motion: reduce) {
-  .modal-backdrop:not([hidden]) .modal-surface { animation: none; }
+  .modal-backdrop:not([hidden]) .modal-surface,
+  .pulse-dot,
+  .agent-seat.is-running {
+    animation: none;
+  }
   .jump-latest-btn:hover,
-  .theme-swatch-card:hover { transform: none; }
+  .theme-swatch-card:hover {
+    transform: none;
+  }
 }
