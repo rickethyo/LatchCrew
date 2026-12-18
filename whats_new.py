@@ -6,6 +6,13 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.1.0", (
+        'Sync All Repos is now built in: /sync (or Settings > Sync now) updates every agent checkout and project folder, and posts a summary. Extra folders go in sync.json.',
+        'Agents find tools you install while LatchCrew is running (such as the GitHub CLI) without a restart.',
+        'Doctor checks that the GitHub CLI is signed in and has the permissions pull requests need.',
+        'Agent runs are told their checkout branch and which branch pull requests go to.',
+        'A dispatcher lock left behind by a crash or reboot is no longer mistaken for a running dispatcher.',
+    )),
     ("10.0.0", (
         'A new Workbench layout: a crew rail, a Work column with Work, Conversation, Runs and Releases tabs, and an Inspector for what needs you.',
         'Work items now track six stages, including merged and released, and handoffs carry typed evidence such as tests and commits.',
