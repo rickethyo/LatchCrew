@@ -156,6 +156,38 @@ class ProjectScopingTests(unittest.TestCase):
         self.assertIn("Project: alpha", text)
         self.assertIn("main, codex/main", text)
 
+    def test_dispatched_signoff_leaves_other_work_and_can_read_the_bus(self):
+        self.activate("alpha")
+        assigned = self.post()
+        backlog = self.post()
+        other_agent = self.post(to="A")
+        run = self.dispatch.run_env("S", self.bus.RUN_ID, "alpha", [assigned])
+        args = type("Args", (), {"who": "S", "as_": "S", "all": True, "peek": False})()
+        with patch.dict(os.environ, run), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.bus.c_inbox(args)
+            self.assertIn(other_agent, out.getvalue())
+            self.assertEqual(set(), self.bus.read_ids("S"))
+            with self.assertRaisesRegex(ValueError, "outside this dispatched run"):
+                self.bus.mark_taken("S", [backlog])
+            self.bus.mark_read("S", [assigned])
+            self.post("S", "R", "fyi", re_=assigned, closes=assigned)
+            self.bus.reserve_session("S")
+            self.bus.set_status("S", "Assigned ask answered", "cli")
+            self.bus.c_bye(args)
+            self.assertIsNone(self.bus.active_session("S"))
+            self.assertNotIn(backlog, self.bus.read_ids("S"))
+        self.assertIn(backlog, {m.id for m in self.dispatch.pending_for("S", self.bus.load())})
+
+    def test_dispatched_run_can_see_owner_reply_to_its_new_ask(self):
+        self.activate("alpha")
+        assigned = self.post()
+        other = self.post()
+        with patch.dict(os.environ, self.dispatch.run_env("S", self.bus.RUN_ID, "alpha", [assigned])):
+            question = self.post("S", "R")
+            reply = self.post("R", "S", "fyi", re_=question, closes=question)
+            self.assertIn(reply, {m.id for m in self.bus.unread("S")})
+            self.assertNotIn(other, {m.id for m in self.bus.unread("S")})
+
 
 if __name__ == "__main__":
     unittest.main()

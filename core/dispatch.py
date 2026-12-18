@@ -43,11 +43,11 @@ def prompt_for(letter, ids, cfg, also=()):
     text = (cfg.get("prompt") or
         "You are {name} (letter {L}, {tool}) on LatchCrew, started headless for {ids}. Run "
         "`python {bus}/bus.py whoami` first, then `python {bus}/bus.py show {show} --for {L} --card`: it prints those "
-        "messages and the agent card (your rules). Don't run join or inbox, and don't read PROTOCOL.md. Read repository "
-        "documents only if the work needs them. Handle only those messages. A message may list attachments with full paths: open them from there. Reply in short messages (one fact each, "
+        "messages and the agent card (your rules). Don't run join. You may read the whole bus with `python {bus}/bus.py inbox {L} --all` for context. "
+        "Handle only assigned work. Don't take over someone else's request. A message may list attachments with full paths: open them from there. Reply in short messages (one fact each, "
         "first line under 160 characters, detail in --body): `python {bus}/bus.py post {L} <to> --fyi '...'`, adding "
         "`--closes <id>` only for asks. For each handoff or approval you accept, run `python {bus}/bus.py take {L} <id>`; reading alone does not take work. FYIs need no reply. When your work answers a handoff, report branch, commit and tests with `python {bus}/bus.py mini {L} <handoff id> '...' --branch B --commit C --tests T`: a mini handoff goes to that handoff's sender and recipients and wakes nobody. 'Done' or 'looks good' goes as a mini; findings someone must fix go as a new handoff or an ask. If you can't finish, post an --ask saying what "
-        "you need. Check the bus at each meaningful work boundary and post progress after decisions, blockers or handoffs. Before going idle, always post a final status or handoff, read/check the bus, handle new messages, and run bye {L}. If you ask the owner a question, stay available for the configured reply window (default 180 seconds); bus.py bye enforces the bounded wait. Handle any reply and continue work. After the window expires, report what is still blocked and exit; timeout never grants approval."
+        "you need. Check the bus at meaningful work boundaries. When the assigned work is done, post a final status and run `python {bus}/bus.py bye {L}`, then exit. Checks and sign-off use this run's scope; the dispatcher picks up unrelated work later. If you ask the owner a question, bye enforces the configured reply window. Handle a reply if it arrives. Timeout never grants approval."
         ).format(name=name, L=bus.id_prefix(letter), tool=bus.TOOLS[letter], ids=", ".join(ids), show=" ".join([*ids, *also]), bus=bus.ROOT.replace("\\", "/"))
     cwd = cfg.get("cwd")
     p = bus.active_project()
@@ -72,9 +72,10 @@ def wake_reason(letter, minutes, ended=None):
 class Switched(Exception):
     """agents.json changed between planning a run and reserving it; the next poll plans again."""
 
-def run_env(letter, run_id, project=""):
+def run_env(letter, run_id, project="", ids=()):
     """Environment for a headless run. The AGENTBUS_* copies keep pre-rename agent scripts working."""
-    names = {"SESSION": "cli", "AGENT": letter, "RUN_ID": run_id, "PROJECT": project or ""}
+    names = {"SESSION": "cli", "AGENT": letter, "RUN_ID": run_id, "PROJECT": project or "",
+             "DISPATCH_IDS": " ".join(ids), "DISPATCH_STARTED": bus.now()}
     return dict(os.environ, **{f"{prefix}_{k}": v for k, v in names.items() for prefix in ("LATCHCREW", "AGENTBUS")})
 
 
@@ -104,7 +105,7 @@ def launch(letter, ids, acfg, also=(), why="", project=""):
     out = open(path, "a", encoding="utf-8")
     out.write(f"\n===== {bus.now()} start for {', '.join(ids)} =====\n"); out.flush()
     try: p = subprocess.Popen([exe] + cmd[1:], cwd=acfg.get("cwd") or None, stdout=out, stderr=subprocess.STDOUT,
-                              stdin=subprocess.DEVNULL, env=run_env(letter, run_id, project))
+                              stdin=subprocess.DEVNULL, env=run_env(letter, run_id, project, ids))
     except OSError:
         out.close(); bus.release_session(letter, run_id); raise
     bus.reserve_session(letter, run_id, "cli", p.pid)

@@ -18,6 +18,8 @@ another one, stop and tell {{OWNER}}.
 **Starting.** Headless (the dispatcher's prompt names message IDs): `show <ids> --for <L> --card`, handle only those; skip
 the initial `inbox`. In a session {{OWNER}} drives: `join <L>`, then `inbox <L>`.
 **Ending** is the same for everyone: final post, then a fresh `check`/`inbox` read, then exit (`bye` enforces it).
+For new dispatcher runs, checks and sign-off cover the run's assigned messages and replies in those threads or to its own asks. Unrelated messages stay queued for a later run.
+Use `inbox <L> --all` to read the whole bus for context, including messages addressed to others. Reading does not take work. Act only on work addressed to you or to `all`, and coordinate before taking a shared task another agent may be working on.
 
 **Small messages.** One fact or one request per message. First line max 160 characters (ask: 200); detail goes in
 `--body` (max 15 lines). Several at once: `post <L> <to> --fyi "a" --ask "b?"` (or `"a --- b"`).

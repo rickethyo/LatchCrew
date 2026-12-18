@@ -657,11 +657,15 @@ def taken_ids(letter):
 
 
 def mark_taken(letter, ids, session_id=None, session_kind=None):
-    by_id = {m.id: m for m in load()}
+    msgs = load()
+    by_id = {m.id: m for m in msgs}
+    scope = dispatch_scope(letter, msgs)
     for mid in ids:
         m = by_id.get(mid)
         if not m or not for_me(m, letter) or m.kind not in ("handoff", "approve", "ask"):
             raise ValueError(f"{mid} is not an actionable message addressed to {NAMES[letter]}")
+        if scope is not None and mid not in scope:
+            raise ValueError(f"{mid} is outside this dispatched run. Leave it for a later run.")
     _receipt_store().append("taken", [{"id": mid, "letter": letter, "session_id": session_id or RUN_ID,
         "session_kind": session_kind or session(), "time": now(), "how": "take"} for mid in dict.fromkeys(ids)])
 
@@ -673,9 +677,22 @@ def c_take(a):
     touch(x); working(x); print("taken: " + " ".join(a.ids))
 
 
+def dispatch_scope(letter, msgs):
+    """Assigned headless messages and this run's ask threads. Interactive sessions see the full inbox."""
+    assigned = set(ids_in(env("DISPATCH_IDS")))
+    started = env("DISPATCH_STARTED")
+    if not assigned or not started or session() != "cli" or env("AGENT") != letter:
+        return None
+    roots = assigned | {m.id for m in msgs if m.kind == "ask" and m.frm == NAMES[letter]
+                        and m.t >= parse_t(started) and in_project(m, env("PROJECT"))}
+    return roots | {m.id for m in msgs if roots.intersection([*m.re, *m.closes])}
+
+
 def unread(letter, msgs=None):
+    msgs = msgs if msgs is not None else load()
     seen = read_ids(letter)
-    return [m for m in (msgs if msgs is not None else load()) if for_me(m, letter) and m.id not in seen]
+    scope = dispatch_scope(letter, msgs)
+    return [m for m in msgs if for_me(m, letter) and m.id not in seen and (scope is None or m.id in scope)]
 def blocking_unread(letter, msgs):
     """What a post reports as unread: in a headless run only asks, handoffs, approvals and the owner's messages."""
     pending = unread(letter, msgs)
@@ -930,14 +947,21 @@ def c_join(a):
 
 def c_inbox(a):
     x = identify(L(a.who), a.as_); touch(x); msgs = load(); new = unread(x, msgs)
+    if getattr(a, "all", False):
+        for m in msgs:
+            print(m.text.rstrip() + "\n")
+        if not msgs: print("bus empty")
+        return  # Reading the wider bus for context never takes work or changes receipts.
     for m in new: print(m.text.rstrip() + "\n")
     if not new: print("inbox empty")
     if not a.peek: mark_read(x, [m.id for m in new], how="inbox")
-    mine = [m.id for m in open_asks(msgs) if x in m.waiting]
+    scope = dispatch_scope(x, msgs)
+    asks = [m for m in open_asks(msgs) if scope is None or m.id in scope]
+    mine = [m.id for m in asks if x in m.waiting]
     if mine: print("Open asks addressed to you: " + ", ".join(mine))
-    own = [m.id for m in open_asks(msgs) if m.frm == NAMES[x]]
+    own = [m.id for m in asks if m.frm == NAMES[x]]
     if own: print("Your own open asks (don't end your turn on these: bus.py wait --until <id>): " + ", ".join(own))
-    for t in all_tasks(msgs):
+    for t in all_tasks(msgs) if scope is None else ():
         if x in t.who and x not in t.done: print(f"Checklist {t.slug} still needs your done mark.")
 
 def check_line(x, msgs=None):
@@ -947,10 +971,12 @@ def check_line(x, msgs=None):
         parts.append(f"{len(new)} new: " + ", ".join(f"{m.id} {m.kind} from {m.frm}" for m in new[:6]) +
                      (" …" if len(new) > 6 else "") + f" (bus.py inbox {x})")
     newids = {m.id for m in new}
-    todo = [m.id for m in open_asks(msgs) if x in m.waiting and m.id not in newids]
+    scope = dispatch_scope(x, msgs)
+    asks = [m for m in open_asks(msgs) if scope is None or m.id in scope]
+    todo = [m.id for m in asks if x in m.waiting and m.id not in newids]
     if todo: parts.append("still to answer: " + ", ".join(todo))
-    own = [m.id for m in open_asks(msgs) if m.frm == NAMES[x]]
-    lists = [t.slug for t in all_tasks(msgs, include_done=False) if x in t.who]
+    own = [m.id for m in asks if m.frm == NAMES[x]]
+    lists = [t.slug for t in all_tasks(msgs, include_done=False) if x in t.who] if scope is None else []
     if own or lists:
         parts.append("waiting on: " + ", ".join(own + lists) + " (don't end your turn: bus.py wait --until <id>)")
     return "; ".join(parts)
@@ -1044,7 +1070,9 @@ def wait_for_owner_before_idle(letter):
     maximum = owner_reply_wait_seconds()
     while True:
         msgs = load()
-        asks = [m for m in open_asks(msgs) if m.frm == NAMES[letter] and "R" in m.waiting]
+        scope = dispatch_scope(letter, msgs)
+        asks = [m for m in open_asks(msgs) if m.frm == NAMES[letter] and "R" in m.waiting
+                and (scope is None or m.id in scope)]
         pending = [m for m in asks if not any(n.frm == OWNER and m.id in n.re for n in msgs)]
         remaining = max((maximum - (datetime.now(timezone.utc) - m.t).total_seconds() for m in pending), default=0)
         if remaining <= 0: return
@@ -1773,6 +1801,7 @@ def main():
     q = sp("install-check", c_install_check); q.add_argument("who", nargs="?"); q.add_argument("--approved-by", required=True); q.add_argument("--target", required=True)
     sp("doctor", c_doctor, ident=False)
     q = sp("inbox", c_inbox, "who"); q.add_argument("--peek", action="store_true")
+    q.add_argument("--all", action="store_true", help="read the whole bus for context, without changing receipts")
     q = sp("wait", c_wait); q.add_argument("who", nargs="?")
     q.add_argument("--until", help="an ask id or checklist: return when it closes")
     q.add_argument("--timeout", type=float, default=9, help="minutes (default 9, under the 10-min tool limit)")
