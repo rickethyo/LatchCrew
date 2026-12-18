@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +33,15 @@ class LifecycleTests(unittest.TestCase):
             else:
                 try: os.kill(self.pid, 15)
                 except ProcessLookupError: pass
-        self.tmp.cleanup()
+        # taskkill returns before Windows closes the killed dispatcher's handle on its log, so retry briefly.
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                self.tmp.cleanup()
+                return
+            except PermissionError:
+                if time.monotonic() > deadline: raise
+                time.sleep(0.2)
 
     def test_readonly_never_mutates_or_starts(self):
         before = {str(p): p.read_bytes() for p in self.bus.rglob("*") if p.is_file()}
