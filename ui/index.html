@@ -104,6 +104,7 @@
           <div class="work-col-heading">
             <h2 class="work-col-title" id="work-col-title">Work</h2>
             <span class="work-col-meta" id="work-col-meta"></span>
+            <button type="button" class="stat-pill stat-claims stat-btn" id="stat-claims" title="Active file claims across the crew — click to inspect">0 Claims</button>
             <button type="button" class="stat-pill stat-asks stat-btn" id="stat-asks" title="Click to toggle Open Asks filter">0 Open Asks</button>
             <button type="button" class="stat-pill stat-needs stat-btn" id="stat-needs" title="Click to jump to top Needs You item">All Clear</button>
           </div>
@@ -115,9 +116,15 @@
           </div>
         </div>
 
-        <!-- Tab: Work (Home view: Work items with 6-step stage tracks, state chips, overlap signals) -->
-        <div class="work-pane work-pane-items" id="work-pane-work" data-work-pane="work" role="tabpanel">
+        <!-- Tab: Work (Mission Control: Active Claims, Branch Flow Graph, Coordination Matrices, and Work List) -->
+        <div class="work-pane work-pane-items" id="work-pane-work" data-work-pane="work" data-work-view="overview" role="tabpanel">
           <div class="work-toolbar" id="work-toolbar">
+            <div class="work-view-switcher" id="work-view-switcher" role="tablist" aria-label="Work layout view">
+              <button type="button" class="work-view-btn active" role="tab" data-work-view-btn="overview" aria-selected="true" title="Graphical overview, branch flow, matrices, and work list">Overview</button>
+              <button type="button" class="work-view-btn" role="tab" data-work-view-btn="graph" aria-selected="false" title="Expanded Git branch &amp; handoff flow graph">Branches</button>
+              <button type="button" class="work-view-btn" role="tab" data-work-view-btn="matrix" aria-selected="false" title="Who needs to do what, stage pipeline, and claims ownership matrices">Matrix</button>
+              <button type="button" class="work-view-btn" role="tab" data-work-view-btn="list" aria-selected="false" title="Compact work item list with 6-step stage tracks">List</button>
+            </div>
             <div class="search-wrap work-search-wrap">
               <span class="search-icon" aria-hidden="true">⌕</span>
               <input type="text" id="work-search-input" aria-label="Filter work items" placeholder="Filter work by title, PR, or branch…" autocomplete="off" />
@@ -138,14 +145,89 @@
           </div>
 
           <div class="work-list-stage" id="work-list-stage">
-            <div class="work-list" id="work-list" role="listbox" aria-label="Work items" tabindex="0"></div>
-            <div class="work-shipped-fold" id="work-shipped-fold" hidden>
-              <div class="work-shipped-fold-bar">
-                <button type="button" class="btn btn-ghost btn-xs" id="btn-work-show-shipped" aria-expanded="false"></button>
-                <button type="button" class="btn btn-ghost btn-xs" data-goto-work-tab="releases">View Releases →</button>
+            <!-- At-a-glance Active Claims Strip (R146) -->
+            <section class="work-claims-bar" id="work-claims-bar" aria-label="Active file claims">
+              <div class="work-claims-bar-head">
+                <div class="work-claims-bar-title">
+                  <span class="work-card-eyebrow">⚑ Active Claims</span>
+                  <span class="work-claims-count" id="work-claims-count">0 active</span>
+                  <span class="work-claims-alert" id="work-claims-alert" hidden></span>
+                </div>
+                <div class="work-claims-bar-actions">
+                  <button type="button" class="mini-btn" id="btn-work-claims-triage" title="Open Lists &amp; Claims in Triage panel">Lists &amp; Claims →</button>
+                </div>
               </div>
-              <div class="work-list work-list-folded" id="work-shipped-list" hidden></div>
+              <div class="work-claims-cards" id="work-claims-cards"></div>
+            </section>
+
+            <!-- Graphical Command Grid: Branch & Flow Graph + Who Needs to Do What Matrix -->
+            <div class="work-overview-grid" id="work-overview-grid">
+              <section class="work-panel-card work-branch-card" id="work-branch-card" aria-label="Branch and work flow graph">
+                <div class="work-panel-head">
+                  <div class="work-panel-title-wrap">
+                    <span class="work-card-eyebrow">Branch &amp; Work Flow</span>
+                    <span class="work-panel-meta" id="work-branch-meta"></span>
+                  </div>
+                  <div class="work-branch-legend" id="work-branch-legend" aria-hidden="true">
+                    <span class="legend-item"><i class="legend-dot is-main"></i>main</span>
+                    <span class="legend-item"><i class="legend-dot is-run"></i>running</span>
+                    <span class="legend-item"><i class="legend-dot is-wait"></i>needs you</span>
+                    <span class="legend-item"><i class="legend-dot is-blk"></i>blocked</span>
+                    <span class="legend-item"><i class="legend-dot is-ok"></i>merged</span>
+                  </div>
+                </div>
+                <div class="work-branch-graph" id="work-branch-graph"></div>
+              </section>
+
+              <section class="work-panel-card work-action-card" id="work-action-matrix-card" aria-label="Who needs to do what matrix">
+                <div class="work-panel-head">
+                  <div class="work-panel-title-wrap">
+                    <span class="work-card-eyebrow">Who Needs to Do What</span>
+                    <span class="work-panel-meta" id="work-action-meta"></span>
+                  </div>
+                </div>
+                <div class="work-action-matrix" id="work-action-matrix"></div>
+              </section>
             </div>
+
+            <!-- Pipeline Funnel + Crew × Stage Matrix -->
+            <section class="work-panel-card work-stage-card" id="work-stage-matrix-card" aria-label="Crew and stage pipeline matrix">
+              <div class="work-panel-head">
+                <div class="work-panel-title-wrap">
+                  <span class="work-card-eyebrow">Pipeline Matrix</span>
+                  <span class="work-panel-meta" id="work-stage-meta"></span>
+                </div>
+                <div class="work-stage-ribbon" id="work-stage-ribbon" role="group" aria-label="Stage counts"></div>
+              </div>
+              <div class="work-stage-matrix" id="work-stage-matrix"></div>
+            </section>
+
+            <!-- Expanded Claims Ownership Matrix (shown in Matrix view) -->
+            <section class="work-panel-card work-claims-matrix-card" id="work-claims-matrix-card" aria-label="Active claims ownership matrix">
+              <div class="work-panel-head">
+                <div class="work-panel-title-wrap">
+                  <span class="work-card-eyebrow">Claims &amp; Path Ownership Matrix</span>
+                  <span class="work-panel-meta" id="work-claims-matrix-meta"></span>
+                </div>
+              </div>
+              <div class="work-claims-matrix" id="work-claims-matrix"></div>
+            </section>
+
+            <!-- Interactive Work Items List (always rendered for search & J/K nav) -->
+            <section class="work-list-section" id="work-list-section" aria-label="Work items list">
+              <div class="work-list-section-head" id="work-list-section-head">
+                <span class="work-card-eyebrow">Work Items</span>
+                <span class="work-panel-meta" id="work-list-meta"></span>
+              </div>
+              <div class="work-list" id="work-list" role="listbox" aria-label="Work items" tabindex="0"></div>
+              <div class="work-shipped-fold" id="work-shipped-fold" hidden>
+                <div class="work-shipped-fold-bar">
+                  <button type="button" class="btn btn-ghost btn-xs" id="btn-work-show-shipped" aria-expanded="false"></button>
+                  <button type="button" class="btn btn-ghost btn-xs" data-goto-work-tab="releases">View Releases →</button>
+                </div>
+                <div class="work-list work-list-folded" id="work-shipped-list" hidden></div>
+              </div>
+            </section>
           </div>
         </div>
 
@@ -261,13 +343,13 @@
             <button type="button" class="btn btn-ghost attach-btn" id="btn-attach" title="Attach images, audio, video or documents (up to 5, 10 MB each)" aria-label="Attach files">📎</button>
             <div class="composer-input-wrap">
               <span class="composer-mode-pill is-ask" id="composer-mode-pill" title="Message routing preview">ASK · All</span>
-              <input
-                type="text"
+              <textarea
                 id="cmd-input"
+                rows="1"
                 aria-label="Send command or message to LatchCrew"
                 placeholder="Message all · @agent ask · !fyi @agent note · /approve @agent merge PR 42 · /t 6 agent"
                 autocomplete="off"
-              />
+              ></textarea>
             </div>
             <button type="submit" class="btn btn-primary" id="btn-send">Send ↵</button>
           </form>
@@ -351,7 +433,7 @@
               </div>
               <div class="insp-broadcast-warn" id="insp-broadcast-warn" role="alert" hidden></div>
               <form class="insp-composer-form" id="insp-composer-form">
-                <input type="text" id="insp-composer-input" class="insp-composer-input" aria-label="Reply in selected work item" placeholder="Reply in this work item…" autocomplete="off" />
+                <textarea id="insp-composer-input" rows="1" class="insp-composer-input" aria-label="Reply in selected work item" placeholder="Reply in this work item…" autocomplete="off"></textarea>
                 <button type="submit" class="btn btn-primary btn-xs" id="btn-insp-send">Send <kbd class="kbd-inline">Ctrl↵</kbd></button>
               </form>
             </div>

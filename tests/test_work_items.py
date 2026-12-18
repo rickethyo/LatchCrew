@@ -136,5 +136,41 @@ class WorkItemTests(unittest.TestCase):
         self.assertEqual(agents["A"]["branchStatus"]["ahead"], 2)
         self.assertIsNone(agents["R"]["branchStatus"])
 
+    def test_work_item_waiting_on_participants_review_pending_and_handoffs(self):
+        h = self.post("R", "Ann", "ask", "Implement graphical Work overview")
+        item = self.items()[h]
+        self.assertEqual(item["waitingOn"], ["A"])
+        self.assertEqual(item["participants"], ["R", "A"])
+        self.assertEqual(item["reviewPending"], [])
+        self.assertEqual(item["handoffs"], [])
+
+        # Ann hands off PR for review to Ben
+        r = self.post("A", "Ben", "handoff", "Please review PR #18", re_=h, extra={"purpose": "review", "pr": "18"})
+        item = self.items()[h]
+        self.assertEqual(item["stage"], "review")
+        self.assertEqual(item["reviewPending"], ["S"])
+        self.assertEqual(item["reviewedBy"], [])
+        self.assertEqual(item["participants"], ["R", "A", "S"])
+        self.assertEqual(len(item["handoffs"]), 1)
+        self.assertEqual((item["handoffs"][0]["id"], item["handoffs"][0]["from"], item["handoffs"][0]["to"], item["handoffs"][0]["purpose"]),
+                         (r, "A", ["S"], "review"))
+
+        # Ben posts a review reply -> reviewedBy includes S and reviewPending clears
+        self.post("S", "Ann", "fyi", "Reviewed PR #18, looks solid", re_=r, force=True)
+        item = self.items()[h]
+        self.assertEqual(item["reviewedBy"], ["S"])
+        self.assertEqual(item["reviewPending"], [])
+        self.assertEqual(item["participants"], ["R", "A", "S"])
+
+    def test_snapshot_claims_include_owner_letter_and_since(self):
+        self.handoff_cli("claim", "A", "work-ui", "--repo", "SampleRepo", "ui/app.js", "ui/style.css")
+        claims = self.bridge.get_snapshot()["claims"]
+        self.assertEqual(len(claims), 1)
+        self.assertEqual(claims[0]["slug"], "work-ui")
+        self.assertEqual(claims[0]["repo"], "SampleRepo")
+        self.assertEqual(claims[0]["ownerLetter"], "A")
+        self.assertTrue(bool(claims[0]["since"]))
+        self.assertEqual(claims[0]["paths"], ["ui/app.js", "ui/style.css"])
+
 
 if __name__ == "__main__": unittest.main(verbosity=2)
