@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from app_version import VERSION
 from core import updater as release_updater
+from core.work_stages import StageCache
 
 import agent_permissions
 import agent_setup
@@ -86,6 +87,7 @@ class BusBridge:
         self._agy_text: dict[tuple, str] = {}
         self._st = types.SimpleNamespace(topic=None, mute=set(), full=False)
         self._usage = agent_usage.UsageTracker()
+        self._work_stages = StageCache()
         self._prev_running: dict[str, bool] = {}
 
         # Import live bus modules from bus_dir
@@ -217,7 +219,7 @@ class BusBridge:
                     in_body = True
                     continue
                 # Skip structured header lines already shown as badges
-                if re.match(r"^(closes|approved-by|action|target|expires|session|job|source|relayed-by|scope|quote|where|branch|commit|tests|purpose|project):", stripped, re.I):
+                if re.match(r"^(closes|approved-by|action|target|expires|session|job|source|relayed-by|scope|quote|where|branch|commit|tests|purpose|project|pr|evidence):", stripped, re.I):
                     continue
             if stripped.startswith(("session: ", "job: ")):
                 continue
@@ -704,7 +706,9 @@ class BusBridge:
             agents = self._serialize_agents(msgs, now, running, shown)
             needs = self._serialize_needs(msgs)
             workitems = work_items.build_work_items(
-                msgs, self._bus.links, open_asks, running, self._letter_of, iso=self._iso)
+                msgs, self._bus.links, open_asks, running, self._letter_of, iso=self._iso,
+                projects=self._bus.known_projects() if hasattr(self._bus, "known_projects") else (),
+                stage_cache=self._work_stages)
 
             other_asks = []
             for m in open_asks:

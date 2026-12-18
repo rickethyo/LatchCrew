@@ -13,7 +13,8 @@ import shutil
 import sys
 import uuid
 
-CORE_FILES = ("updater.py", "party_names.py", "receipt_store.py", "bus.py", "dispatch.py", "doctor.py", "align.py", "limits.py", "tasks.json",
+CORE_FILES = ("updater.py", "party_names.py", "receipt_store.py", "work_evidence.py", "bus.py", "dispatch.py",
+              "doctor.py", "align.py", "limits.py", "tasks.json",
               "PROTOCOL.md", "AGENT-RULES-SNIPPET.md", "busui.py", "busui_actions.py", "busui_theme.py", "busui.tcss", "bus_actions.py")
 
 

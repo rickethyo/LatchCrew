@@ -36,7 +36,8 @@ ACTIONS = ("install", "merge", "push")
 CHATS = ("Codex chat", "Claude Code", "Antigravity", "Claude project")
 CARD_END = "<!-- end of agent card -->"
 FIELDS = ("project", "attachments", "closes", "approved-by", "action", "branch", "commit", "tests", "task", "job",
-          "source", "relayed-by", "scope", "quote", "where", "revokes", "session", "target", "expires", "purpose")
+          "source", "relayed-by", "scope", "quote", "where", "revokes", "session", "target", "expires", "purpose",
+          "pr", "evidence")
 SYNC = os.path.join(ROOT, "sync.cmd")   # Sync All Repos, then align
 CFG = os.path.join(ROOT, "agents.json")
 TASKS_JSON = os.path.join(ROOT, "tasks.json")
@@ -792,8 +793,6 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
         targets = [t.strip() for t in to.split(",") if t.strip()]
         if len(targets) != 1 or targets[0].lower() == "all" or L(targets[0]) not in AGENTS:
             sys.exit(f"an approval names exactly one agent: /approve @{NAMES['S'].lower()} install build 12 on my phone")
-    if attach is None: attach, _pending.paths = getattr(_pending, "paths", []), []
-    staged = stage_attachments(attach) if attach else None
     extra = {k: v for k, v in (extra or {}).items() if k != "project" or v}
     if not extra.get("project"):
         # Scope the message: an explicit --project (set by the caller) wins; else the poster's pinned run, else the
@@ -802,6 +801,12 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
         pinned = env("PROJECT") if agent else ""
         current = active_project()
         extra = {"project": pinned or (project_of(parent) if parent else "") or (current or {}).get("id", ""), **extra}
+    if isinstance(extra.get("evidence"), dict):
+        if not extra.get("project"):
+            sys.exit("--evidence needs a project scope")
+        extra["evidence"] = json.dumps({**extra["evidence"], "project": extra["project"]}, separators=(",", ":"))
+    if attach is None: attach, _pending.paths = getattr(_pending, "paths", []), []
+    staged = stage_attachments(attach) if attach else None
     if staged: extra["attachments"] = ", ".join(staged[0])
     if any("\n" in str(v) or "\r" in str(v) for v in extra.values() if v):
         sys.exit("metadata values must be single-line")
@@ -1225,15 +1230,30 @@ def handoff_to_all_warning(to, purpose):
         return ("warning: a work handoff to all wakes every agent, and one agent taking it doesn't clear it for the "
                 "others. Name the agents, or mark a review with --review.")
 
+def handoff_fields(a):
+    fields = {"branch": a.branch, "commit": a.commit, "tests": a.tests, "pr": getattr(a, "pr", None)}
+    evidence = getattr(a, "evidence", None)
+    run = getattr(a, "evidence_run", None)
+    installer = getattr(a, "installer_sha256", None)
+    if evidence:
+        import work_evidence
+        try:
+            fields["evidence"] = work_evidence.checks_from_args(evidence, a.commit, run, installer)
+        except ValueError as e:
+            sys.exit(str(e))
+    elif run or installer:
+        sys.exit("--evidence-run and --installer-sha256 require --evidence")
+    return fields
+
 def c_handoff(a):
     x = identify(L(a.sender), a.as_)
     purpose = "review" if getattr(a, "review", False) else "work"
     warn = handoff_to_all_warning(a.to, purpose)
     if warn: print(warn, file=sys.stderr)
+    fields = handoff_fields(a)
     warn_coverage(x, a.commit, a.branch)
     post(x, a.to, "handoff", a.summary, a.topic, a.re, None, body_of(a),
-         {"branch": a.branch, "commit": a.commit, "tests": a.tests, "purpose": purpose,
-          "project": resolve_project(a.project)}, a.force, attach=getattr(a, "attach", None) or [])
+         {**fields, "purpose": purpose, "project": resolve_project(a.project)}, a.force, attach=getattr(a, "attach", None) or [])
     report_unread(x)
 
 def c_mini(a):
@@ -1241,9 +1261,11 @@ def c_mini(a):
     sender, clears that handoff for the poster only, and the dispatcher never wakes anyone for it."""
     x = identify(L(a.sender), a.as_)
     h = mini_problem(x, a.handoff, load())
+    fields = handoff_fields(a)
+    fields["project"] = project_of(h)
     warn_coverage(x, a.commit, a.branch)
     post(x, mini_recipients(x, h), "mini", a.summary, a.topic if a.topic != "-" else h.topic, h.id, None, body_of(a),
-         {"branch": a.branch, "commit": a.commit, "tests": a.tests}, a.force, attach=getattr(a, "attach", None) or [])
+         fields, a.force, attach=getattr(a, "attach", None) or [])
     report_unread(x)
 
 def c_limit(a):
@@ -1878,6 +1900,13 @@ def main():
     for k in ("branch", "commit", "tests", "body", "body-file"): q.add_argument(f"--{k}")
     q.add_argument("--topic", default="-"); q.add_argument("--force", action="store_true")
     q.add_argument("--attach", action="append", metavar="FILE", help=attach_help)
+    for command in ("handoff", "mini"):
+        sub = s.choices[command]
+        sub.add_argument("--pr", type=positive_int, metavar="NUMBER", help="explicit pull request for the cited commit")
+        sub.add_argument("--evidence", action="append", metavar="KEY=STATUS",
+                         help="repeatable result for the full tested --commit")
+        sub.add_argument("--evidence-run", metavar="CHECK", help="CI check or run identity")
+        sub.add_argument("--installer-sha256", metavar="DIGEST", help="SHA-256 of the installer tested")
     q = sp("limit", c_limit, "who"); q.add_argument("--by", help="who is marking it (default: the owner)")
     q.add_argument("--minutes", type=float, default=60); q.add_argument("--reason")
     q = sp("stats", c_stats, ident=False); q.add_argument("--since", help="YYYY-MM-DD (UTC)"); q.add_argument("--topic")

@@ -1,15 +1,12 @@
-"""Work items for the Workbench: derived from bus threads on every snapshot, never stored.
-
-Pure functions over loaded messages, so they are cheap (no git, no network) and fixture-testable.
-Merged and Released are always "unknown" here: they need the core resolver (PR state and commit ancestry).
-"""
+"""Derive Workbench items from bus threads and cached verification results."""
 from __future__ import annotations
 
 import re
+from core import work_evidence, work_stages
 
 STAGES = ("asked", "working", "pr", "review", "merged", "released")
 _RANK = {s: n for n, s in enumerate(STAGES)}
-_PR_NOTE = re.compile(r"^(?:FYI:\s*)?PR #(\d+)\s+(ready|failed|merged)\b", re.I)
+_PR_NOTE = re.compile(r"^(?:FYI:\s*)?PR #([1-9]\d{0,9})\s+(ready|failed|merged|open|closed)(?::.*)?$", re.I)
 _PREFIX = re.compile(r"^(ASK|FYI|APPROVE|MINI\s+HANDOFF|HANDOFF|DONE):\s*", re.I)
 _ALIGN = re.compile(r"^(AHEAD|LEVEL|UPDATED):\s*(\S+)\s")
 _AHEAD = re.compile(r"\bis (\d+) ahead, (\d+) behind\b")
@@ -51,13 +48,32 @@ def _is_work(group, letter):
         (group[0].kind == "ask" and letter(group[0].frm) != "D")
 
 
-def build_work_items(msgs, links, open_asks, running, letter, iso=lambda s: s, owner="R"):
+def _revision(group):
+    """A review report cannot replace the revision it was asked to review."""
+    work = {m.id: n for n, m in enumerate(group)
+            if m.kind == "handoff" and m.fields.get("purpose", "work") == "work"}
+    anchor = -1
+    revision = group[0]
+    for n, message in enumerate(group):
+        if not message.fields.get("commit"):
+            continue
+        if message.kind != "mini":
+            anchor, revision = n, message
+        elif any(mid in work and work[mid] >= anchor for mid in message.re):
+            revision = message
+    return revision
+
+
+def build_work_items(msgs, links, open_asks, running, letter, iso=lambda s: s, owner="R",
+                     projects=(), stage_cache=None):
     """workItems[] for the snapshot: one per thread that carries work (a handoff, mini or approval, or a person's ask).
 
     letter maps a message's sender or recipient name to its letter ("D" for the dispatcher, "" if unknown)."""
     open_ids = {m.id for m in open_asks}
     _, groups = thread_groups(msgs, links)
     items = []
+    subjects = {}
+    by_project = {p["id"]: p for p in projects}
     for root, group in groups.items():
         if not _is_work(group, letter):
             continue
@@ -67,13 +83,27 @@ def build_work_items(msgs, links, open_asks, running, letter, iso=lambda s: s, o
         work = [m for m in group if m.kind == "handoff" and m.fields.get("purpose", "work") != "review"]
         reviews = [m for m in group if m.kind == "handoff" and m.fields.get("purpose") == "review"]
         minis = [m for m in group if m.kind == "mini"]
-        notes = [(m, _PR_NOTE.match(m.first.strip())) for m in group if m.kind == "fyi"]
-        notes = [(m, hit) for m, hit in notes if hit]
+        revision = _revision(group)
+        project = revision.fields.get("project", "")
+        commit = revision.fields.get("commit", "")
+        pr_number, pr_reported = None, ""
+        for m in group:
+            if m.fields.get("project", "") != project:
+                continue
+            note = _PR_NOTE.fullmatch(m.first.strip()) if m.kind == "fyi" else None
+            cites_current = m.kind == "mini" and m.fields.get("commit") == commit
+            explicit = m.fields.get("pr", "") if m.kind == "handoff" or cites_current else ""
+            if note:
+                pr_number, pr_reported = int(note[1]), note[2].lower()
+            elif re.fullmatch(r"[1-9]\d{0,9}", explicit):
+                number = int(explicit)
+                if number != pr_number:
+                    pr_number, pr_reported = number, ""
 
         stage = "asked"
         if work or minis:
             stage = "working"
-        if notes:
+        if pr_number:
             stage = "pr"
         if reviews:
             stage = "review"
@@ -84,14 +114,8 @@ def build_work_items(msgs, links, open_asks, running, letter, iso=lambda s: s, o
             owner_letters = [letter(rootm.frm)]
         owner_letter = owner_letters[0] if owner_letters else ""
 
-        pr_number, pr_reported = None, ""
-        if notes:
-            last_note, hit = notes[-1]
-            pr_number, pr_reported = int(hit.group(1)), hit.group(2).lower()
-        branch = commit = ""
-        for m in group:
-            branch = m.fields.get("branch") or branch
-            commit = m.fields.get("commit") or commit
+        branch = revision.fields.get("branch") or next((m.fields["branch"] for m in reversed(group)
+                    if m.fields.get("branch") and m.fields.get("project", "") == project), "")
 
         waiting_on_owner = any(m.id in open_ids and owner in m.waiting for m in group)
         waiting_other = any(m.id in open_ids and owner not in m.waiting for m in group)
@@ -117,14 +141,29 @@ def build_work_items(msgs, links, open_asks, running, letter, iso=lambda s: s, o
             "prReported": pr_reported,
             "branch": branch,
             "commit": commit,
-            "merged": "unknown",
-            "released": "unknown",
+            "project": project,
             "messageIds": [m.id for m in group],
             "openAsks": [m.id for m in group if m.id in open_ids],
             "startedAt": iso(rootm.when),
             "updatedAt": iso(group[-1].when),
         })
     items.sort(key=lambda it: it["updatedAt"], reverse=True)
+    if stage_cache:
+        for item in items:
+            subject = work_stages.Subject.from_item(item, by_project.get(item["project"]))
+            if subject:
+                subjects[item["id"]] = subject
+    results = stage_cache.read(subjects.values()) if subjects else {}
+    for item in items:
+        resolved = results.get(subjects.get(item["id"])) or work_stages.unknown()
+        item["stageVerification"] = resolved
+        item["merged"], item["released"] = resolved["merged"], resolved["released"]
+        if item["released"] == "verified":
+            item["stage"] = "released"
+        elif item["merged"] == "verified":
+            item["stage"] = "merged"
+        item["evidence"] = work_evidence.roll_up(
+            groups[item["id"]], item["project"], resolved.get("prHeadSha") or resolved.get("commit", item["commit"]))
     return items
 
 
