@@ -1675,3 +1675,64 @@ html[data-theme="christmas"] .chk-dot.warn {
     justify-content: flex-end;
   }
 }
+
+/* ---- Setup helper drawer (setup-assistant.js) ---- */
+.assist-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(440px, 92vw);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--panel-strong);
+  border-left: 1px solid var(--border-strong);
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.35);
+  color: var(--text-body);
+}
+.assist-drawer[hidden] { display: none; }
+.assist-head { display: flex; align-items: center; justify-content: space-between; }
+.assist-safety { display: flex; gap: 8px; align-items: flex-start; }
+.assist-safety .token-pill { flex: 0 0 auto; }
+.assist-shared summary { cursor: pointer; color: var(--text-muted); font-size: 12px; }
+.assist-log {
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.assist-empty, .assist-wait { color: var(--text-muted); font-size: 13px; }
+.assist-q { font-weight: 600; color: var(--text-primary); margin-bottom: 4px; white-space: pre-wrap; }
+.assist-a { font-size: 13px; line-height: 1.45; }
+.assist-error { color: #F87171; }
+.assist-code { position: relative; margin: 6px 0; }
+.assist-code pre, .assist-raw {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.28);
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+}
+.assist-code .assist-copy { position: absolute; top: 4px; right: 4px; }
+.assist-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.assist-ask { display: flex; flex-direction: column; gap: 6px; }
+.assist-buttons { display: flex; justify-content: flex-end; gap: 6px; }
+html[data-theme="light"] .assist-code pre,
+html[data-theme="light"] .assist-raw,
+html[data-theme="xp"] .assist-code pre,
+html[data-theme="xp"] .assist-raw { background: rgba(0, 0, 0, 0.06); }
+.assist-drawer [hidden] { display: none !important; }

@@ -14,6 +14,8 @@ Build both package modes before compiling `installer/latchcrew.iss` with Inno Se
 
 First-time Setup installs missing local CLI tools with Windows Package Manager and keeps agent launches off during onboarding. **GitHub Access** defaults to the **GitHub CLI (`gh`)** with account status and optional read-only repository permission checks (no pushes, pull requests, or agent runs). An existing agent GitHub connector is available under **Advanced** as explicitly **Unverified in Setup** with a clear switch back to `gh`, and **Local-only** mode lets users finish Setup without GitHub. A separate **Starting Repository** section lets users open an existing checkout, clone from GitHub with `gh`, or initialize a new local repository (keeping Setup usable before the first commit) to fill blank agent folders. See [installation instructions](INSTALL-V8.md).
 
+Once one agent program is installed and signed in, **Ask an agent for help** lets the one you pick explain steps and diagnose problems. It runs look-only (reads and checking commands, outside any Git folder) and suggests fixes as setup's own buttons, so nothing changes until you press one.
+
 When WinGet cannot create Codex's command shortcut, Setup detects its packaged executable and uses its full path for sign-in and saved launches.
 
 The Windows installer checks GitHub before copying program files or preparing the data folder. It offers a checksum-verified handoff to the latest stable installer, an explicit choice to use the included version, or cancellation. An unavailable GitHub check offers an offline choice; silent installation stops instead. Installer and in-app checks share the updater, which uses native Windows certificate validation to retrieve missing trusted roots on fresh PCs.
