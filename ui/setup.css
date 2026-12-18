@@ -10,11 +10,46 @@
   height: 100vh;
 }
 
+.setup-shell [hidden],
+.toast[hidden] {
+  display: none !important;
+}
+
+.setup-shell .topbar {
+  padding: 10px 22px;
+}
+
+.setup-shell .brand-sub {
+  max-width: 340px;
+}
+
+.setup-shell .version-chip {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.setup-shell .section-head {
+  margin-bottom: 0;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.setup-shell .section-meta {
+  color: var(--text-muted);
+  font-weight: 500;
+  font-size: 11.5px;
+}
+
 /* ---- 3-Step Header Stepper ---- */
 .stepper {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .step-pill {
@@ -23,27 +58,30 @@
   gap: 8px;
   padding: 5px 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--text-muted);
   font-family: var(--font-sans);
   font-size: 12.5px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
-  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 .step-pill:hover {
-  border-color: var(--border-strong);
-  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border);
+  background: rgba(255, 255, 255, 0.06);
   color: var(--text-primary);
 }
 .step-pill.active {
   background: var(--accent-subtle);
   border-color: var(--accent-border);
   color: var(--text-primary);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
 }
 .step-pill.done {
-  border-color: rgba(108, 203, 95, 0.4);
+  border-color: rgba(108, 203, 95, 0.35);
+  background: rgba(108, 203, 95, 0.08);
   color: #8FE085;
 }
 .step-num {
@@ -56,6 +94,7 @@
   background: rgba(255, 255, 255, 0.12);
   font-size: 11px;
   font-weight: 700;
+  flex-shrink: 0;
 }
 .step-pill.active .step-num {
   background: var(--accent);
@@ -67,48 +106,61 @@
 }
 .step-sep {
   color: var(--text-muted);
-  font-size: 14px;
+  font-size: 13px;
+  opacity: 0.7;
+  user-select: none;
 }
 
-/* ---- Main 2-Column Setup Workspace ---- */
+/* ---- Main 2-Column Setup Workspace (Left: Overview Rail, Right: Active Step) ---- */
 .setup-workspace {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
-  gap: 16px;
-  padding: 20px 20px 16px 20px;
+  grid-template-columns: 332px minmax(0, 1fr);
+  gap: 20px;
+  padding: 20px 22px 18px 22px;
   overflow: hidden;
-}
-
-.setup-main {
-  min-height: 0;
-  overflow-y: auto;
-  padding-right: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
 }
 
 .setup-side {
   min-height: 0;
   overflow-y: auto;
+  padding-right: 2px;
+  padding-bottom: 8px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+}
+
+.setup-main {
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 6px;
+  padding-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.step-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 1200px;
 }
 
 .setup-card {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 16px 18px;
+  padding: 18px 20px;
 }
 
 .setup-intro {
   color: var(--text-body);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 .path-row {
@@ -200,7 +252,7 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  padding: 12px 16px;
+  padding: 14px 20px;
 }
 .add-agent-title {
   font-weight: 650;
@@ -259,10 +311,10 @@
   border: 1px solid var(--border);
   box-shadow: var(--card-highlight);
   border-radius: var(--radius-lg);
-  padding: 14px 16px 14px 20px;
+  padding: 16px 18px 16px 22px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   transition: opacity 120ms ease, border-color 120ms ease;
 }
 .agent-setup-card::before {
@@ -287,6 +339,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 11px;
+  border-bottom: 1px solid var(--border);
 }
 .agent-id-group {
   display: flex;
@@ -392,20 +447,42 @@
 
 /* ---- Advanced Collapsible Drawer ---- */
 .advanced-drawer {
-  padding: 12px 16px;
+  padding: 14px 20px;
 }
 .advanced-summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   cursor: pointer;
-  font-weight: 700;
+  font-weight: 650;
   font-size: 13px;
   color: var(--text-primary);
   list-style: none;
 }
+.advanced-summary::-webkit-details-marker {
+  display: none;
+}
+.advanced-summary > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.advanced-summary > span:first-child::before {
+  content: "▸";
+  display: inline-block;
+  font-size: 11px;
+  color: var(--text-muted);
+  transition: transform 140ms ease;
+}
+details[open] > .advanced-summary > span:first-child::before {
+  transform: rotate(90deg);
+  color: var(--accent);
+}
 .advanced-body {
   margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -464,21 +541,23 @@
 .safety-notes {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: 10px;
+  padding: 14px 16px;
   border-radius: var(--radius-md);
   background: var(--panel);
   border: 1px solid var(--border);
   font-size: 12.5px;
+  line-height: 1.45;
   color: var(--text-body);
 }
 .safety-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
 }
 .safety-icon {
   font-size: 14px;
+  line-height: 1.3;
   flex-shrink: 0;
 }
 
@@ -486,17 +565,19 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 .json-preview {
-  max-height: 250px;
+  max-height: 280px;
   overflow: auto;
   background: var(--well);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 12px 14px;
+  padding: 14px 16px;
   font-family: var(--font-mono);
   font-size: 11.5px;
-  line-height: 1.5;
+  line-height: 1.55;
   color: #B4E5FF;
 }
 
@@ -510,29 +591,56 @@
   line-height: 1.5;
 }
 
-/* ---- Right Summary Rail ---- */
+/* ---- Left Summary & Preflight Rail ---- */
 .summary-card {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px;
+  padding: 16px;
+}
+.summary-list {
+  display: flex;
+  flex-direction: column;
 }
 .summary-block {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  padding: 10px 0;
+}
+.summary-block:first-child {
+  padding-top: 2px;
+}
+.summary-block:last-child {
+  padding-bottom: 0;
+}
+.summary-block + .summary-block {
+  border-top: 1px solid var(--border);
+}
+.summary-block-agents {
+  gap: 7px;
 }
 .summary-label {
-  font-size: 11px;
+  font-size: 10.5px;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.07em;
   color: var(--text-muted);
-  font-weight: 650;
+  font-weight: 700;
 }
 .summary-value {
   font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
   color: var(--text-primary);
-  word-break: break-all;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+#sum-bus-dir {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--well);
+  border: 1px solid var(--border);
+  line-height: 1.4;
 }
 .mono-text {
   font-family: var(--font-mono);
@@ -548,6 +656,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 7px 10px;
   border-radius: var(--radius-sm);
   background: var(--well);
@@ -557,8 +666,12 @@
 .sum-agent-status {
   font-size: 11px;
   font-weight: 700;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: var(--radius-pill);
+  white-space: nowrap;
+  max-width: 128px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .sum-agent-status.on {
   background: rgba(108, 203, 95, 0.15);
@@ -573,36 +686,42 @@
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 9px;
   font-size: 12.5px;
+  line-height: 1.4;
   color: var(--text-body);
 }
 .checklist li {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  align-items: flex-start;
+  gap: 9px;
 }
 .chk-dot {
   width: 18px;
   height: 18px;
+  margin-top: 1px;
   border-radius: 50%;
+  border: 1px solid transparent;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   flex-shrink: 0;
 }
 .chk-dot.ok {
   background: rgba(108, 203, 95, 0.18);
+  border-color: rgba(108, 203, 95, 0.36);
   color: #8FE085;
 }
 .chk-dot.pending {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border);
   color: var(--text-muted);
 }
 .chk-dot.err {
   background: rgba(232, 17, 35, 0.2);
+  border-color: rgba(255, 153, 164, 0.38);
   color: var(--err-soft);
 }
 
@@ -611,9 +730,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 20px;
-  background: rgba(28, 28, 28, 0.92);
+  padding: 12px 22px;
+  background: rgba(21, 24, 33, 0.92);
   border-top: 1px solid var(--border);
+  box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.18);
   backdrop-filter: blur(20px);
   flex-shrink: 0;
 }
@@ -631,6 +751,10 @@
 /* =====================================================================
  * Windows XP Luna Overrides for Setup Wizard
  * ===================================================================== */
+html[data-theme="xp"] .stepper {
+  background: rgba(0, 36, 125, 0.26);
+  border-color: rgba(255, 255, 255, 0.32);
+}
 html[data-theme="xp"] .step-pill {
   background: linear-gradient(180deg, #2A79F2 0%, #1055CB 100%);
   color: #E0ECFF;
@@ -653,6 +777,7 @@ html[data-theme="xp"] .step-sep {
 html[data-theme="xp"] .agent-setup-card,
 html[data-theme="xp"] .mode-card,
 html[data-theme="xp"] .sum-agent-row,
+html[data-theme="xp"] #sum-bus-dir,
 html[data-theme="xp"] .validation-box,
 html[data-theme="xp"] .json-preview {
   background: #FFFFFF;
@@ -729,10 +854,10 @@ html[data-theme="xp"] .setup-footer {
 
 /* ---- Owner & Agent Name Fields (A108) ---- */
 .owner-name-card {
-  padding: 16px 18px;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 .owner-name-card.has-error {
   border-color: rgba(239, 68, 68, 0.55);
@@ -767,20 +892,22 @@ html[data-theme="xp"] .lock-pill {
   border-color: #F59E0B;
 }
 
-@media (max-width: 1120px) {
-  .setup-workspace {
-    grid-template-columns: minmax(0, 1fr) 300px;
-    padding: 12px;
-  }
-  .mode-choices {
-    grid-template-columns: 1fr;
-  }
-  .form-grid-4 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.tool-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 92px;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
 }
-
-.tool-row { display: grid; grid-template-columns: 1fr auto 90px; gap: 10px; align-items: center; padding: 5px 0; font-size: 12.5px; }
+.tool-row:last-child {
+  border-bottom: none;
+}
+.tool-row > span:first-child {
+  font-weight: 550;
+  color: var(--text-primary);
+}
 .tool-actions { text-align: right; }
 .folder-help { display: flex; gap: 10px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
 
@@ -796,6 +923,10 @@ html[data-theme="xp"] .agent-setup-card::before {
 /* =====================================================================
  * Windows 11 Mica Light Overrides for Setup Wizard
  * ===================================================================== */
+html[data-theme="light"] .stepper {
+  background: rgba(0, 0, 0, 0.035);
+  border-color: var(--border);
+}
 html[data-theme="light"] .step-pill {
   background: rgba(255, 255, 255, 0.85);
   color: var(--text-body);
@@ -950,14 +1081,22 @@ html[data-theme="light"] .lock-pill {
   border-color: rgba(157, 93, 0, 0.34);
 }
 html[data-theme="light"] .setup-footer {
-  background: rgba(243, 243, 243, 0.92);
+  background: rgba(243, 243, 243, 0.94);
   border-top: 1px solid var(--border);
+  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.05);
 }
 
 
 /* =====================================================================
  * TurnHub Mardi Gras Edition Overrides for Setup Wizard
  * ===================================================================== */
+html[data-theme="mardi_gras"] .setup-workspace {
+  padding-top: 24px;
+}
+html[data-theme="mardi_gras"] .stepper {
+  background: rgba(29, 15, 52, 0.72);
+  border-color: rgba(255, 208, 56, 0.28);
+}
 html[data-theme="mardi_gras"] .step-pill {
   background: rgba(43, 24, 73, 0.78);
   color: var(--text-body);
@@ -1030,6 +1169,13 @@ html[data-theme="mardi_gras"] .setup-footer {
 /* =====================================================================
  * TurnHub Christmas Edition Overrides for Setup Wizard
  * ===================================================================== */
+html[data-theme="christmas"] .setup-workspace {
+  padding-top: 24px;
+}
+html[data-theme="christmas"] .stepper {
+  background: rgba(34, 17, 22, 0.72);
+  border-color: rgba(245, 199, 126, 0.28);
+}
 html[data-theme="christmas"] .step-pill {
   background: rgba(50, 25, 32, 0.78);
   color: var(--text-body);
@@ -1327,6 +1473,7 @@ html[data-theme="christmas"] .setup-footer {
 
 .chk-dot.warn {
   background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.4);
   color: #FDE68A;
 }
 
@@ -1437,8 +1584,94 @@ html[data-theme="christmas"] .chk-dot.warn {
   color: #FFE184;
 }
 
+/* ---- Responsive Layouts (Compact Desktop & Narrow Windows) ---- */
 @media (max-width: 1120px) {
+  .setup-workspace {
+    grid-template-columns: 288px minmax(0, 1fr);
+    gap: 14px;
+    padding: 16px;
+  }
+  html[data-theme="mardi_gras"] .setup-workspace,
+  html[data-theme="christmas"] .setup-workspace {
+    padding-top: 24px;
+  }
+  .mode-choices,
   .gh-mode-choices {
     grid-template-columns: 1fr;
+  }
+  .form-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .setup-shell .topbar {
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    gap: 8px 12px;
+  }
+  .setup-shell .brand {
+    flex: 1 1 auto;
+  }
+  .setup-shell .top-actions {
+    order: 2;
+  }
+  .setup-shell .stepper {
+    order: 3;
+    flex: 1 0 100%;
+    justify-content: flex-start;
+    overflow-x: auto;
+  }
+  .setup-workspace {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 14px;
+    overflow-y: auto;
+  }
+  html[data-theme="mardi_gras"] .setup-workspace,
+  html[data-theme="christmas"] .setup-workspace {
+    padding-top: 22px;
+  }
+  .setup-side,
+  .setup-main {
+    flex: 0 0 auto;
+    min-height: auto;
+    overflow: visible;
+    padding: 0;
+  }
+  .setup-side {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    align-items: start;
+  }
+  .step-panel {
+    max-width: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .setup-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .path-row {
+    flex-wrap: wrap;
+  }
+  .path-row .form-control {
+    flex: 1 0 100%;
+  }
+  .form-grid-2,
+  .form-grid-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .setup-footer {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 14px;
+  }
+  .footer-right {
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 }
