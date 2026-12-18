@@ -6,6 +6,13 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("9.2.0", (
+        'Codex and Antigravity agent cards show how much usage quota is left and when it resets. See details with ◔ Usage or /usage.',
+        'Hourly run caps and cooldowns now show on each agent card, separate from quota.',
+        'Console polish across all themes: steadier agent cards, clearer keyboard focus and reduced-motion support.',
+        'Worktrees beside an Include checkout are named after the parent project.',
+        "A dispatcher run signs off only the asks it was given, so agents don't pick up old, unrelated work.",
+    )),
     ("9.1.1", (
         'Setup shows which agent CLIs are signed in and checks again when their sign-in window closes.',
         'Open agent Setup from Settings and reuse or create a worktree when adding an agent back.',
