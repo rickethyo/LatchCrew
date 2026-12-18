@@ -14,7 +14,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Footer, Input, OptionList, RichLog, Static, TabbedContent, TabPane
 from textual.widgets.option_list import Option
 
-AGENTS = "ASG"
+AGENTS = bus.seats()   # stock agents plus experimental ones that are set up (read once at start)
 COLOR = dict(th.AGENT_STYLE)   # WCAG AA hex colours; each is paired with an icon (th.AGENT_ICON), so colour is never the only cue
 KIND = {k: v for k, v in th.KIND.items() if k != "fyi"}   # badge text + style; FYI stays unbadged
 
@@ -353,7 +353,7 @@ class BusUI(App):
     def refresh_side(self):
         from datetime import datetime, timezone
         now = datetime.now(timezone.utc); msgs = bus.load(); t = Text()
-        for i, x in enumerate("ASGR"):
+        for i, x in enumerate(AGENTS + "R"):
             if i: t.append("\n")
             t.append_text(agent_line(x, now, x != "R" and self.running(x), msgs))
         disp = self.dispatcher_on()

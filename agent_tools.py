@@ -15,8 +15,17 @@ TOOLS = {   # key (program name) -> label, winget package id, command that start
     "python": ("Python 3 (agents use it to send messages)", "Python.Python.3.12", None),
     "git": ("Git (Codex needs it)", "Git.Git", None),
     "gh": ("GitHub CLI (agents use it for pull requests)", "GitHub.cli", ["gh", "auth", "login"]),
+    # Experimental agents: off until the owner sets them up.
+    "copilot": ("GitHub Copilot CLI (experimental)", "GitHub.Copilot", ["copilot", "login"]),
+    "grok": ("Grok Build CLI (experimental)", None, ["grok", "login"]),
 }
-AGENT_TOOL = {"A": "claude", "S": "codex", "G": "agy"}
+EXPERIMENTAL = ("copilot", "grok")
+# Programs not on winget: the publisher's own installer, run in a visible window.
+INSTALLERS = {
+    "grok": ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+             "irm https://x.ai/cli/unified/install.ps1 | iex"],
+}
+AGENT_TOOL = {"A": "claude", "S": "codex", "G": "agy", "P": "copilot", "X": "grok"}
 
 
 _STORE_DIR = "\\microsoft\\windowsapps"   # where Windows keeps its "python" placeholder that only opens the Store
@@ -146,12 +155,14 @@ def _job_state(key):
     label = TOOLS[key][0]
     if installed(key): return None, {"ok": True, "message": f"{label} is installed."}
     if code == 0:
-        return None, {"ok": False, "message": f"winget finished, but LatchCrew can't find {label}. Press Check again; "
+        return None, {"ok": False, "message": f"{'The installer' if key in INSTALLERS else 'winget'} finished, but LatchCrew can't find {label}. Press Check again; "
                                                "if it still shows Not installed, close setup and open it again."}
     if code & 0xFFFFFFFF in (1602, 0x800704C7):
         return None, {"ok": False, "message": f"The {label} install was cancelled. Retry when you're ready."}
     if code & 0xFFFFFFFF in (5, 0x80070005, 0x800702E4):
         return None, {"ok": False, "message": f"Windows blocked the {label} install. Accept the administrator prompt or ask your administrator."}
+    if key in INSTALLERS:
+        return None, {"ok": False, "message": f"{label} did not install (installer exit code {code}). Press Install to try again and read the window."}
     return None, {"ok": False, "message": f"{label} did not install (winget error 0x{code & 0xFFFFFFFF:08X}). "
                                           "Press Install to try again; accept the terms and any Windows permission prompt."}
 
@@ -162,7 +173,7 @@ def status():
     for key, (label, _, sign_in) in TOOLS.items():
         state, notice = _job_state(key)
         tools.append({"key": key, "label": label, "installed": installed(key), "installing": state == "installing",
-                      "notice": notice, "canSignIn": bool(sign_in)})
+                      "notice": notice, "canSignIn": bool(sign_in), "experimental": key in EXPERIMENTAL})
     return tools
 
 
@@ -182,10 +193,14 @@ def install(key):
     if key not in TOOLS: return {"ok": False, "message": "Unknown program."}
     refresh_path()
     if _job_state(key)[0] == "installing": return {"ok": True, "message": f"{TOOLS[key][0]} is still installing in its window."}
-    if not shutil.which("winget"):
+    if key in INSTALLERS:
+        command, program = INSTALLERS[key], "the installer"
+    elif not shutil.which("winget"):
         return {"ok": False, "message": "Windows Package Manager (winget) was not found. Install 'App Installer' from the Microsoft Store, then try again."}
-    try: process = _install_window(["winget", "install", "--id", TOOLS[key][1], "--exact", "--source", "winget"])
-    except OSError as error: return {"ok": False, "message": f"Could not start winget: {error}"}
+    else:
+        command, program = ["winget", "install", "--id", TOOLS[key][1], "--exact", "--source", "winget"], "winget"
+    try: process = _install_window(command)
+    except OSError as error: return {"ok": False, "message": f"Could not start {program}: {error}"}
     _jobs[key] = {"process": process}
     return {"ok": True, "message": f"Installing {TOOLS[key][0]} in a new window. Setup checks it when the window closes."}
 

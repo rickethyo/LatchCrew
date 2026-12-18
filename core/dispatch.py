@@ -48,7 +48,7 @@ def prompt_for(letter, ids, cfg, also=()):
         "first line under 160 characters, detail in --body): `python {bus}/bus.py post {L} <to> --fyi '...'`, adding "
         "`--closes <id>` only for asks. For each handoff or approval you accept, run `python {bus}/bus.py take {L} <id>`; reading alone does not take work. FYIs need no reply. When your work answers a handoff, report branch, commit and tests with `python {bus}/bus.py mini {L} <handoff id> '...' --branch B --commit C --tests T`: a mini handoff goes to that handoff's sender and recipients and wakes nobody. 'Done' or 'looks good' goes as a mini; findings someone must fix go as a new handoff or an ask. If you can't finish, post an --ask saying what "
         "you need. Check the bus at each meaningful work boundary and post progress after decisions, blockers or handoffs. Before going idle, always post a final status or handoff, read/check the bus, handle new messages, and run bye {L}. If you ask the owner a question, stay available for the configured reply window (default 180 seconds); bus.py bye enforces the bounded wait. Handle any reply and continue work. After the window expires, report what is still blocked and exit; timeout never grants approval."
-        ).format(name=name, L=letter, tool=bus.TOOLS[letter], ids=", ".join(ids), show=" ".join([*ids, *also]), bus=bus.ROOT.replace("\\", "/"))
+        ).format(name=name, L=bus.id_prefix(letter), tool=bus.TOOLS[letter], ids=", ".join(ids), show=" ".join([*ids, *also]), bus=bus.ROOT.replace("\\", "/"))
     cwd = cfg.get("cwd")
     p = bus.active_project()
     if p:

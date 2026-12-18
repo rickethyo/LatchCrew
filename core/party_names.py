@@ -1,21 +1,22 @@
 """Display names for the bus parties, kept in <bus>/names.json.
 
-The letters (A, S, G agents, R you, D dispatcher) are fixed IDs. Names are what people see and type after @.
-Historical names and prefixes stay associated with their original party.
-Agent and dispatcher messages are numbered by their letter (A1, S1, D1). Your messages are numbered by a letter from
-your own name (Mia posts M1, M2), so a new bus doesn't show someone else's initial.
+The keys (A, S, G agents, P and X experimental agents, R you, D dispatcher) are fixed internal IDs. What people see
+is each party's name (typed after @) and letter (it numbers their messages, A1, and names them in bus commands).
+Letters default to the key, and U for you; the owner can give any party any letter except D, the dispatcher's.
+Historical names and letters stay associated with their original party.
 """
 import json
 import os
 import re
 import tempfile
 
-DEFAULTS = {"A": "Claude", "S": "Codex", "G": "Gemini", "R": "Owner", "D": "Dispatcher"}
-EDITABLE = "ASGR"
+DEFAULTS = {"A": "Claude", "S": "Codex", "G": "Gemini", "P": "Copilot", "X": "Grok", "R": "Owner", "D": "Dispatcher"}
+AGENTS = "ASGPX"   # every agent seat, in display order
+EXPERIMENTAL = "PX"   # GitHub Copilot and Grok: off until set up
+EDITABLE = AGENTS + "R"
 RULE = "one word of 2 to 20 letters, digits, - or _, starting with a letter"
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{1,19}")
 _RESERVED = {"all", "none", "last", "dispatcher"}
-ID_LETTERS_TAKEN = "ASGD"   # message ID prefixes the agents and the dispatcher always use
 _OLD_OWNER_ID = re.compile(r"R\d+\.md")
 
 
@@ -62,31 +63,55 @@ def _read(root, name):
 
 
 def default_prefixes(root, msgs_dir=None):
-    return {letter: owner_id_prefix(root, msgs_dir) if letter == "R" else letter for letter in DEFAULTS}
+    owner = owner_id_prefix(root, msgs_dir)
+    return _resolve({letter: owner if letter == "R" else letter for letter in DEFAULTS}, {})
+
+
+def _resolve(defaults, custom, history=None):
+    """Every party's letter: the ones the owner chose, then the defaults. A party whose default letter someone else
+    has (the owner picked S, or Pat numbered P1 before Copilot existed) moves to a free letter of its name
+    (Codex -> C), else the first free letter."""
+    history = history or {}
+    result, used = dict(custom), set(custom.values())
+    free = lambda c, letter: c not in used and history.get(c, letter) == letter   # not another party's earlier letter
+    for letter in ("D", "R", *AGENTS):
+        if letter in result: continue
+        prefix = defaults[letter]
+        if not free(prefix, letter):
+            prefix = next(c for c in DEFAULTS[letter].upper() + "".join(map(chr, range(65, 91)))
+                          if "A" <= c <= "Z" and free(c, letter) and c not in defaults.values())
+        result[letter] = prefix
+        used.add(prefix)
+    return result
 
 
 def prefix_problems(mapping):
+    """Any letter A to Z except D (the dispatcher's), one per party."""
     if any(letter not in EDITABLE or not isinstance(prefix, str) or not re.fullmatch(r"[A-Z]", prefix)
            for letter, prefix in mapping.items()):
-        return ["message prefixes must be one uppercase letter per party"]
-    taken = {key: key for key in DEFAULTS}
-    for letter, prefix in mapping.items():
-        if prefix in taken and taken[prefix] != letter:
-            return [f"message prefix {prefix} already belongs to another party"]
-        taken[prefix] = letter
+        return ["each letter must be one letter from A to Z"]
+    if "D" in mapping.values():
+        return ["D is the dispatcher's letter"]
+    if len(set(mapping.values())) != len(mapping):
+        return ["each party needs its own letter"]
     return []
 
 
-def prefixes(root, msgs_dir=None):
-    """Resolve saved prefixes, including the separate file used by earlier local installations."""
-    defaults = default_prefixes(root, msgs_dir)
+def _custom(root):
     existing = _read(root, "message-prefixes.json")
     settings = _read(root, "names.json").get("prefixes", {})
     custom = {**existing, **(settings if isinstance(settings, dict) else {})}
-    if prefix_problems(custom):
-        return defaults
-    result = {**defaults, **custom}
-    return result if len(set(result.values())) == len(result) else defaults
+    return {} if prefix_problems(custom) else custom
+
+
+def prefixes(root, msgs_dir=None):
+    """Every party's letter (it numbers their messages and names them in bus commands): the owner's choices first,
+    including the separate file used by earlier local installations, then the defaults."""
+    owner = owner_id_prefix(root, msgs_dir)
+    history = {}
+    for letter, old in _history(root, "prefixHistory").items():
+        for prefix in old: history.setdefault(prefix, letter)
+    return _resolve({letter: owner if letter == "R" else letter for letter in DEFAULTS}, _custom(root), history)
 
 
 def _history(root, key):
@@ -107,13 +132,21 @@ def aliases(root, names=None):
 
 
 def prefix_owners(root, msgs_dir=None):
-    owners = {k: k for k in DEFAULTS}
+    """Which party wrote messages numbered with each letter: today's letters, then earlier ones, then the defaults
+    (messages from before letters could change)."""
+    owners = {prefix: letter for letter, prefix in prefixes(root, msgs_dir).items()}
     for letter, old in _history(root, "prefixHistory").items():
         for prefix in old:
             owners.setdefault(prefix, letter)
-    for letter, prefix in prefixes(root, msgs_dir).items():
-        owners.setdefault(prefix, letter)
+    for k in DEFAULTS:
+        owners.setdefault(k, k)
     return owners
+
+
+def _numbered(root, prefix):
+    folder = os.path.join(str(root), "msgs")
+    try: return any(re.fullmatch(prefix + r"\d+\.md", n) for n in os.listdir(folder))
+    except OSError: return False
 
 
 def label_problems(root, names, new_prefixes):
@@ -122,16 +155,18 @@ def label_problems(root, names, new_prefixes):
     if found:
         return found
     known_names = aliases(root)
-    known_prefixes = prefix_owners(root)
     for letter, name in wanted.items():
         if known_names.get(name.casefold(), letter) != letter:
             found.append(f"{name} is already used in another party's message history")
-    active = {**prefixes(root), **new_prefixes}
-    if len(set(active.values())) != len(active):
-        found.append("each party needs a unique message prefix")
+    # A letter is free unless another party's messages are already numbered with it.
+    history = {}
+    for letter, old in _history(root, "prefixHistory").items():
+        for prefix in old: history.setdefault(prefix, letter)
+    current = {prefix: letter for letter, prefix in prefixes(root).items()}
     for letter, prefix in new_prefixes.items():
-        if known_prefixes.get(prefix, letter) != letter:
-            found.append(f"message prefix {prefix} is already used in another party's message history")
+        other = history.get(prefix) or current.get(prefix)
+        if other and other != letter and _numbered(root, prefix):
+            found.append(f"letter {prefix} already numbers another party's messages")
     return found
 
 
@@ -152,7 +187,7 @@ def save(root, names, new_prefixes=None):
     for letter in EDITABLE:
         if current[letter] != wanted[letter]:
             old_names[letter] = list(dict.fromkeys([*old_names.get(letter, []), current[letter]]))
-        if letter in new_prefixes or current[letter] != wanted[letter]:
+        if (letter in new_prefixes or current[letter] != wanted[letter]) and _numbered(root, active_prefixes[letter]):
             old_prefixes[letter] = list(dict.fromkeys([*old_prefixes.get(letter, []), active_prefixes[letter]]))
     # Retain customized prefixes, plus the active owner prefix across future renames.
     custom = {**_read(root, "message-prefixes.json")}
@@ -164,8 +199,24 @@ def save(root, names, new_prefixes=None):
     custom.update(new_prefixes)
     if "R" not in custom and wanted["R"] != current["R"] and has_messages(root):
         custom["R"] = active_prefixes["R"]
+    # A letter the owner now uses is the owner's choice; a party it pushed aside moves (Codex -> C). Keep the
+    # chosen ones unique by dropping older choices that clash with the new ones.
+    custom = {k: v for k, v in custom.items() if k in new_prefixes or v not in new_prefixes.values()}
     target = {k: wanted[k] for k in EDITABLE}
     target.update(aliases=old_names, prefixes=custom, prefixHistory=old_prefixes)
+    _write(root, target)
+    # Remember every letter that changed, including parties moved aside, so their messages stay theirs.
+    after = prefixes(root)
+    if has_messages(root) and after != active_prefixes:
+        for letter in EDITABLE:
+            if after[letter] != active_prefixes[letter] and _numbered(root, active_prefixes[letter]):
+                old_prefixes[letter] = list(dict.fromkeys([*old_prefixes.get(letter, []), active_prefixes[letter]]))
+        target.update(prefixHistory=old_prefixes)
+        _write(root, target)
+    return []
+
+
+def _write(root, target):
     path = os.path.join(str(root), "names.json")
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=root, delete=False) as f:
         tmp = f.name
@@ -180,19 +231,38 @@ def save(root, names, new_prefixes=None):
 
 
 
-def owner_letter(name):
-    """The letter that numbers your messages: the first letter of your name that no agent or the dispatcher uses
-    (Mia -> M, Sam -> M, Alex -> L). R when none is free."""
-    return next((c for c in str(name or "").upper() if "A" <= c <= "Z" and c not in ID_LETTERS_TAKEN), "R")
+OWNER_DEFAULT = "U"   # the owner's letter (U for user) until they pick one
+
+
+def owner_letter(name, taken="ASGD"):
+    """The letter 9.0 gave the owner: the first letter of their name that no agent or the dispatcher used
+    (Mia -> M, Sam -> M, Alex -> L), R when none was free. Kept only so those buses keep numbering the same way."""
+    return next((c for c in str(name or "").upper() if "A" <= c <= "Z" and c not in taken), "R")
 
 
 def owner_id_prefix(root, msgs_dir=None):
-    """Prefix for your next message ID. A bus that already numbered your messages R1, R2 (before IDs followed your
-    name) keeps R, so its numbering carries on."""
+    """Your letter when you have not picked one: U. A bus that already numbered your messages keeps that letter,
+    so its numbering carries on: R1, R2 (before IDs followed your name) or the letter from your name (Mia: M1)."""
     folder = msgs_dir or os.path.join(str(root), "msgs")
     try:
-        if any(_OLD_OWNER_ID.fullmatch(n) for n in os.listdir(folder)):
-            return "R"
+        files = os.listdir(folder)
     except OSError:
-        pass
-    return owner_letter(load(root)["R"])
+        return OWNER_DEFAULT
+    if any(_OLD_OWNER_ID.fullmatch(n) for n in files):
+        return "R"
+    mine = {n.casefold() for n, letter in aliases(root).items() if letter == "R"}
+    for name in dict.fromkeys([load(root)["R"], *_history(root, "aliases").get("R", [])]):
+        earlier = owner_letter(name)
+        first = next((n for n in sorted(files) if re.fullmatch(earlier + r"\d+\.md", n)), None)
+        if first and _sender(os.path.join(folder, first)) in mine:
+            return earlier
+    return OWNER_DEFAULT
+
+
+def _sender(path):
+    try:
+        with open(path, encoding="utf-8-sig") as f: head = f.readline()
+    except OSError:
+        return ""
+    m = re.match(r"^### \w+ \| (.+?) > ", head)
+    return m.group(1).strip().casefold() if m else ""

@@ -13,6 +13,10 @@ FLAGS = {   # provider -> level -> flags
               "full": ["--dangerously-bypass-approvals-and-sandbox"]},
     "agy": {"read": ["--mode", "plan"], "edit": ["--mode", "accept-edits"],
             "full": ["--dangerously-skip-permissions"]},
+    # Experimental. Copilot refuses unapproved tools in a -p run, so "read" only has to stop file writes.
+    "copilot": {"read": ["--deny-tool=write"], "edit": ["--allow-tool=write"], "full": ["--allow-all"]},
+    "grok": {"read": ["--permission-mode", "dontAsk"], "edit": ["--permission-mode", "acceptEdits"],
+             "full": ["--always-approve"]},
 }
 # Every permission switch a level replaces. True: the switch takes a value.
 SWITCHES = {
@@ -21,6 +25,9 @@ SWITCHES = {
     "codex": {"--sandbox": True, "-s": True, "--dangerously-bypass-approvals-and-sandbox": False,
               "--approve-for-me": False, "--full-auto": False},
     "agy": {"--mode": True, "--dangerously-skip-permissions": False},
+    "copilot": {"--allow-tool": True, "--deny-tool": True, "--allow-all-tools": False, "--allow-all": False,
+                "--yolo": False, "--allow-all-paths": False},
+    "grok": {"--permission-mode": True, "--always-approve": False, "--yolo": False},
 }
 NOTES = {
     "read": "Looks but changes nothing. It may be unable to post on the bus, so it may not reply.",
@@ -37,6 +44,10 @@ PROVIDER_NOTES = {
     ("claude", "edit"): "Can change files and reply. Other commands, such as tests, are refused unless you have allowed them.",
     ("codex", "edit"): "Can change files, run commands inside its sandbox, and reply.",
     ("agy", "edit"): "Stops as soon as it tries any command except posting on the bus, so real work often fails.",
+    ("copilot", "read"): "Experimental, not yet tried unattended. Reads files and may post on the bus; other commands are refused.",
+    ("copilot", "edit"): "Experimental, not yet tried unattended. Can change files and post on the bus; other commands are refused.",
+    ("grok", "read"): "Experimental, not yet tried unattended. Reads files and may post on the bus; other commands are refused.",
+    ("grok", "edit"): "Experimental, not yet tried unattended. Can change files and post on the bus; other commands are refused.",
 }
 
 
@@ -45,7 +56,7 @@ def note(level, who):
 
 
 def provider(cmd):
-    """'claude', 'codex', 'agy' or None, from the program name (codex-headless.cmd counts as codex)."""
+    """'claude', 'codex', 'agy', 'copilot', 'grok' or None, from the program name (codex-headless.cmd counts as codex)."""
     if not cmd: return None
     name = re.split(r"[\\/]", cmd[0])[-1].lower()
     name = re.sub(r"(-headless)?(\.(exe|cmd|bat|ps1))?$", "", name)
@@ -59,7 +70,8 @@ def _split(cmd):
     kept, found, i = [cmd[0]], [], 1
     while i < len(cmd):
         name, eq, value = cmd[i].partition("=")
-        if name in switches:
+        if _bus_rule(cmd, i): kept.append(cmd[i])   # bus_access's own rule is not a level
+        elif name in switches:
             if switches[name]:
                 if not eq and i + 1 < len(cmd): value, i = cmd[i + 1], i + 1
                 found += [name, value]
@@ -75,7 +87,18 @@ def level_of(cmd):
     if not who: return "custom"
     found = _split(cmd)[1]
     if not found: return "default"
-    return next((level for level, flags in FLAGS[who].items() if flags == found), "custom")
+    return next((level for level, flags in FLAGS[who].items() if _split([cmd[0], *flags])[1] == found), "custom")
+
+
+def _copilot_bus_rule(bus): return f"--allow-tool=shell(python {bus}/bus.py:*)"
+
+
+def _grok_bus_rules(bus): return ["--allow", f"Bash(python {bus}/bus.py *)", "--allow", f'Bash(python "{bus}/bus.py" *)']
+
+
+def _bus_rule(cmd, i):
+    """True for the bus-command rule bus_access adds to a Copilot command."""
+    return provider(cmd) == "copilot" and cmd[i].startswith("--allow-tool=shell(python ") and "/bus.py:*)" in cmd[i]
 
 
 def bus_command_rule(bus_dir):
@@ -95,10 +118,14 @@ def bus_access(cmd, bus_dir):
     if not who or not bus_dir or level_of(cmd) == "full": return list(cmd)
     out, bus = list(cmd), str(bus_dir).replace("\\", "/")
     extra = []
-    if not any(str(a).replace("\\", "/").rstrip("/").casefold() == bus.casefold() for a in out):
-        extra += ["--add-dir", bus]
+    if who != "grok" and not any(str(a).replace("\\", "/").rstrip("/").casefold() == bus.casefold() for a in out):
+        extra += ["--add-dir", bus]   # Grok has no --add-dir; its rules below cover the bus command
     if who == "claude" and "--allowedTools" not in out:
         extra += ["--allowedTools", f"Bash(python {bus}/bus.py:*)", f"PowerShell(python {bus}/bus.py:*)"]
+    if who == "copilot" and not any(_bus_rule(out, i) for i in range(len(out))):
+        extra.append(_copilot_bus_rule(bus))
+    if who == "grok" and "--allow" not in out:
+        extra += _grok_bus_rules(bus)
     if who == "agy" and "--settings" not in out:
         extra += ["--settings", json.dumps({"permissions": {"allow": [bus_command_rule(bus_dir)]}})]
     at = out.index("exec") + 1 if who == "codex" and "exec" in out else len(out)

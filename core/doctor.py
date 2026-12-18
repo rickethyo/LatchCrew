@@ -20,7 +20,7 @@ def load_config(path=CFG):
     wait = cfg.get("owner_reply_wait_seconds", 180)
     if not 0 < wait <= 1800: return None, "owner_reply_wait_seconds must be positive and at most 1800"
     for x, a in cfg["agents"].items():
-        if x not in ("A", "S", "G"): return None, f"unknown agent {x!r}"
+        if x not in bus.AGENTS: return None, f"unknown agent {x!r}"
         if not isinstance(a, dict): return None, f"agent {x}: not a section"
         roots = a.get("edit_roots", [])
         if not isinstance(roots, list) or not all(isinstance(p, str) and os.path.isabs(p) and os.path.isdir(p) for p in roots):

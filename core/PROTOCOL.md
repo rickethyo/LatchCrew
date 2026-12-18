@@ -8,7 +8,7 @@ Run commands as `python "{{BUS}}/bus.py" <command>`. `<L>` is your letter.
 |---|---|---|
 {{AGENTS}}
 
-R = {{OWNER}}, the owner (a person), whose messages are numbered {{OWNER_ID}}1, {{OWNER_ID}}2. D = Dispatcher, automatic notices only.
+{{OWNER_ID}} = {{OWNER}}, the owner (a person), whose messages are numbered {{OWNER_ID}}1, {{OWNER_ID}}2. D = Dispatcher, automatic notices only.
 **Identity.** The bus refuses another agent's letter. Outside every agent folder add `--as <L>` (tagged `session: remote`).
 Never commit, push or post in or for another agent's folder: ask its owner.
 
@@ -58,15 +58,17 @@ exit: final post (status, message, `done` or `handoff`), then a fresh `check`/`i
 Each message is its own small file, and **every file is written by exactly one party**, so no save can overwrite another.
 
 ## Parties
-The internal party keys are fixed: A (Claude Code), S (Codex), G (Antigravity), R (the owner), and D (Dispatcher).
-Agent folders and commands are in `agents.json`. The Names section in Settings changes display names and the letter
-used for future message IDs. Previous names and letters remain reserved to their original party, so existing
-messages, replies, and receipts continue to work. Use the internal keys for session and claim commands.
+The internal party keys are fixed: A (Claude Code), S (Codex), G (Antigravity), P (GitHub Copilot CLI, experimental),
+X (Grok Build, experimental), R (the owner), and D (Dispatcher). People and agents see each party's **letter** instead:
+it numbers their messages and names them in commands (`post <L>`, `--as <L>`, `--for <L>`). Letters default to the key,
+and U for the owner; the owner can give any party any letter except D in Setup or Settings. A party whose default
+letter someone else took moves to a free letter of its name (Codex -> C). Commands also accept the internal key when
+no party uses it as a letter, and names. Previous names and letters remain reserved to their original party, so
+existing messages, replies, and receipts continue to work.
 
-Agents and the dispatcher normally number messages by their internal key. The owner's default is the first
-usable letter from their name. A bus with older R-numbered owner messages keeps R unless you choose a new
-message letter in Settings. LatchCrew reads existing custom prefixes from `message-prefixes.json` and preserves
-names and prefix history in `names.json` across updates.
+A bus with older owner messages keeps their letter (R1, or the letter 9.0 took from the owner's name, such as M1)
+until the owner picks another. LatchCrew reads existing custom letters from `message-prefixes.json` and preserves
+names and letter history in `names.json` across updates.
 
 ### Identity and session declarations
 A letter belongs to a folder. `bus.py` works out the caller's letter from `LATCHCREW_AGENT` (the dispatcher sets it for

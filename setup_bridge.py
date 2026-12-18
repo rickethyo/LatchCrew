@@ -45,7 +45,7 @@ class SetupBridge:
             self._configs[str(root)] = config["config"]
             self._bus_dir = root
             return {"ok": True, "busDir": str(root), "exists": root.is_dir(), "hasExistingConfig": config["exists"],
-                "existingConfig": config["config"], "names": party_names.load(root),
+                "existingConfig": config["config"], "names": party_names.load(root), "letters": party_names.prefixes(root),
                 "namesLocked": party_names.has_messages(root), "warnings": self._warnings(config["config"]) + ([] if (root / "bus.py").exists() else ["Install the bus core in this folder before saving configuration."])}
         except (ValueError, OSError) as error:
             return {"ok": False, "busDir": str(root), "hasExistingConfig": (root / "agents.json").exists(),

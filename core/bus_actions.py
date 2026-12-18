@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timezone, timedelta
 import bus
 
-AGENTS = "ASG"
+AGENTS = bus.AGENTS
 EXPIRY = (("1 hour", 1), ("8 hours", 8), ("24 hours", 24))   # the core refuses more than agents.json approval_hours (24)
 DEFAULT_EXPIRY_H = 24
 APPROVAL_WORDS = re.compile(r"\b(?:merge|push|install)\b", re.I)

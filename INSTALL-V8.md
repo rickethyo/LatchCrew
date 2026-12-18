@@ -39,5 +39,17 @@ Permission levels for agents running unattended:
 - **Edit files:** Claude and Codex change files and reply. Gemini stops if it tries any other command.
 - **Full access:** no prompts and no sandbox. The agent can run any command on your computer.
 
+**Experimental agents.** Setup can also add **GitHub Copilot CLI** (letter P) and **Grok Build** (letter X). They aren't
+part of a new crew unless you press **+ Add**, they start turned off, and the main view hides them until you turn them on.
+Copilot installs with WinGet (`GitHub.Copilot`), needs a Copilot subscription and signs in with `copilot login`. Grok
+isn't on WinGet: **Install** runs xAI's own PowerShell installer in a visible window, and **Sign in** runs `grok login`.
+Neither has been tried unattended with LatchCrew yet, so expect rough edges.
+
+**Letters.** Every party has a letter that numbers its messages (A1, U1) and names it in bus commands. They default to
+A, S, G, P and X for the agents and U for you. In Setup (before the first message) or later in **⚙ Settings** you can give
+anyone any letter except D, the dispatcher's. If you take an agent's default letter, that agent moves to a free letter of
+its name (taking S moves Codex to C). A letter that already numbers someone's messages stays theirs. A bus whose owner
+messages were numbered from the owner's name (Mia: M1) keeps that letter.
+
 Upgrading: run the newer setup program. Your messages, settings, `names.json`, and any existing `message-prefixes.json` are kept.
 Uninstalling keeps the data folder; delete it yourself if you don't want it.

@@ -28,6 +28,8 @@ AGENT_STYLE = {
     _NAMES["A"]: "#F59E0B",
     _NAMES["S"]: "#38BDF8",
     _NAMES["G"]: "#C084FC",
+    _NAMES["P"]: "#F472B6",
+    _NAMES["X"]: "#E5E7EB",
     _NAMES["R"]: "#4ADE80",
     "Dispatcher": "#94A3B8",
 }
@@ -36,6 +38,8 @@ AGENT_ICON = {
     _NAMES["A"]: "◆",
     _NAMES["S"]: "▲",
     _NAMES["G"]: "●",
+    _NAMES["P"]: "■",
+    _NAMES["X"]: "✚",
     _NAMES["R"]: "★",
     "Dispatcher": "◇",
 }

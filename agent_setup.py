@@ -26,7 +26,7 @@ def validate_config(data, previous=None):
     if not isinstance(previous_agents, dict): previous_agents = {}
     enabled = 0
     for letter, agent in agents.items():
-        if letter not in ("A", "S", "G"):
+        if letter not in party_names.AGENTS:
             problems.append(f"unknown agent ID: {letter}"); continue
         if not isinstance(agent, dict): problems.append(f"{letter}: agent must be an object"); continue
         if not isinstance(agent.get("enabled", True), bool): problems.append(f"{letter}: enabled must be true or false")
@@ -67,6 +67,7 @@ def validate_config(data, previous=None):
                 problems.append(f"{letter}: {key} must be positive")
     if not enabled: problems.append("enable at least one agent")
     problems += party_names.problems({**party_names.DEFAULTS, **config_names(data)})
+    problems += party_names.prefix_problems(config_letters(data))
     github = data.get("github", {})
     if not isinstance(github, dict) or github.get("method", "gh") not in ("gh", "connector"):
         problems.append("choose GitHub CLI or an existing connector")
@@ -88,9 +89,17 @@ def config_names(data):
     names = {}
     if isinstance(data.get("owner"), str) and data["owner"].strip(): names["R"] = data["owner"].strip()
     for letter, agent in (data.get("agents") or {}).items():
-        if letter in "ASG" and isinstance(agent, dict) and isinstance(agent.get("name"), str) and agent["name"].strip():
+        if letter in party_names.AGENTS and isinstance(agent, dict) and isinstance(agent.get("name"), str) and agent["name"].strip():
             names[letter] = agent["name"].strip()
     return names
+
+
+def config_letters(data):
+    """Letters chosen in a setup form: {"letters": {"R": "U", "A": "C", ...}}. Blank ones keep the default."""
+    raw = data.get("letters") if isinstance(data, dict) else None
+    if not isinstance(raw, dict): return {}
+    return {k: v.strip().upper() if isinstance(v, str) else v for k, v in raw.items()
+            if k in party_names.EDITABLE and not (isinstance(v, str) and not v.strip())}
 
 
 def read_config(bus_dir):
@@ -122,9 +131,9 @@ def save_config(bus_dir, data, replace=False, expected_sha256=None):
     root = Path(bus_dir).resolve()
     if not (root / "bus.py").is_file(): return {"ok": False, "problems": ["selected folder has no installed bus core"]}
     # Names live in names.json (the bus reads it); agents.json keeps only how to run each agent.
-    found = party_names.save(root, config_names(data))
+    found = party_names.save(root, config_names(data), config_letters(data))
     if found: return {"ok": False, "problems": found}
-    data = {k: v for k, v in data.items() if k != "owner"}
+    data = {k: v for k, v in data.items() if k not in ("owner", "letters")}
     data["agents"] = {x: {k: v for k, v in a.items() if k != "name"} for x, a in data["agents"].items()}
     state = root / "state"; state.mkdir(exist_ok=True)
     path = root / "agents.json"

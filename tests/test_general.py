@@ -40,7 +40,8 @@ class GeneralTests(unittest.TestCase):
         initialize_bus(self.bus, ROOT / "core", "Priya")
         bridge = BusBridge(self.bus)
         bus = bridge._bus
-        self.assertEqual(bus.NAMES, {"A": "Claude", "S": "Codex", "G": "Gemini", "R": "Priya", "D": "Dispatcher"})
+        self.assertEqual(bus.NAMES, {"A": "Claude", "S": "Codex", "G": "Gemini", "P": "Copilot", "X": "Grok",
+                                     "R": "Priya", "D": "Dispatcher"})
         os.environ["LATCHCREW_AGENT"] = "S"
         ask = bus.post("S", "Priya", "ask", "May I rename the module?")
         os.environ.pop("LATCHCREW_AGENT")
@@ -60,12 +61,19 @@ class GeneralTests(unittest.TestCase):
             self.assertNotIn("{{BUS}}", text)
             self.assertIn(str(self.bus.resolve()), text)
 
-    def test_owner_messages_are_numbered_by_the_owner_name(self):
+    def test_owner_messages_are_numbered_u_until_the_owner_picks_a_letter(self):
         initialize_bus(self.bus, ROOT / "core", "Priya")
         bridge = BusBridge(self.bus)
         first = bridge._bus.post("R", "Claude", "fyi", "Start on the parser")
-        self.assertEqual((first, bridge._bus.next_id("R"), bridge._bus.next_id("A")), ("P1", "P2", "A1"))
-        self.assertIn("numbered P1, P2", bridge._bus.card())
+        self.assertEqual((first, bridge._bus.next_id("R"), bridge._bus.next_id("A")), ("U1", "U2", "A1"))
+        self.assertIn("numbered U1, U2", bridge._bus.card())
+
+    def test_a_bus_that_numbered_the_owner_by_name_keeps_that_letter(self):
+        initialize_bus(self.bus, ROOT / "core", "Priya")
+        (self.bus / "msgs" / "P1.md").write_text("### P1 | Priya > Claude | re: - | - | fyi | 2026-12-01T00:00:00Z\n", encoding="utf-8")
+        bus = BusBridge(self.bus)._bus
+        self.assertEqual((bus.next_id("R"), bus.id_prefix("P")), ("P2", "C"))   # Copilot moves aside
+        self.assertEqual(bus.L("P"), "R")
 
     def test_owner_letter_skips_agent_letters(self):
         self.assertEqual([party_names.owner_letter(n) for n in ("Mia", "Sam", "Alex", "Owner", "Sad")],
