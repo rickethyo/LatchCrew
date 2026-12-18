@@ -102,7 +102,7 @@ def needs_you(msgs, doctor_lines=()):
             out.append((th.WARN, f"{m.id} {m.frm}: {what}: {m.first[5:70]}  → reply @{m.frm.lower()} … or /close {m.id}", f"msg:{m.id}"))
         elif m.frm == "Dispatcher":
             out.append((th.MUTED, f"{m.id} align: {', '.join(m.to)}: {m.first[5:60]}  → /close {m.id}", f"msg:{m.id}"))
-    for x in AGENTS:
+    for x in bus.active_agents():  # removed or turned-off agents don't need the owner
         p = bus.pause_of(x)
         if p:
             kind = p.get("kind")

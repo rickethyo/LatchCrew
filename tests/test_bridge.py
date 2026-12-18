@@ -220,6 +220,23 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.bridge.get_snapshot()["shownAgents"], ["A", "S"])
         self.assertEqual(len(self.bridge.get_snapshot()["messages"]), 2)   # their messages still show
 
+    def test_needs_you_and_doctor_skip_removed_agents(self):
+        self.configure()                    # Ann and Ben set up, Gemini left out (removed)
+        for x in ("A", "G"):
+            (self.tmp / "state" / f"{x}.pause").write_text(
+                json.dumps({"kind": "limit", "until": 4102444800, "reason": "x"}), encoding="utf-8")
+        agent_keys = lambda: [n["key"] for n in self.bridge.get_snapshot()["needs"] if n["key"].startswith("agent:")]
+        self.assertEqual(agent_keys(), ["agent:A"])
+        import doctor
+        lines, _ = doctor.run()
+        self.assertTrue(any(l.startswith("warn Ann: usage limit") for l in lines))
+        self.assertFalse(any("Gemini" in l for l in lines))
+        self.assertTrue(self.bridge.set_agent_enabled("A", False)["ok"])   # removed in Settings: kept, turned off
+        self.assertEqual(agent_keys(), [])
+        lines, _ = doctor.run()
+        self.assertFalse(any("Ann" in l for l in lines), lines)
+        self.assertTrue(any(l.startswith("ok   Ben") or l.startswith("FAIL Ben") for l in lines), lines)
+
     def test_readonly_cannot_change_agents(self):
         self.configure()
         before = self.config()
