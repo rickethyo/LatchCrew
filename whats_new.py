@@ -6,6 +6,13 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("9.2.4", (
+        'Messages show code blocks, lists, links and clickable message IDs, with a toggle in Settings > Appearance.',
+        'Handoffs show their branch, commit and test results as badges.',
+        'Press Ctrl+P for a command palette of actions, tabs, themes and recent threads.',
+        'Live runs can be searched and filtered, and the composer suggests commands and @names as you type.',
+        'Resizable feed and inspector, a Focus mode, compact density and a theme gallery.',
+    )),
     ("9.2.3", (
         'Usage meters say how much is left, lead with the 5-hour window, and show the lowest other window beside it in amber or red as it runs low.',
         'Doctor and Needs you no longer show agents you removed or turned off.',
