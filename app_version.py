@@ -1,2 +1,2 @@
 """Installer and updater use the same application version."""
-VERSION = "9.2.4"
+VERSION = "9.3.0"
