@@ -462,8 +462,39 @@
     </footer>
   </div>
 
+  <!-- Setup assistant: one installed agent program, chosen by the user, answers look-only (setup-assistant.js) -->
+  <aside class="assist-drawer" id="assist-drawer" aria-label="Setup helper" hidden>
+    <div class="assist-head">
+      <span class="section-title">Ask an Agent for Help</span>
+      <button type="button" class="update-banner-dismiss" id="btn-assist-close" title="Close">✕</button>
+    </div>
+    <div class="field">
+      <label class="form-label" for="assist-agent">Helper</label>
+      <select id="assist-agent" class="form-control"></select>
+      <span class="field-hint" id="assist-agent-note"></span>
+    </div>
+    <div class="assist-safety">
+      <span class="token-pill ok">Look only</span>
+      <span class="field-hint">It can read and run checking commands such as <code>where</code> or <code>gh auth status</code>, even outside a Git folder. It can't install or change anything: you press any fix it suggests.</span>
+    </div>
+    <details class="assist-shared">
+      <summary>What it sees</summary>
+      <p class="field-hint">Your question, this setup window's checks and messages, which programs are found and where, your PATH, and the end of the latest winget log. It goes to the service of the agent you pick. No passwords or keys.</p>
+    </details>
+    <div class="assist-log" id="assist-log" aria-live="polite"></div>
+    <div class="assist-ask">
+      <textarea id="assist-question" class="form-control" rows="3" placeholder="e.g. Why does setup say Python is not installed?"></textarea>
+      <div class="assist-buttons">
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-assist-new">New conversation</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-assist-stop" hidden>Stop</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-assist-ask">Ask</button>
+      </div>
+    </div>
+  </aside>
+
   <div class="toast" id="toast" hidden></div>
   <script src="turnhub-ambient.js"></script>
   <script src="setup.js"></script>
+  <script src="setup-assistant.js"></script>
 </body>
 </html>

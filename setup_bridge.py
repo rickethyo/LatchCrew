@@ -224,3 +224,28 @@ class SetupBridge:
             with self._update_lock: self._update.update(phase="installer_started")
             if self._window: self._window.destroy()
         return self._update_worker("installing", install)
+
+    # ---- setup assistant: one installed agent program, picked by the owner, answers look-only ----
+    def _assistant(self):
+        if getattr(self, "_helper", None) is None:
+            import setup_assistant
+            # The bus folder's state folder once the bus core is there; until then a temporary folder.
+            self._helper = setup_assistant.Assistant(
+                lambda: self._bus_dir / "state" if (self._bus_dir / "bus.py").is_file() else None)
+        return self._helper
+
+    def assistant_choices(self):
+        import setup_assistant
+        return {"ok": True, "choices": setup_assistant.choices()}
+
+    def ask_assistant(self, key, question, screen=None):
+        return self._assistant().ask(key, question, screen)
+
+    def assistant_status(self):
+        return self._assistant().status()
+
+    def cancel_assistant(self):
+        return self._assistant().cancel()
+
+    def reset_assistant(self):
+        return self._assistant().reset()
