@@ -252,3 +252,20 @@ class AgentWorktreeTests(unittest.TestCase):
         out = self.bridge.make_agent_worktree(str(self.repo), "copilot/main", "Copilot")
         self.assertTrue(out["ok"], out)
         self.assertTrue((self.tmp / "app-Copilot").is_dir())
+
+    def test_include_layout_uses_project_prefix_even_from_a_linked_checkout(self):
+        import projects
+        root = self.tmp / "Example"
+        root.mkdir()
+        primary = root / "Include"
+        self.repo.rename(primary)
+        # Repair the existing link after moving the fixture's primary checkout.
+        sibling = self.tmp / "app-Copilot"
+        subprocess.run(["git", "-C", str(primary), "worktree", "repair", str(sibling)], check=True, capture_output=True)
+        settings = {"path": str(primary), "layout": "worktrees", "branches": {"X": "grok/main"}}
+        expected = root / "Example-Grok"
+        planned = projects.plan(settings, {"X": {}}, {"X": "Grok"})
+        self.assertEqual(Path(planned["X"]["cwd"]), expected)
+        outcome = self.bridge.make_agent_worktree(str(sibling), "grok/main", "Grok")
+        self.assertTrue(outcome["ok"], outcome)
+        self.assertEqual(Path(outcome["cwd"]), expected)

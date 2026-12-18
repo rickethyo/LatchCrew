@@ -220,6 +220,15 @@ def settings_problems(project):
 
 
 # ---------- placing agents ----------
+def worktree_folder(repo, name, trees=None):
+    """Name sibling worktrees from the primary checkout, including Include layouts."""
+    if trees is None:
+        trees = worktrees(repo)
+    primary = Path(trees[0]["path"] if trees else repo)
+    prefix = primary.parent.name if primary.name.casefold() == "include" else primary.name
+    return str(primary.parent / f"{prefix}-{name}")
+
+
 def plan(project, agents, names):
     """Where each enabled agent will work: {letter: {cwd, branch, action, note}}. Changes nothing."""
     repo, out = project["path"], {}
@@ -239,7 +248,7 @@ def plan(project, agents, names):
             if existing:
                 out[letter] = {"cwd": existing["path"], "branch": branch, "action": "reuse", "note": "existing worktree"}
             else:
-                folder = str(Path(repo).parent / f"{Path(repo).name}-{names.get(letter, letter)}")
+                folder = worktree_folder(repo, names.get(letter, letter), trees)
                 out[letter] = {"cwd": folder, "branch": branch, "action": "create", "note": "new worktree"}
     return out
 
