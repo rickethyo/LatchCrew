@@ -22,7 +22,7 @@ def source_hashes():
 def write_manifest(payload, mode, sources):
     files = {p.relative_to(payload).as_posix(): digest(p) for p in sorted(payload.rglob('*')) if p.is_file() and p.relative_to(payload).as_posix() != 'manifest.json'}
     data = {'format': 1, 'mode': mode, 'entry': 'LatchCrew/LatchCrew.exe' if mode == 'onedir' else 'LatchCrew.exe',
-            'python': platform.python_version(), 'dependencies': {p: version(p) for p in ('pyinstaller','pywebview','pythonnet')},
+            'python': platform.python_version(), 'dependencies': {p: version(p) for p in ('pyinstaller','pywebview','pythonnet','truststore')},
             'sources': sources, 'files': files}
     (payload/'manifest.json').write_text(json.dumps(data, indent=2, sort_keys=True)+'\n',encoding='utf-8')
     return data

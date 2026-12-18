@@ -6,6 +6,8 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import ssl
 import urllib.error
 import urllib.request
 
@@ -42,6 +44,20 @@ def opener_for(rel, files=None, payload=PAYLOAD):
 
 
 class UpdaterTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows native trust validation")
+    def test_windows_uses_native_trust_with_hostname_and_chain_validation(self):
+        import truststore
+        context = updater._https_context()
+        self.assertIsInstance(context, truststore.SSLContext)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+
+    def test_non_windows_uses_verified_default_context(self):
+        with mock.patch.object(updater.sys, "platform", "linux"):
+            context = updater._https_context()
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+
     def test_versions(self):
         self.assertTrue(updater.is_newer("v1.2.0", "1.1.9"))
         self.assertFalse(updater.is_newer("1.2", "1.2.0"))
