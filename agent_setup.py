@@ -60,7 +60,8 @@ def validate_config(data, previous=None):
             result = subprocess.run(["git", "-C", cwd, "branch", "--show-current"], capture_output=True, text=True,
                                     timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if result.returncode or result.stdout.strip() != agent["branch"]:
-                problems.append(f"{letter}: selected folder is not on the configured Git branch")
+                problems.append(f"{letter}: selected folder is not on the configured Git branch {agent['branch']}, and no worktree "
+                                "of it is; use Make worktree, choose a folder on that branch, or clear Git Branch")
         for key in ("max_runs_per_hour", "timeout_minutes"):
             value = agent.get(key, 1)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:

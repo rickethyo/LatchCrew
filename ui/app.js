@@ -2108,11 +2108,12 @@
     if (!d) return;
     const ro = Boolean(d.readonly);
     $("settings-readonly").hidden = !ro;
+    $("btn-settings-agent-setup").disabled = ro;
     $("settings-modal-sub").textContent = d.busDir ? `Bus folder: ${d.busDir}` : "LatchCrew settings for this bus folder";
     const noAgents = !d.configured;
 
     $("settings-timing").innerHTML = noAgents
-      ? `<div class="empty-state">No agents are set up yet. Run LatchCrew Setup first.</div>`
+      ? `<div class="empty-state">No agents are set up yet. Use Run agent setup under Agents.</div>`
       : (d.timing || []).map((f) => settingsField("timing", f.key, "", f.label, f.value, f.default, f.min, f.max, f.unit, f.help, ro)).join("");
 
     $("settings-agent-limits").innerHTML = (d.agents || []).length
@@ -2314,6 +2315,11 @@
     $("btn-settings-update-open").addEventListener("click", () => {
       closeSettings();
       openUpdateModal(false);
+    });
+    $("btn-settings-agent-setup").addEventListener("click", async () => {
+      if (!api() || !api().open_agent_setup) return;
+      const res = await api().open_agent_setup();
+      showToast((res && res.output) || "", !(res && res.ok));
     });
     $("btn-settings-open-bus").addEventListener("click", async () => {
       if (!api() || !api().open_bus_folder) return;
