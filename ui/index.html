@@ -316,6 +316,10 @@
           <section class="settings-pane" data-pane="agents" role="tabpanel" hidden>
             <h3 class="settings-pane-title">Agents &amp; permissions</h3>
             <p class="settings-help">Enabling, removing and permission levels save right away and apply from each agent's next run. Run limits save with Save changes.</p>
+            <div class="settings-agent-setup">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-settings-agent-setup">Run agent setup</button>
+              <span class="settings-help">Add a new agent or bring back one you removed. Opens setup on this bus folder; your current agents.json is backed up when you save there.</span>
+            </div>
             <div class="perm-readonly-banner" id="ag-perm-readonly" hidden>
               Read-only preview mode — agent controls are disabled.
             </div>

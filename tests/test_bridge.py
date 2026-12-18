@@ -256,6 +256,18 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(self.bridge.mark_visible_read([self.s2])["ok"])
 
 
+    def test_settings_opens_agent_setup_on_this_bus_folder(self):
+        from unittest import mock
+        import bridge as bridge_module
+        with mock.patch.object(bridge_module.subprocess, "Popen") as popen:
+            self.assertTrue(self.bridge.open_agent_setup()["ok"])
+        argv = popen.call_args.args[0]
+        self.assertEqual(argv[-3:], ["--setup", "--bus-dir", str(self.tmp)])
+        with mock.patch.object(bridge_module.subprocess, "Popen") as popen:
+            self.assertFalse(BusBridge(self.tmp, readonly=True).open_agent_setup()["ok"])
+        popen.assert_not_called()
+
+
 class ReceiptBridgeTests(BridgeTests):
     """Every bridge test again, plus receipts."""
 

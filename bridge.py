@@ -1066,6 +1066,20 @@ class BusBridge:
     def open_bus_folder(self) -> dict:
         return console_settings.open_folder(str(self._bus_dir))
 
+    def setup_command(self) -> list[str]:
+        app = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, str(Path(__file__).with_name("app.py"))]
+        return app + ["--setup", "--bus-dir", str(self._bus_dir)]
+
+    def open_agent_setup(self) -> dict:
+        """Open agent setup on this bus folder in its own window, to add or remove agents."""
+        if self.readonly: return {"ok": False, "output": "Read-only preview mode."}
+        try:
+            subprocess.Popen(self.setup_command(), cwd=str(self._bus_dir), stdin=subprocess.DEVNULL,
+                             creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        except OSError as e:
+            return {"ok": False, "output": f"Could not open agent setup: {e}"}
+        return {"ok": True, "output": "Agent setup opened. Save there, and the dispatcher picks up the change on its next check."}
+
     # ---- projects (the repository the agents work in) ----
     def _agents_cfg(self) -> dict:
         return agent_setup.read_config(self._bus_dir)["config"].get("agents", {})
