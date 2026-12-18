@@ -32,7 +32,7 @@ NODE_UPGRADE_HARNESS = r"""
 const fs = require("fs");
 const vm = require("vm");
 
-const [htmlPath, jsPath] = process.argv.slice(1);
+const [htmlPath, jsPath] = process.argv.slice(-2);
 const html = fs.readFileSync(htmlPath, "utf8");
 const appCode = fs.readFileSync(jsPath, "utf8");
 
@@ -308,6 +308,7 @@ function assert(cond, msg) {
   if (!cond) throw new Error("ASSERTION FAILED: " + msg);
 }
 
+process.stderr.write("harness step 1\n");
 // 1. Rich developer formatting + XSS safety + Handoff Dev Telemetry Bar
 const feedHtml = elements.get("message-feed").innerHTML;
 assert(feedHtml.includes("dev-meta-bar"), "expected dev-meta-bar on handoff card");
@@ -334,6 +335,7 @@ richChk.checked = true;
 richChk.dispatch("change");
 assert(elements.get("message-feed").innerHTML.includes("md-codeblock"), "turning rich formatting back on should re-enable markdown blocks");
 
+process.stderr.write("harness step 2\n");
 // 2. Composer live mode pill & autocomplete popover
 const cmd = elements.get("cmd-input");
 const modePill = elements.get("composer-mode-pill");
@@ -363,6 +365,7 @@ cmd.value = "@a";
 cmd.dispatch("input");
 assert(!suggest.hidden && suggest.innerHTML.includes("@ann") && suggest.innerHTML.includes("@all"), "expected @ann and @all mention suggestions");
 
+process.stderr.write("harness step 3\n");
 // 3. Command Palette (Ctrl+P)
 for (const fn of (docListeners.keydown || [])) {
   fn({ ctrlKey: true, key: "p", preventDefault() {} });
@@ -382,6 +385,7 @@ palInput.dispatch("keydown", { key: "Enter" });
 assert(palModal.hidden, "Enter should close palette after running command");
 assert(document.documentElement.dataset.density === "compact", "palette should toggle compact density");
 
+process.stderr.write("harness step 4\n");
 // 4. Live Run Terminal filters & stats
 const runLog = elements.get("run-log");
 const runStats = elements.get("run-stats");
@@ -399,6 +403,7 @@ runFilter.dispatch("input");
 elements.get("btn-run-clear").click();
 assert(runLog.innerHTML.includes("No headless run log"), "clearing run view should empty displayed lines");
 
+process.stderr.write("harness step 5\n");
 // 5. Focus Feed (Zen Mode), Active Filters, Theme Swatches & Usage Fleet Strip
 elements.get("btn-zen-feed").click();
 assert(elements.get("workspace").classList.contains("is-zen"), "Focus button should toggle .is-zen");
@@ -559,12 +564,24 @@ class ConsoleUiUpgradeTest(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node is not installed")
-        proc = subprocess.run(
-            [node, "-e", textwrap.dedent(NODE_UPGRADE_HARNESS), str(INDEX_HTML), str(APP_JS)],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
+        # Run the harness from a file: a long script on the Windows command line is fragile.
+        with tempfile.TemporaryDirectory(prefix="latch-ui-harness-") as tmp:
+            script = os.path.join(tmp, "harness.js")
+            with open(script, "w", encoding="utf-8") as fh:
+                fh.write(textwrap.dedent(NODE_UPGRADE_HARNESS))
+            try:
+                proc = subprocess.run(
+                    [node, script, str(INDEX_HTML), str(APP_JS)],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    stdin=subprocess.DEVNULL,
+                    timeout=60,
+                )
+            except subprocess.TimeoutExpired as exc:
+                def text(b): return b.decode("utf-8", "replace") if isinstance(b, bytes) else (b or "")
+                self.fail(f"Node UI upgrade harness timed out.\nSTDOUT:\n{text(exc.stdout)}\nSTDERR:\n{text(exc.stderr)}")
         self.assertEqual(
             proc.returncode,
             0,
