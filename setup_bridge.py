@@ -79,8 +79,8 @@ class SetupBridge:
                         or "skip-permission" in str(arg).lower() for arg in agent.get("cmd", []))]
 
     # ---- programs, folders and permissions ----
-    def get_tools(self):
-        return {"ok": True, "tools": agent_tools.status()}
+    def get_tools(self, force=False):
+        return {"ok": True, "tools": agent_tools.status(bool(force))}
 
     def get_github_access(self):
         return github_access.access()

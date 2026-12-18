@@ -50,6 +50,40 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(groups({"codex", "copilot"})["copilot"], "optional")   # experimental stays optional
         self.assertEqual(groups({"copilot"})["claude"], "required")   # an experimental agent doesn't count
 
+    def test_sign_in_state_uses_each_programs_own_status_check(self):
+        agent_tools._signed_in.clear(); self.addCleanup(agent_tools._signed_in.clear)
+        runs = []
+        def run(argv, **kwargs):
+            runs.append(argv[1:])
+            return mock.Mock(returncode=0 if argv[1:] == ["login", "status"] else 1)
+        home = self.tmp / "home"
+        (home / ".claude").mkdir(parents=True); (home / ".claude" / ".credentials.json").write_text("{}")
+        with mock.patch.object(agent_tools, "executable", side_effect=lambda key: key), \
+                mock.patch.object(agent_tools.subprocess, "run", side_effect=run), \
+                mock.patch.object(Path, "home", return_value=home), mock.patch.dict("os.environ", {}, clear=True):
+            states = agent_tools.signed_in(["codex", "agy", "gh", "claude", "grok", "copilot"])
+        self.assertEqual(states, {"codex": True, "agy": False, "gh": False, "claude": True, "grok": False, "copilot": None})
+        self.assertIn(["login", "--status"], runs); self.assertIn(["auth", "status"], runs)
+        with mock.patch.object(agent_tools, "_check_signed_in", return_value=False) as check:
+            self.assertTrue(agent_tools.signed_in(["codex"])["codex"])   # kept for a minute
+            self.assertFalse(agent_tools.signed_in(["codex"], force=True)["codex"])   # Check again asks now
+        check.assert_called_once_with("codex")
+
+    def test_closing_the_sign_in_window_rechecks_and_shows_signed_in(self):
+        self.addCleanup(agent_tools._signed_in.clear); self.addCleanup(agent_tools._sign_ins.clear)
+        window = mock.Mock(**{"poll.return_value": None})
+        agent_tools._signed_in["codex"] = (agent_tools.time.monotonic(), False)
+        with mock.patch.object(agent_tools, "installed", return_value=True), \
+                mock.patch.object(agent_tools, "_in_window", return_value=window), \
+                mock.patch.object(agent_tools, "_check_signed_in", side_effect=lambda key: key == "codex"):
+            self.assertTrue(agent_tools.sign_in("codex")["ok"])
+            self.assertIn("still open", agent_tools.sign_in("codex")["message"])   # no second window
+            row = next(t for t in agent_tools.status() if t["key"] == "codex")
+            self.assertTrue(row["signingIn"]); self.assertIsNone(row["signedIn"])
+            window.poll.return_value = 0
+            row = next(t for t in agent_tools.status() if t["key"] == "codex")
+        self.assertFalse(row["signingIn"]); self.assertTrue(row["signedIn"])
+
     def test_setup_reports_how_an_install_ended(self):
         self.addCleanup(agent_tools._jobs.clear)
         for code, found, ok, words in ((None, False, None, None), (0, True, True, "is installed"),

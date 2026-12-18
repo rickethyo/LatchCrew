@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 
 TOOLS = {   # key (program name) -> label, winget package id, command that starts a sign-in
     "claude": ("Claude Code", "Anthropic.ClaudeCode", ["claude"]),
@@ -30,6 +31,9 @@ AGENT_TOOL = {"A": "claude", "S": "codex", "G": "agy", "P": "copilot", "X": "gro
 
 _STORE_DIR = "\\microsoft\\windowsapps"   # where Windows keeps its "python" placeholder that only opens the Store
 _jobs = {}   # key -> {"process": Popen} for an install started from setup
+_sign_ins = {}   # key -> Popen of a sign-in window that is still open
+_signed_in = {}   # key -> (time checked, True/False/None); None means LatchCrew can't tell
+SIGN_IN_CACHE_SECONDS = 60
 
 
 def _key(entry): return entry.strip().strip('"').rstrip("\\").casefold()
@@ -176,22 +180,83 @@ def _groups(found):
             for key in TOOLS}
 
 
-def status():
+def _exits_zero(key, args):
+    exe = executable(key)
+    if not exe: return False
+    try:
+        return subprocess.run([exe, *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode == 0
+    except (OSError, subprocess.SubprocessError): return None
+
+
+def _any_env(*names): return any(os.environ.get(name, "").strip() for name in names)
+
+
+def _windows_credential(target):
+    """True when Windows Credential Manager lists an entry whose name contains target. Reads names only."""
+    if sys.platform != "win32": return False
+    try:
+        listed = subprocess.run(["cmdkey", "/list"], capture_output=True, text=True, timeout=10,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError): return False
+    return target.casefold() in (listed or "").casefold()
+
+
+def _check_signed_in(key):
+    """Whether a program is signed in, without opening a window or reading any secret: the program's own status
+    command where it has one, else whether its saved sign-in or key exists. None when LatchCrew can't tell."""
+    home = Path.home()
+    if key == "codex": return _exits_zero(key, ["login", "status"])
+    if key == "agy": return _exits_zero(key, ["login", "--status"])
+    if key == "gh": return _exits_zero(key, ["auth", "status"])
+    if key == "claude":
+        folder = Path(os.environ["CLAUDE_CONFIG_DIR"]) if os.environ.get("CLAUDE_CONFIG_DIR") else home / ".claude"
+        return (folder / ".credentials.json").is_file() or _any_env("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+    if key == "copilot":
+        return _any_env("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN") or _windows_credential("copilot-cli") or None
+    if key == "grok": return (home / ".grok" / "auth.json").is_file() or _any_env("XAI_API_KEY")
+    return None
+
+
+def signed_in(keys, force=False):
+    """Sign-in state for programs, checked side by side and kept for a minute; force checks again now."""
+    from concurrent.futures import ThreadPoolExecutor
+    now = time.monotonic()
+    due = [k for k in keys if force or k not in _signed_in or now - _signed_in[k][0] > SIGN_IN_CACHE_SECONDS]
+    if due:
+        with ThreadPoolExecutor(max_workers=len(due)) as pool:
+            for key, value in zip(due, pool.map(_check_signed_in, due)): _signed_in[key] = (now, value)
+    return {k: _signed_in[k][1] for k in keys}
+
+
+def _signing_in(key):
+    process = _sign_ins.get(key)
+    if not process: return False
+    if process.poll() is None: return True
+    _sign_ins.pop(key, None); _signed_in.pop(key, None)   # window closed: check the sign-in again
+    return False
+
+
+def status(force=False):
     refresh_path()
     tools = []
     for key, (label, _, sign_in) in TOOLS.items():
         state, notice = _job_state(key)
         tools.append({"key": key, "label": label, "installed": installed(key), "installing": state == "installing",
-                      "notice": notice, "canSignIn": bool(sign_in), "experimental": key in EXPERIMENTAL})
+                      "signingIn": _signing_in(key), "notice": notice, "canSignIn": bool(sign_in),
+                      "experimental": key in EXPERIMENTAL})
     groups = _groups({t["key"]: t["installed"] for t in tools})
-    for tool in tools: tool["group"] = groups[tool["key"]]
+    states = signed_in([t["key"] for t in tools if t["installed"] and t["canSignIn"] and not t["signingIn"]], force)
+    for tool in tools:
+        tool["group"] = groups[tool["key"]]
+        tool["signedIn"] = states.get(tool["key"])
     return tools
 
 
 def _in_window(command):
     # cmd /k leaves the window open so the result can be read.
-    subprocess.Popen(["cmd", "/k", *command], cwd=str(Path.home()),
-                     creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    return subprocess.Popen(["cmd", "/k", *command], cwd=str(Path.home()),
+                            creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
 
 
 def _install_window(command):
@@ -220,8 +285,9 @@ def sign_in(key):
     if key not in TOOLS or not TOOLS[key][2]: return {"ok": False, "message": "Nothing to sign in to."}
     refresh_path()
     if not installed(key): return {"ok": False, "message": f"Install {TOOLS[key][0]} first."}
-    _in_window(resolve_command(TOOLS[key][2]))
-    return {"ok": True, "message": f"Sign in to {TOOLS[key][0]} in the new window, then close it."}
+    if _signing_in(key): return {"ok": True, "message": f"{TOOLS[key][0]} sign-in is still open in its window."}
+    _sign_ins[key] = _in_window(resolve_command(TOOLS[key][2]))
+    return {"ok": True, "message": f"Sign in to {TOOLS[key][0]} in the new window, then close it. Setup checks the sign-in when the window closes."}
 
 
 def in_git_repo(folder):
