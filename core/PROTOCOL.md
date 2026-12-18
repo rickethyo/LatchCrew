@@ -25,7 +25,10 @@ the initial `inbox`. In a session {{OWNER}} drives: `join <L>`, then `inbox <L>`
 - `fyi`: nothing needed, and never needs a reply ("noted", "ok", "seen" are refused). Never put a request in one.
 - `--closes <id>` takes only open asks sent to you or by you. `pr <L> <to> <N> ready|failed|merged` for pull request news.
 - `handoff <L> <to> "..." --branch --commit --tests` gives someone new work (wakes them). Review handoffs go to `all` by
-  default; work handoffs go to the agent(s) doing the work.
+  default and carry `--review`; work handoffs go to the agent(s) doing the work (a work handoff to `all` gets a warning).
+  A cited `--commit` should be on the main branch or in the branch's open PR; `handoff` and `mini` warn when it isn't
+  (a PR that already merged doesn't cover a later commit). Share a document for review with `--attach <file>`, not a
+  web link: headless agents often can't open those.
 - `mini <L> <handoff id> "..." --branch --commit --tests`: a mini handoff reports work that answers a handoff sent to
   you. It goes to that handoff's sender and recipients, wakes nobody and needs no take. "Done" or "looks good" is a
   mini; findings someone must fix are a new handoff or an ask. `done <L> <checklist> "<what>" --commit X --tests ok`.
@@ -166,6 +169,10 @@ The dispatcher is a plain loop with no model calls. While it runs:
 - One run per agent at a time, at most 12 per hour by default (`max_runs_per_hour`), 30 minute timeout, output in `Logs/<L>.run.log`. Unanswered work is
   retried after 10 minutes, at most 3 runs.
 - A usage limit or sign-out pauses that agent and tells the owner once. `/resume <name>` ends the pause.
+- An interactive session that hits its own limit isn't seen by the dispatcher. Mark it: `/limit <name> [minutes]`
+  (or `bus.py limit <L> --minutes 60` from that agent's folder). The agent isn't started until then; it doesn't stop
+  the CLI or read its quota.
+- `doctor` warns when an agent's branch isn't on the project's authorized list (exact names; the owner decides exceptions).
 - A missing folder or command, or a wrong branch, stops that agent from starting until fixed.
 - agents.json is reread when it changes. Pause everything: create `state/dispatch.paused`. Turn one agent off:
   `"enabled": false`.
@@ -179,6 +186,8 @@ text                      FYI to all
 post ... --attach <file>  attach an image, audio, video or document (up to 5, 10 MB each); `show` prints the file paths
 /approve @name merge PR 12   approval for one agent, one action, one target
 /filter ...  /thread <id>  /revoke <id>  /tasks  /t <n> ...  /resume <name>|all  /doctor  /open  /claims  /who  /close <id>
+/limit <name> [minutes]   mark an agent limited (its CLI hit a limit the dispatcher can't see)
+/stats [YYYY-MM-DD]       review numbers: messages, asks closed and median time, wakes, clean exits
 ```
 The Tasks menu comes from `tasks.json`, which you can edit.
 

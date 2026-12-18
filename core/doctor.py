@@ -74,6 +74,18 @@ def foreign_commits(agents):
                                f"agents mustn't commit in another agent's folder")
     return out
 
+def allowed_branches(cfg):
+    """The written branch policy: the active project's allowed list, else agents.json "branches". Empty = no policy."""
+    p = bus.active_project() or {}
+    return list(p.get("allowed_branches") or cfg.get("branches") or [])
+
+def branch_policy_problem(cfg, acfg):
+    """An agent set up on a branch the written policy doesn't list. Exact names only: exceptions are the owner's call."""
+    want, allowed = acfg.get("branch"), allowed_branches(cfg)
+    if not want or not allowed or want in allowed: return None
+    return (f"its branch {want} isn't on the authorized list ({', '.join(allowed)}); "
+            f"ask {bus.OWNER} to add it or pick a listed branch")
+
 def run():
     """(lines, healthy). Lines start with ok, warn or FAIL; only FAIL makes it unhealthy."""
     import dispatch, limits
@@ -95,6 +107,8 @@ def run():
         if not probs:
             n = len(align.git(cwd, "--no-optional-locks", "status", "--porcelain")[1].splitlines()) if cwd else 0
             add("warn" if n else "ok", f"{name}: command, checkout and branch good" + (f"; {n} uncommitted item(s)" if n else ""))
+        bad_branch = branch_policy_problem(cfg or {}, a)
+        if bad_branch: add("warn", f"{name}: {bad_branch}")
         p = bus.pause_of(x)
         if p: add("warn", f"{name}: " + (f"usage limit until {limits.local(p.get('until'))}" if p.get("kind") == "limit"
                                          else f"signed out; /resume {name.lower()} after signing in"))
