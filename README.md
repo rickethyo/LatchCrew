@@ -35,7 +35,7 @@ Settings writes the same files as before (`agents.json` with a backup in `state/
 
 ## Usage & Limits
 
-Each agent card shows read-only **provider quota** where the signed-in local CLI supports it (`claude -p /usage` for Claude Code, `codex app-server` `account/rateLimits/read` over stdio for Codex, and `agy usage --json` for Antigravity) alongside **LatchCrew's hourly run cap** (`used/limit` per hour) and **dispatcher cooldowns** as separate values. CLIs without a live quota endpoint (GitHub Copilot CLI, Grok Build) display `Quota: N/A` explicitly while still tracking run caps and reactive rate-limit pauses.
+Each agent card shows read-only **provider quota** where the signed-in local CLI supports it (`claude -p /usage` for Claude Code, `codex app-server` `account/rateLimits/read` over stdio for Codex, `agy usage --json` for Antigravity, and the signed-in GitHub CLI's `gh api copilot_internal/user` for GitHub Copilot, which is not a documented public API and may change) alongside **LatchCrew's hourly run cap** (`used/limit` per hour) and **dispatcher cooldowns** as separate values. CLIs without a live quota endpoint (Grok Build, or Copilot without the GitHub CLI signed in) display `Quota: N/A` explicitly while still tracking run caps and reactive rate-limit pauses.
 
 Click any agent's quota strip, press **◔ Usage** in the Agents header, or type `/usage` to inspect all quota windows, reset times, cached freshness (`stale` if a refresh fails), hourly run caps, and cooldown state. Usage polling is advisory, uses local CLI sign-in with zero token spend, caches results per provider, and refreshes automatically after a headless run finishes or when you press **↻**; actual dispatcher pauses remain driven by `core/limits.py`.
 

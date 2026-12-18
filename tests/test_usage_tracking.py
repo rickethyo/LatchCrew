@@ -150,6 +150,46 @@ CLAUDE_STREAM_SAMPLE = "\n".join([
 ])
 
 
+COPILOT_SAMPLE = json.dumps({
+    "copilot_plan": "individual",
+    "quota_reset_date_utc": "2027-01-01T00:00:00.000Z",
+    "quota_snapshots": {
+        "chat": {"quota_id": "chat", "percent_remaining": 94.8, "has_quota": True, "unlimited": False, "entitlement": 200, "remaining": 189},
+        "completions": {"quota_id": "completions", "percent_remaining": 98.2, "has_quota": True, "unlimited": False, "entitlement": 2000, "remaining": 1964},
+        "premium_interactions": {"quota_id": "premium_interactions", "percent_remaining": 0.0, "has_quota": False, "unlimited": False, "entitlement": 0, "remaining": 0},
+    },
+})
+
+
+class CopilotUsageTests(unittest.TestCase):
+    def test_parses_metered_buckets_and_skips_absent_quota(self):
+        obs = agent_usage.parse_copilot_usage(COPILOT_SAMPLE, observed_at="2026-12-18T00:00:00Z")
+        self.assertEqual(obs["status"], "ok")
+        self.assertEqual([b["id"] for b in obs["buckets"]], ["copilot-chat", "copilot-completions"])
+        self.assertEqual(obs["primary"]["id"], "copilot-chat")
+        self.assertEqual(obs["primary"]["remainingPct"], 95)
+        self.assertEqual(obs["primary"]["resetsAt"], "2027-01-01T00:00:00Z")
+        self.assertEqual(obs["plan"], "individual")
+
+    def test_unlimited_and_garbage_degrade(self):
+        unlimited = json.dumps({"quota_snapshots": {"chat": {"unlimited": True}}})
+        self.assertEqual(agent_usage.parse_copilot_usage(unlimited)["status"], "summary")
+        self.assertEqual(agent_usage.parse_copilot_usage("not json")["status"], "unavailable")
+
+    def test_probe_without_gh_is_unavailable_and_runs_no_process(self):
+        with mock.patch("agent_usage.shutil.which", return_value=None), mock.patch("agent_usage.subprocess.run") as run:
+            obs = agent_usage.probe_copilot()
+        self.assertEqual(obs["status"], "unavailable")
+        run.assert_not_called()
+
+    def test_probe_uses_gh_api(self):
+        done = subprocess.CompletedProcess([], 0, stdout=COPILOT_SAMPLE, stderr="")
+        with mock.patch("agent_usage.shutil.which", return_value="gh"), mock.patch("agent_usage.subprocess.run", return_value=done) as run:
+            obs = agent_usage.probe_provider("copilot")
+        self.assertEqual(obs["status"], "ok")
+        self.assertEqual(run.call_args.args[0], ["gh", "api", "copilot_internal/user"])
+
+
 class UsageParserTests(unittest.TestCase):
     def test_parse_agy_usage_normalizes_buckets_and_matches_model_group(self):
         obs = agent_usage.parse_agy_usage(AGY_SAMPLE, observed_at="2026-12-18T02:00:00Z")
@@ -386,8 +426,8 @@ class UsageTrackerTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
         # Unsupported provider never probes.
-        copilot = tracker.snapshot_for_agent("P", ["copilot", "-p", "{prompt}"])
-        self.assertEqual(copilot["status"], "unsupported")
+        grok = tracker.snapshot_for_agent("X", ["grok", "-p", "{prompt}"])
+        self.assertEqual(grok["status"], "unsupported")
         self.assertEqual(calls, [])
 
         # Supported Claude seat cold start reports claude -p /usage source without synchronous probe.
