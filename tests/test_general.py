@@ -176,7 +176,7 @@ CORE = Path(__file__).resolve().parents[1] / "core"
 
 
 class AtAllTests(unittest.TestCase):
-    def test_at_all_asks_every_agent_and_the_quiet_forms_stay_quiet(self):
+    def test_explicit_group_question_asks_every_agent_and_the_quiet_forms_stay_quiet(self):
         import shutil, types
         with tempfile.TemporaryDirectory() as folder:
             for name in ("bus.py", "party_names.py", "receipt_store.py"):
@@ -186,8 +186,12 @@ class AtAllTests(unittest.TestCase):
             try:
                 import bus
                 state = types.SimpleNamespace(topic=None, mute=set(), full=False)
-                for line in ("@all say hello", "!fyi @all a note", "just a note"):
-                    bus.run_line(line, state, out=lambda *a: None)
+                out = []
+                self.assertFalse(bus.run_line("@all say hello", state, out=out.append))
+                self.assertIn("Name one recipient", "\n".join(out))
+                self.assertEqual(bus.load(), [])
+                for line in ("/ask-all say hello", "!fyi @all a note", "just a note"):
+                    self.assertTrue(bus.run_line(line, state, out=out.append))
                 msgs = bus.load()
                 self.assertEqual([m.kind for m in msgs], ["ask", "fyi", "fyi"])
                 self.assertEqual(bus.open_asks(msgs)[0].waiting, ["A", "S", "G"])

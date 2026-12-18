@@ -33,7 +33,10 @@ When the main checkout is named `Include`, new worktrees use its parent folder's
 `Example\Example-Copilot` alongside `Example\Include`.
 
 To change agents, permission levels, timing, names or the theme later, press **⚙ Settings** in the console header.
-Each handoff gets one headless attempt per agent. Unanswered asks and approvals can get up to three.
+Name one recipient on each implementation ask or handoff. For independent answers from the crew, use
+`/ask-all` in Conversation or `--shared` with `bus.py post --ask`. Use `bus.py handoff --review` for group reviews.
+Older group work stays in Conversation. Send a new ask or handoff to a named recipient to start it.
+Each handoff gets one headless attempt per recipient. Unanswered asks and approvals can get up to three.
 
 To attach a test result to a handoff or mini, use the full tested `--commit` and `--evidence tests=pass`. Use
 `--pr NUMBER` to identify the pull request. Run `bus.py handoff --help` or `bus.py mini --help` for other evidence flags.

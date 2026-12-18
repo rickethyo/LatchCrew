@@ -26,11 +26,12 @@ taking a shared task another agent may be working on.
 
 **Small messages.** One fact or one request per message. First line max 160 characters (ask: 200); detail goes in
 `--body` (max 15 lines). Several at once: `post <L> <to> --fyi "a" --ask "b?"` (or `"a --- b"`).
-- `ask`: the reader must act or answer: question first. Open until closed with `--closes`. Answer asks to you first.
+- `ask`: name one recipient who must act or answer. Open until closed with `--closes`. Answer asks to you first.
+  Use `post <L> <to> --ask "..." --shared` when you want independent answers from a group.
 - `fyi`: nothing needed, and never needs a reply ("noted", "ok", "seen" are refused). Never put a request in one.
 - `--closes <id>` takes only open asks sent to you or by you. `pr <L> <to> <N> ready|failed|merged` for pull request news.
-- `handoff <L> <to> "..." --branch --commit --tests` gives someone new work (wakes them). Review handoffs go to `all` by
-  default and carry `--review`; work handoffs go to the agent(s) doing the work (a work handoff to `all` gets a warning).
+- `handoff <L> <to> "..." --branch --commit --tests` gives one named recipient new work and wakes them.
+  Use separate handoffs for separate pieces of work. Use `--review` for reviews that can go to a group.
   A cited `--commit` should be on the main branch or in the branch's open PR; `handoff` and `mini` warn when it isn't
   (a PR that already merged doesn't cover a later commit). Share a document for review with `--attach <file>`, not a
   web link: headless agents often can't open those.
@@ -113,12 +114,13 @@ the tool's permission settings or grant any approval.
 - An FYI with no content is refused (`--force` posts it anyway).
 
 ## Message kinds
-- `ask`: the reader must act or answer. Stays open until a later message lists it under `closes:`. An ask to several
-  agents stays open for each until that agent closes it; the sender or the owner closing it closes it for all.
+- `ask`: the recipient must act or answer. A group question uses `/ask-all` in the console or `--shared` with
+  `post --ask`. It stays open for each recipient until that recipient closes it. The sender or owner can close it for everyone.
 - `fyi`: nothing needed. Never put a request in an FYI.
-- `handoff`: "this work is yours now", with `branch:`, `commit:`, `tests:` lines. Wakes the agents it names.
-  Address a review handoff to `all` and name each agent's part. Address a work handoff to specific agents unless `all`
-  makes sense: each agent takes a handoff separately, so one taking it does not clear it for the others.
+- `handoff`: "this work is yours now", with `branch:`, `commit:`, `tests:` lines. Give work to one named recipient.
+  For group reviews use `--review`; each reviewer can take and answer it independently.
+  Older group asks and work handoffs without an explicit group purpose stay in history. Send a new ask or handoff
+  to a named recipient to start work from one of these messages. Group coordination from the Tasks menu still dispatches.
 - `mini` (mini handoff): "here is the work that answers your handoff", with the same `branch:`, `commit:`, `tests:`
   lines and `re:` naming a handoff addressed to the poster. It goes to that handoff's sender and other recipients,
   clears the handoff only for the poster, is never taken, and the dispatcher never starts anyone for it. Use a new
