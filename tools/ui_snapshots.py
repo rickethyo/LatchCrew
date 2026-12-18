@@ -1,0 +1,842 @@
+"""Visual QA screenshot harness for LatchCrew UI themes.
+
+Serves ``ui/`` locally with a deterministic fixture ``window.__STATIC_SNAPSHOT__``
+and ``window.__STATIC_THEME__``, then drives headless Chromium (Microsoft Edge,
+Google Chrome, or Chromium) to capture one PNG per theme.
+
+Usage:
+    python tools/ui_snapshots.py
+    python tools/ui_snapshots.py --out dist/ui-snapshots --viewport 1600x960
+    python tools/ui_snapshots.py --themes mardi_gras,light --scale 1
+"""
+from __future__ import annotations
+
+import argparse
+import functools
+import http.server
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+from pathlib import Path
+from typing import Iterable
+
+ROOT = Path(__file__).resolve().parent.parent
+UI_DIR = ROOT / "ui"
+DEFAULT_OUT_DIR = ROOT / "dist" / "ui-snapshots"
+THEMES: tuple[str, ...] = ("mardi_gras", "christmas", "obsidian", "light", "xp")
+DEFAULT_VIEWPORT: tuple[int, int] = (1600, 960)
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def _app_version() -> str:
+    try:
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        import app_version  # type: ignore
+
+        ver = getattr(app_version, "VERSION", "")
+        if isinstance(ver, str) and ver.strip():
+            return ver.strip()
+    except Exception:
+        pass
+    return "9.2.4"
+
+
+def build_fixture_snapshot(version: str | None = None) -> dict:
+    """Return a deterministic, privacy-safe fixture snapshot for visual QA.
+
+    Uses generic fixture names only (Ann, Ben, Sam, Owner) and exercises
+    running/idle/limited agent cards, usage meters, Needs You approvals,
+    rich markdown handoffs with dev telemetry, mini handoffs, open asks,
+    checklists, claims, and live runs.
+    """
+    ver = version or _app_version()
+
+    msg_r1 = {
+        "id": "R1",
+        "frm": "Owner",
+        "letter": "R",
+        "color": "#22C55E",
+        "icon": "★",
+        "session": "",
+        "to": ["Ben"],
+        "topic": "ui-qa",
+        "kind": "ask",
+        "when": "2026-12-18T14:10:00Z",
+        "timeShort": "14:10:00",
+        "dateShort": "12-18 14:10",
+        "re": [],
+        "closes": [],
+        "waiting": ["Ben"],
+        "subject": "Add visual snapshot harness for all five themes",
+        "body": "Render all five themes from a deterministic fixture snapshot so layout and colour regressions are visible before review.",
+        "isOpenAsk": True,
+        "isRevoked": False,
+        "isChatApprove": False,
+        "branch": "",
+        "commit": "",
+        "tests": "",
+        "purpose": "",
+        "receipts": [
+            {"letter": "S", "name": "Ben", "session_kind": "cli", "time": "2026-12-18T14:10:30Z", "how": "show"},
+        ],
+        "taken": ["Ben"],
+        "needsTake": False,
+    }
+
+    msg_s1 = {
+        "id": "S1",
+        "frm": "Ben",
+        "letter": "S",
+        "color": "#38BDF8",
+        "icon": "▲",
+        "session": "cli",
+        "to": ["Ann", "Sam"],
+        "topic": "ui-qa",
+        "kind": "handoff",
+        "when": "2026-12-18T14:22:00Z",
+        "timeShort": "14:22:00",
+        "dateShort": "12-18 14:22",
+        "re": ["R1"],
+        "closes": [],
+        "waiting": [],
+        "subject": "Review PR #14: five-theme headless snapshot harness",
+        "body": (
+            "### What changed\n"
+            "- Added `tools/ui_snapshots.py` with zero external dependencies\n"
+            "- Captures **mardi_gras**, **christmas**, **obsidian**, **light**, and **xp**\n\n"
+            "```python\n"
+            "python tools/ui_snapshots.py --out dist/ui-snapshots\n"
+            "```"
+        ),
+        "isOpenAsk": False,
+        "isRevoked": False,
+        "isChatApprove": False,
+        "branch": "codex/main",
+        "commit": "a1b2c3d4e5f6",
+        "tests": "311 unittest ok",
+        "purpose": "review",
+        "receipts": [
+            {"letter": "A", "name": "Ann", "session_kind": "cli", "time": "2026-12-18T14:24:00Z", "how": "show"},
+        ],
+        "taken": ["Ann"],
+        "needsTake": False,
+    }
+
+    msg_a1 = {
+        "id": "A1",
+        "frm": "Ann",
+        "letter": "A",
+        "color": "#F59E0B",
+        "icon": "◆",
+        "session": "cli",
+        "to": ["Ben", "Sam"],
+        "topic": "ui-qa",
+        "kind": "mini",
+        "when": "2026-12-18T14:26:00Z",
+        "timeShort": "14:26:00",
+        "dateShort": "12-18 14:26",
+        "re": ["S1"],
+        "closes": [],
+        "waiting": [],
+        "subject": "Looks good: verified all 5 PNG renders and clean fixture data.",
+        "body": "Checked contrast and layout at 1600x960 across all five themes.",
+        "isOpenAsk": False,
+        "isRevoked": False,
+        "isChatApprove": False,
+        "branch": "claude/main",
+        "commit": "a1b2c3d4e5f6",
+        "tests": "5 theme PNGs inspected",
+        "purpose": "",
+        "receipts": [],
+        "taken": [],
+        "needsTake": False,
+    }
+
+    msg_a2 = {
+        "id": "A2",
+        "frm": "Ann",
+        "letter": "A",
+        "color": "#F59E0B",
+        "icon": "◆",
+        "session": "cli",
+        "to": ["Owner"],
+        "topic": "release",
+        "kind": "ask",
+        "when": "2026-12-18T14:28:00Z",
+        "timeShort": "14:28:00",
+        "dateShort": "12-18 14:28",
+        "re": [],
+        "closes": [],
+        "waiting": ["Owner"],
+        "subject": "Approve merge of PR #14 (five-theme snapshot harness)?",
+        "body": "CI is green and all 5 theme screenshots are attached to S1.",
+        "isOpenAsk": True,
+        "isRevoked": False,
+        "isChatApprove": False,
+        "branch": "",
+        "commit": "",
+        "tests": "",
+        "purpose": "",
+        "receipts": [],
+        "taken": [],
+        "needsTake": False,
+    }
+
+    msg_g1 = {
+        "id": "G1",
+        "frm": "Sam",
+        "letter": "G",
+        "color": "#A78BFA",
+        "icon": "●",
+        "session": "cli",
+        "to": ["all"],
+        "topic": "tokens",
+        "kind": "fyi",
+        "when": "2026-12-18T14:30:00Z",
+        "timeShort": "14:30:00",
+        "dateShort": "12-18 14:30",
+        "re": [],
+        "closes": [],
+        "waiting": [],
+        "subject": "Token contrast audit completed for dark and light content surfaces",
+        "body": "Flagged muted text and light status pairs that need tightening before Phase 2.",
+        "isOpenAsk": False,
+        "isRevoked": False,
+        "isChatApprove": False,
+        "branch": "",
+        "commit": "",
+        "tests": "",
+        "purpose": "",
+        "receipts": [],
+        "taken": [],
+        "needsTake": False,
+    }
+
+    messages = [msg_r1, msg_s1, msg_a1, msg_a2, msg_g1]
+    threads = [
+        {
+            "id": "R1",
+            "root": msg_r1,
+            "messages": [msg_r1, msg_s1, msg_a1],
+            "reply_count": 2,
+            "open_count": 1,
+            "unread_count": 0,
+            "latest_when": msg_a1["when"],
+        },
+        {
+            "id": "A2",
+            "root": msg_a2,
+            "messages": [msg_a2],
+            "reply_count": 0,
+            "open_count": 1,
+            "unread_count": 1,
+            "latest_when": msg_a2["when"],
+        },
+        {
+            "id": "G1",
+            "root": msg_g1,
+            "messages": [msg_g1],
+            "reply_count": 0,
+            "open_count": 0,
+            "unread_count": 0,
+            "latest_when": msg_g1["when"],
+        },
+    ]
+
+    return {
+        "busDir": "/sample/latchcrew",
+        "readonly": False,
+        "version": ver,
+        "updater": {
+            "phase": "idle",
+            "currentVersion": ver,
+            "latestVersion": ver,
+            "updateAvailable": False,
+            "verified": False,
+            "progress": {"percent": None},
+            "release": None,
+        },
+        "dispatcher": {"running": True, "paused": False, "warn": ""},
+        "shownAgents": ["A", "S", "G"],
+        "parties": {
+            "A": {"icon": "◆", "color": "#F59E0B", "name": "Ann"},
+            "S": {"icon": "▲", "color": "#38BDF8", "name": "Ben"},
+            "G": {"icon": "●", "color": "#A78BFA", "name": "Sam"},
+            "R": {"icon": "★", "color": "#22C55E", "name": "Owner"},
+        },
+        "usageMeta": {
+            "refreshing": False,
+            "auto": True,
+            "supportedProviders": ["claude", "codex", "antigravity"],
+        },
+        "agents": [
+            {
+                "letter": "A",
+                "name": "Ann",
+                "role": "Claude",
+                "icon": "◆",
+                "color": "#F59E0B",
+                "running": False,
+                "state": "idle",
+                "stateLabel": "IDLE",
+                "session": "cli",
+                "finishedAt": "2026-12-18T14:28:10Z",
+                "status": "Reviewed PR #14 across 5 themes",
+                "alert": "",
+                "alertKind": "",
+                "minsAgo": 2,
+                "usage": {
+                    "status": "ok",
+                    "primary": {"id": "5h", "name": "5h", "label": "5h", "remainingPct": 78, "usedPct": 22},
+                    "buckets": [
+                        {"id": "5h", "name": "5h", "label": "5h", "remainingPct": 78, "usedPct": 22},
+                        {"id": "7d", "name": "7d", "label": "7d", "remainingPct": 86, "usedPct": 14},
+                    ],
+                    "runCap": {"used": 2, "limit": 12, "timeoutMinutes": 30, "reached": False},
+                    "cooldown": {"active": False, "kind": "", "until": "", "untilLocal": "", "reason": ""},
+                },
+            },
+            {
+                "letter": "S",
+                "name": "Ben",
+                "role": "Codex",
+                "icon": "▲",
+                "color": "#38BDF8",
+                "running": True,
+                "state": "running",
+                "stateLabel": "RUNNING",
+                "session": "cli",
+                "finishedAt": "",
+                "status": "Running visual QA snapshot suite",
+                "alert": "",
+                "alertKind": "",
+                "minsAgo": 0,
+                "usage": {
+                    "status": "ok",
+                    "primary": {"id": "5h", "name": "5h", "label": "5h", "remainingPct": 34, "usedPct": 66},
+                    "buckets": [
+                        {"id": "5h", "name": "5h", "label": "5h", "remainingPct": 34, "usedPct": 66},
+                        {"id": "7d", "name": "7d", "label": "7d", "remainingPct": 62, "usedPct": 38},
+                    ],
+                    "runCap": {"used": 5, "limit": 12, "timeoutMinutes": 30, "reached": False},
+                    "cooldown": {"active": False, "kind": "", "until": "", "untilLocal": "", "reason": ""},
+                },
+            },
+            {
+                "letter": "G",
+                "name": "Sam",
+                "role": "Antigravity",
+                "icon": "●",
+                "color": "#A78BFA",
+                "running": False,
+                "state": "paused",
+                "stateLabel": "LIMITED",
+                "session": "cli",
+                "finishedAt": "2026-12-18T14:30:05Z",
+                "status": "Token contrast audit complete",
+                "alert": "Limited until 10:30 PM",
+                "alertKind": "limit",
+                "minsAgo": 4,
+                "usage": {
+                    "status": "ok",
+                    "primary": {"id": "5h", "name": "5h", "label": "5h", "remainingPct": 0, "usedPct": 100},
+                    "buckets": [
+                        {"id": "5h", "name": "5h", "label": "5h", "remainingPct": 0, "usedPct": 100},
+                    ],
+                    "runCap": {"used": 12, "limit": 12, "timeoutMinutes": 30, "reached": True},
+                    "cooldown": {
+                        "active": True,
+                        "kind": "limit",
+                        "until": "2026-12-18T22:30:00Z",
+                        "untilLocal": "10:30 PM",
+                        "reason": "5h quota window reached",
+                    },
+                },
+            },
+        ],
+        "needs": [
+            {
+                "key": "msg:A2",
+                "severity": "warn",
+                "badge": "APPROVAL",
+                "id": "A2",
+                "frm": "Ann",
+                "icon": "◆",
+                "color": "#F59E0B",
+                "text": "Approve merge of PR #14 (five-theme snapshot harness)?",
+                "hint": "Reply @ann or /approve @ann merge 14",
+            },
+            {
+                "key": "agent:G",
+                "severity": "warn",
+                "badge": "PAUSED",
+                "id": "G",
+                "frm": "Sam",
+                "icon": "●",
+                "color": "#A78BFA",
+                "text": "Sam: Limited until 10:30 PM",
+                "hint": "/resume sam",
+            },
+        ],
+        "openAsks": [
+            {
+                "key": "msg:R1",
+                "id": "R1",
+                "frm": "Owner",
+                "icon": "★",
+                "color": "#22C55E",
+                "waiting": ["Ben"],
+                "text": "Add visual snapshot harness for all five themes",
+                "when": "2026-12-18T14:10:00Z",
+            },
+        ],
+        "checklists": [
+            {
+                "key": "list:v10-phase1",
+                "slug": "v10-phase1",
+                "members": [
+                    {"name": "Ann", "done": True},
+                    {"name": "Ben", "done": True},
+                    {"name": "Sam", "done": False},
+                ],
+            },
+        ],
+        "claims": [
+            {
+                "slug": "v10-phase1-snapshots",
+                "owner": "Sam",
+                "repo": "SampleApp",
+                "paths": ["tools/ui_snapshots.py", "tests/test_ui_snapshots.py"],
+            },
+        ],
+        "tasks": [
+            {"n": 1, "name": "Visual QA", "help": "Capture five-theme PNGs", "usage": "/t 1"},
+        ],
+        "topics": ["release", "tokens", "ui-qa"],
+        "messages": messages,
+        "threads": threads,
+        "totalMessages": len(messages),
+        "runs": {
+            "A": [
+                {"kind": "banner", "text": "===== 2026-12-18T14:24:00Z started ====="},
+                {"kind": "tool", "text": "read_file: dist/ui-snapshots/mardi_gras.png"},
+                {"kind": "result", "text": "PNG 1600x960 verified"},
+                {"kind": "text", "text": "All 5 themes render cleanly with no clipped labels."},
+                {"kind": "finished", "text": "finished: ok 3 turns"},
+            ],
+            "S": [
+                {"kind": "banner", "text": "===== 2026-12-18T14:29:00Z started ====="},
+                {"kind": "tool", "text": "run_command: python -m unittest discover -s tests"},
+                {"kind": "result", "text": "Ran 311 tests in 8.4s — OK"},
+                {"kind": "text", "text": "Preparing review handoff with 5 theme screenshots."},
+            ],
+            "G": [],
+        },
+        "doctor": {"running": False, "ran": True, "lines": ["OK bus layout valid", "OK 3 active agents"]},
+    }
+
+
+def parse_viewport(spec: str) -> tuple[int, int]:
+    """Parse ``WIDTHxHEIGHT`` viewport strings into positive integers."""
+    m = re.fullmatch(r"\s*(\d+)\s*[xX]\s*(\d+)\s*", spec or "")
+    if not m:
+        raise ValueError(f"Invalid viewport {spec!r}; expected WIDTHxHEIGHT (e.g. 1600x960)")
+    w, h = int(m.group(1)), int(m.group(2))
+    if w < 320 or h < 240 or w > 7680 or h > 4320:
+        raise ValueError(f"Viewport {w}x{h} out of supported range (320x240 .. 7680x4320)")
+    return w, h
+
+
+def resolve_themes(spec: str | Iterable[str]) -> list[str]:
+    """Resolve ``all`` or a comma-separated list of theme IDs."""
+    if isinstance(spec, str):
+        raw = [part.strip() for part in spec.split(",") if part.strip()]
+    else:
+        raw = [str(part).strip() for part in spec if str(part).strip()]
+    if not raw or raw == ["all"]:
+        return list(THEMES)
+    out: list[str] = []
+    for item in raw:
+        if item == "all":
+            for t in THEMES:
+                if t not in out:
+                    out.append(t)
+            continue
+        if item not in THEMES:
+            raise ValueError(f"Unknown theme {item!r}; valid themes: {', '.join(THEMES)}")
+        if item not in out:
+            out.append(item)
+    return out
+
+
+def _safe_json_for_script(obj: object) -> str:
+    """Serialize JSON safely for embedding inside an HTML ``<script>`` tag."""
+    raw = json.dumps(obj, ensure_ascii=True, separators=(",", ":"))
+    return raw.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
+def inject_static_snapshot(
+    html: str,
+    snapshot: dict,
+    theme: str,
+    project_name: str = "SampleApp",
+) -> str:
+    """Inject ``__STATIC_THEME__`` and ``__STATIC_SNAPSHOT__`` into ``ui/index.html``."""
+    if theme not in THEMES:
+        raise ValueError(f"Unknown theme {theme!r}; valid themes: {', '.join(THEMES)}")
+    theme_json = _safe_json_for_script(theme)
+    snap_json = _safe_json_for_script(snapshot)
+    proj_json = _safe_json_for_script(project_name)
+    bootstrap = (
+        "<script>\n"
+        "(function(){\n"
+        "  try { localStorage.clear(); } catch (_) {}\n"
+        f"  window.__STATIC_THEME__ = {theme_json};\n"
+        f"  window.__STATIC_SNAPSHOT__ = {snap_json};\n"
+        "  window.addEventListener('DOMContentLoaded', function(){\n"
+        f"    var el = document.getElementById('project-chip-name');\n"
+        f"    if (el) el.textContent = {proj_json};\n"
+        "  });\n"
+        "})();\n"
+        "</script>\n"
+    )
+    anchor = '<script src="turnhub-ambient.js"></script>'
+    if anchor in html:
+        return html.replace(anchor, bootstrap + "  " + anchor, 1)
+    if "</body>" in html:
+        return html.replace("</body>", bootstrap + "</body>", 1)
+    return html + bootstrap
+
+
+def find_browser(explicit: str | None = None, env: dict[str, str] | None = None) -> Path | None:
+    """Locate a headless-capable Chromium binary (Edge, Chrome, or Chromium)."""
+    env_map = os.environ if env is None else env
+    if explicit:
+        p = Path(explicit)
+        return p if p.is_file() else None
+
+    env_browser = env_map.get("LATCHCREW_SNAPSHOT_BROWSER", "").strip()
+    if env_browser:
+        p = Path(env_browser)
+        if p.is_file():
+            return p
+
+    for cmd in ("msedge", "chrome", "google-chrome", "chromium", "chromium-browser"):
+        found = shutil.which(cmd)
+        if found:
+            return Path(found)
+
+    candidates: list[Path] = []
+    if sys.platform == "win32":
+        pf = env_map.get("ProgramFiles", r"C:\Program Files")
+        pfx86 = env_map.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+        local = env_map.get("LocalAppData", "")
+        for base in (pfx86, pf, local):
+            if not base:
+                continue
+            candidates.append(Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe")
+            candidates.append(Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe")
+            candidates.append(Path(base) / "Chromium" / "Application" / "chrome.exe")
+    elif sys.platform == "darwin":
+        candidates.extend(
+            [
+                Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+                Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+                Path("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+            ]
+        )
+    else:
+        candidates.extend(
+            [
+                Path("/usr/bin/google-chrome"),
+                Path("/usr/bin/chromium"),
+                Path("/usr/bin/chromium-browser"),
+                Path("/usr/bin/microsoft-edge"),
+            ]
+        )
+
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def read_png_dimensions(path: Path) -> tuple[int, int]:
+    """Validate PNG magic bytes and return ``(width, height)`` from IHDR."""
+    data = path.read_bytes()
+    if len(data) < 24 or data[:8] != PNG_SIGNATURE:
+        raise ValueError(f"{path} is not a valid PNG file")
+    if data[12:16] != b"IHDR":
+        raise ValueError(f"{path} is missing a PNG IHDR chunk")
+    width, height = struct.unpack(">II", data[16:24])
+    if width <= 0 or height <= 0:
+        raise ValueError(f"{path} has invalid dimensions {width}x{height}")
+    return width, height
+
+
+class _QuietSnapshotHandler(http.server.SimpleHTTPRequestHandler):
+    """Serve ``ui/`` and inject static snapshot + theme into ``index.html``."""
+
+    snapshot: dict = {}
+    project_name: str = "SampleApp"
+    ui_dir: Path = UI_DIR
+
+    def log_message(self, format: str, *args) -> None:  # noqa: A002
+        return
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path in ("/", "/index.html"):
+            qs = urllib.parse.parse_qs(parsed.query)
+            theme = (qs.get("theme") or [THEMES[0]])[0]
+            if theme not in THEMES:
+                self.send_error(400, f"Unknown theme: {theme}")
+                return
+            index_path = self.ui_dir / "index.html"
+            html = index_path.read_text(encoding="utf-8")
+            rendered = inject_static_snapshot(
+                html,
+                self.snapshot,
+                theme=theme,
+                project_name=self.project_name,
+            )
+            payload = rendered.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        super().do_GET()
+
+
+def _start_snapshot_server(ui_dir: Path, snapshot: dict, project_name: str) -> tuple[http.server.ThreadingHTTPServer, int]:
+    class Handler(_QuietSnapshotHandler):
+        pass
+
+    Handler.snapshot = snapshot
+    Handler.project_name = project_name
+    Handler.ui_dir = ui_dir
+
+    bound_handler = functools.partial(Handler, directory=str(ui_dir))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), bound_handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, port
+
+
+def capture_theme(
+    browser: Path,
+    url: str,
+    out_path: Path,
+    viewport: tuple[int, int] = DEFAULT_VIEWPORT,
+    scale: float = 1.0,
+    wait_ms: int = 1500,
+    timeout_s: float = 45.0,
+) -> tuple[int, int]:
+    """Run headless Chromium to screenshot ``url`` into ``out_path``."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if out_path.exists():
+        out_path.unlink()
+
+    w, h = viewport
+    with tempfile.TemporaryDirectory(prefix="latchcrew-snap-") as profile_dir:
+        cmd = [
+            str(browser),
+            "--headless=new",
+            "--disable-gpu",
+            "--hide-scrollbars",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-extensions",
+            "--disable-background-networking",
+            "--disable-sync",
+            f"--force-device-scale-factor={scale:g}",
+            f"--window-size={w},{h}",
+            f"--virtual-time-budget={int(wait_ms)}",
+            f"--user-data-dir={profile_dir}",
+            f"--screenshot={out_path}",
+            url,
+        ]
+        proc = subprocess.run(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+        if proc.returncode != 0 and not out_path.is_file():
+            err_tail = (proc.stderr or proc.stdout or "").strip()[-400:]
+            raise RuntimeError(f"Browser exited {proc.returncode} while capturing {out_path.name}: {err_tail}")
+
+    if not out_path.is_file():
+        raise RuntimeError(f"Browser did not create screenshot {out_path}")
+    return read_png_dimensions(out_path)
+
+
+def capture_all(
+    out_dir: Path = DEFAULT_OUT_DIR,
+    themes: Iterable[str] = THEMES,
+    viewport: tuple[int, int] = DEFAULT_VIEWPORT,
+    browser: Path | None = None,
+    snapshot: dict | None = None,
+    ui_dir: Path = UI_DIR,
+    project_name: str = "SampleApp",
+    scale: float = 1.0,
+    wait_ms: int = 1500,
+) -> list[dict]:
+    """Capture screenshots for all requested themes and return metadata rows."""
+    resolved_themes = resolve_themes(themes)
+    resolved_browser = browser if browser is not None else find_browser()
+    if resolved_browser is None or not resolved_browser.is_file():
+        raise FileNotFoundError(
+            "No Chromium-based browser found (tried Edge, Chrome, Chromium). "
+            "Pass --browser <path> or set LATCHCREW_SNAPSHOT_BROWSER."
+        )
+
+    snap = snapshot if snapshot is not None else build_fixture_snapshot()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    server, port = _start_snapshot_server(ui_dir, snap, project_name)
+    results: list[dict] = []
+    try:
+        for theme in resolved_themes:
+            t0 = time.monotonic()
+            out_path = out_dir / f"{theme}.png"
+            url = f"http://127.0.0.1:{port}/index.html?theme={urllib.parse.quote(theme)}"
+            width, height = capture_theme(
+                resolved_browser,
+                url=url,
+                out_path=out_path,
+                viewport=viewport,
+                scale=scale,
+                wait_ms=wait_ms,
+            )
+            results.append(
+                {
+                    "theme": theme,
+                    "path": out_path,
+                    "width": width,
+                    "height": height,
+                    "bytes": out_path.stat().st_size,
+                    "elapsed_s": round(time.monotonic() - t0, 2),
+                }
+            )
+    finally:
+        server.shutdown()
+        server.server_close()
+    return results
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        description="Render LatchCrew UI themes in headless Chromium using a fixture snapshot."
+    )
+    p.add_argument(
+        "--out",
+        type=Path,
+        default=DEFAULT_OUT_DIR,
+        help=f"Directory to write PNGs (default: {DEFAULT_OUT_DIR})",
+    )
+    p.add_argument(
+        "--themes",
+        default="all",
+        help=f"Comma-separated theme IDs or 'all' (valid: {', '.join(THEMES)})",
+    )
+    p.add_argument(
+        "--viewport",
+        default=f"{DEFAULT_VIEWPORT[0]}x{DEFAULT_VIEWPORT[1]}",
+        help="Window size WIDTHxHEIGHT (default: 1600x960)",
+    )
+    p.add_argument(
+        "--scale",
+        type=float,
+        default=1.0,
+        help="Device scale factor (default: 1.0)",
+    )
+    p.add_argument(
+        "--wait-ms",
+        type=int,
+        default=1500,
+        help="Virtual time budget in milliseconds before screenshot (default: 1500)",
+    )
+    p.add_argument(
+        "--browser",
+        default=None,
+        help="Explicit path to Edge, Chrome, or Chromium executable",
+    )
+    p.add_argument(
+        "--fixture",
+        type=Path,
+        default=None,
+        help="Optional path to a JSON file overriding the built-in fixture snapshot",
+    )
+    p.add_argument(
+        "--project-name",
+        default="SampleApp",
+        help="Fixture project label shown in the top bar (default: SampleApp)",
+    )
+    p.add_argument(
+        "--list-themes",
+        action="store_true",
+        help="Print supported theme IDs and exit",
+    )
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+
+    if args.list_themes:
+        for theme in THEMES:
+            print(theme)
+        return 0
+
+    try:
+        viewport = parse_viewport(args.viewport)
+        themes = resolve_themes(args.themes)
+        if args.scale <= 0 or args.scale > 4:
+            raise ValueError(f"Invalid --scale {args.scale}; expected 0 < scale <= 4")
+        if args.wait_ms < 0 or args.wait_ms > 30000:
+            raise ValueError(f"Invalid --wait-ms {args.wait_ms}; expected 0..30000")
+        snapshot = None
+        if args.fixture is not None:
+            snapshot = json.loads(args.fixture.read_text(encoding="utf-8"))
+        browser = find_browser(args.browser)
+        results = capture_all(
+            out_dir=args.out,
+            themes=themes,
+            viewport=viewport,
+            browser=browser,
+            snapshot=snapshot,
+            project_name=args.project_name,
+            scale=args.scale,
+            wait_ms=args.wait_ms,
+        )
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    for row in results:
+        kb = row["bytes"] / 1024.0
+        print(
+            f"{row['theme']:12s}  {row['width']}x{row['height']}  "
+            f"{kb:6.1f} KB  ({row['elapsed_s']:.2f}s)  {row['path']}"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
