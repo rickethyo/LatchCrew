@@ -113,7 +113,7 @@ while ((m = idRe.exec(html)) !== null) {
 
 // Create interactive tab buttons for #work-tabs and #side-tabs so click handlers bind
 const workTabBtns = ["work", "conversation", "runs", "releases"].map((tab) => {
-  const btn = makeEl(`work-tab-${tab}`, "button", tab === "conversation" ? "work-tab active" : "work-tab");
+  const btn = makeEl(`work-tab-${tab}`, "button", tab === "work" ? "work-tab active" : "work-tab");
   btn.dataset.workTab = tab;
   return btn;
 });
@@ -307,12 +307,13 @@ function assert(cond, msg) {
   if (!cond) throw new Error("ASSERTION FAILED: " + msg);
 }
 
-// 1. Default view is Conversation; other Work panes are hidden
-assert(elements.get("work-pane-conversation").hidden === false, "Conversation pane must be visible by default in Phase 3");
-assert(elements.get("work-pane-work").hidden === true, "Work pane must start hidden in Phase 3");
-assert(elements.get("work-pane-runs").hidden === true, "Runs pane must start hidden in Phase 3");
-assert(elements.get("work-pane-releases").hidden === true, "Releases pane must start hidden in Phase 3");
-assert(elements.get("work-col-title").textContent === "Conversation", "Work column title should start as Conversation");
+// 1. Default view is Work (Phase 4 home view); other Work panes are hidden
+assert(elements.get("work-pane-work").hidden === false, "Work pane must be visible by default in Phase 4");
+assert(elements.get("work-pane-conversation").hidden === true, "Conversation pane must start hidden in Phase 4");
+assert(elements.get("work-pane-runs").hidden === true, "Runs pane must start hidden");
+assert(elements.get("work-pane-releases").hidden === true, "Releases pane must start hidden");
+assert(elements.get("work-col-title").textContent === "Work", "Work column title should start as Work");
+assert(elements.get("work-list").innerHTML.includes("Build workbench shell layout"), "Work list should render derived work item");
 
 // 2. Topbar keeps #btn-updates hidden when up to date
 assert(elements.get("btn-updates").hidden === true, "Topbar Updates pill should stay hidden when current");
@@ -339,10 +340,14 @@ assert(elements.get("bus-path").textContent === "/sample/latchcrew", "Status str
 assert(elements.get("strip-msg-count").textContent === "3 messages", "Status strip should show total message count");
 
 // 5. Work column tab switching works across all four tabs and status strip link
+workTabBtns[1].click(); // Conversation
+assert(elements.get("work-pane-conversation").hidden === false && elements.get("work-pane-work").hidden === true, "Conversation tab should show conversation pane");
+assert(elements.get("work-col-title").textContent === "Conversation", "Conversation tab title should update");
+
 workTabBtns[0].click(); // Work
 assert(elements.get("work-pane-work").hidden === false && elements.get("work-pane-conversation").hidden === true, "Work tab should show work pane");
 assert(elements.get("work-col-title").textContent === "Work", "Work tab title should update");
-assert(elements.get("work-preview-list").innerHTML.includes("Build workbench shell layout"), "Work preview should list derived work item");
+assert(elements.get("work-list").innerHTML.includes("Build workbench shell layout"), "Work list should display derived work item");
 
 elements.get("stat-running").click(); // jumps to Runs
 assert(elements.get("work-pane-runs").hidden === false && elements.get("work-pane-work").hidden === true, "Clicking running pill should open Runs tab");

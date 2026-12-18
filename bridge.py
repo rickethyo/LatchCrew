@@ -891,19 +891,41 @@ class BusBridge:
         except (OSError, AttributeError) as e: return {"ok": False, "output": str(e)}
         return {"ok": True, "output": "Opened."}
 
-    def reply_in_thread(self, root_id, letter, kind, text, close_ids=None):
+    def reply_in_thread(self, root_id, letter, kind, text, close_ids=None, purpose=None):
         if self.readonly: return {"ok": False, "output": "Read-only preview mode."}
         with self._lock:
             try:
-                if letter not in AGENTS or kind not in ("ask", "fyi"):
+                target = "all" if str(letter or "").strip().lower() == "all" else letter
+                if kind not in ("ask", "fyi", "handoff"):
                     raise ValueError("Choose a valid agent and message kind.")
+                if target not in AGENTS and target != "all":
+                    raise ValueError("Choose a valid agent and message kind.")
+                if purpose is not None:
+                    allowed = {"ask": ("shared",), "handoff": ("work", "review")}.get(kind, ())
+                    if purpose not in allowed:
+                        raise ValueError("Choose a valid message purpose.")
+                if kind == "handoff" and close_ids:
+                    raise ValueError("Handoffs cannot close asks.")
+                if target == "all":
+                    if kind == "ask" and purpose != "shared":
+                        raise ValueError("Choose one agent for an ask, or use a group question.")
+                    if kind == "handoff" and purpose != "review":
+                        raise ValueError("Choose one agent for a work handoff, or send a review handoff to all.")
                 msgs = self._bus.load()
                 if root_id not in {m.id for m in msgs}: raise ValueError("Conversation no longer exists.")
                 closes = list(dict.fromkeys(close_ids or []))
+                extra = None
+                if kind == "handoff":
+                    extra = {"purpose": purpose or "work"}
+                elif kind == "ask" and target == "all":
+                    extra = {"purpose": "shared"}
                 with contextlib.redirect_stdout(io.StringIO()):
-                    mid = self._bus.post("R", letter, kind, text,
-                        re_=" ".join(dict.fromkeys([root_id, *closes])), closes=" ".join(closes) or None)
-                return {"ok": True, "id": mid, "output": "Reply sent in conversation."}
+                    mid = self._bus.post("R", target, kind, text,
+                        re_=" ".join(dict.fromkeys([root_id, *closes])),
+                        closes=" ".join(closes) or None,
+                        extra=extra)
+                output = "Handoff sent in conversation." if kind == "handoff" else "Reply sent in conversation."
+                return {"ok": True, "id": mid, "output": output}
             except (ValueError, SystemExit, OSError) as error:
                 return {"ok": False, "output": str(error)}
 
