@@ -23,7 +23,7 @@ import agent_permissions
 import agent_tools
 from app_version import VERSION
 
-SUPPORTED_PROVIDERS = ("claude", "codex", "agy")
+SUPPORTED_PROVIDERS = ("claude", "codex", "agy", "copilot")
 PROVIDER_LABELS = {
     "claude": "Claude Code",
     "codex": "Codex",
@@ -35,6 +35,7 @@ PROVIDER_SOURCES = {
     "claude": "claude -p /usage",
     "agy": "agy usage --json",
     "codex": "codex app-server",
+    "copilot": "gh api copilot_internal/user",
 }
 
 CACHE_TTL_SECONDS = 240
@@ -860,6 +861,108 @@ def probe_agy(cmd=None, timeout: float = PROBE_TIMEOUT_SECONDS) -> dict:
     return parse_agy_usage(res.stdout, observed_at=observed)
 
 
+_COPILOT_QUOTA_LABELS = {
+    "chat": "Chat",
+    "completions": "Completions",
+    "premium_interactions": "Premium requests",
+}
+
+
+def parse_copilot_usage(raw_text: str, observed_at: str = "") -> dict:
+    """Normalize the GitHub Copilot account quota payload into the shared usage observation schema."""
+    observed = observed_at or _utc_now_iso()
+    source = PROVIDER_SOURCES["copilot"]
+    payload = _extract_json_object(raw_text)
+    if not payload or not isinstance(payload.get("quota_snapshots"), dict):
+        return _unavailable("copilot", source, observed, "Could not parse GitHub Copilot quota response.")
+
+    plan = _sanitize_note(payload.get("copilot_plan") or "", 40)
+    reset_iso = _normalize_iso(payload.get("quota_reset_date_utc") or payload.get("quota_reset_date"))
+    buckets: list[dict] = []
+    unlimited_seen = False
+    for key, snap in payload["quota_snapshots"].items():
+        if not isinstance(snap, dict):
+            continue
+        if snap.get("unlimited"):
+            unlimited_seen = True
+            continue
+        if snap.get("has_quota") is False:
+            continue
+        try:
+            rem = int(round(max(0.0, min(100.0, float(snap.get("percent_remaining"))))))
+        except (TypeError, ValueError):
+            continue
+        qid = str(snap.get("quota_id") or key)
+        label = _COPILOT_QUOTA_LABELS.get(qid, qid.replace("_", " ").capitalize())
+        entitlement = snap.get("entitlement")
+        remaining = snap.get("remaining")
+        detail = ""
+        if isinstance(entitlement, (int, float)) and not isinstance(entitlement, bool) and entitlement > 0 \
+                and isinstance(remaining, (int, float)) and not isinstance(remaining, bool):
+            detail = f"{int(remaining)} of {int(entitlement)} left"
+        buckets.append({
+            "id": f"copilot-{qid}",
+            "label": "mo",
+            "name": f"{label} (monthly)",
+            "window": "monthly",
+            "remainingPct": rem,
+            "usedPct": 100 - rem,
+            "resetsAt": reset_iso,
+            "description": detail,
+            "_sortMins": 43200,
+        })
+
+    base = {
+        "provider": "copilot",
+        "source": source,
+        "observedAt": observed,
+        "plan": plan,
+        "selectedGroup": "",
+        "groups": [],
+        "credits": None,
+        "note": "",
+    }
+    if buckets:
+        primary = _pick_primary_bucket(buckets)
+        return {**base, "status": "ok", "primary": _strip_internal(primary),
+                "buckets": [_strip_internal(b) for b in buckets], "summary": ""}
+    summary = "Unlimited GitHub Copilot quota" if unlimited_seen else "No metered GitHub Copilot quota on this plan."
+    return {**base, "status": "summary", "primary": None, "buckets": [], "summary": summary}
+
+
+def probe_copilot(cmd=None, timeout: float = PROBE_TIMEOUT_SECONDS) -> dict:
+    """Read Copilot account quota via the signed-in GitHub CLI (no model call, zero tokens).
+
+    The Copilot CLI has no non-interactive usage command (`-p "/usage"` is sent to the model as a
+    prompt), so this reads the account quota endpoint that GitHub's own clients use. The endpoint is
+    not a documented public API; any failure degrades to "unavailable".
+    """
+    observed = _utc_now_iso()
+    source = PROVIDER_SOURCES["copilot"]
+    gh = shutil.which("gh")
+    if not gh:
+        return _unavailable("copilot", source, observed, "GitHub CLI (gh) not found; sign in with gh to see Copilot quota.")
+    try:
+        res = subprocess.run(
+            [gh, "api", "copilot_internal/user"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired:
+        return _unavailable("copilot", source, observed, "GitHub Copilot quota check timed out.")
+    except OSError as exc:
+        return _unavailable("copilot", source, observed, f"Could not run gh: {_sanitize_note(exc)}")
+    if res.returncode != 0:
+        err = _sanitize_note(res.stderr or res.stdout or f"exit code {res.returncode}")
+        return _unavailable("copilot", source, observed, err or "GitHub Copilot quota unavailable.")
+    return parse_copilot_usage(res.stdout, observed_at=observed)
+
+
 def _terminate_process(proc: subprocess.Popen) -> None:
     try:
         if proc.poll() is None:
@@ -1005,6 +1108,8 @@ def probe_provider(provider: str, cmd=None, timeout: float = PROBE_TIMEOUT_SECON
         return probe_agy(cmd=cmd, timeout=timeout)
     if provider == "codex":
         return probe_codex(cmd=cmd, timeout=timeout)
+    if provider == "copilot":
+        return probe_copilot(cmd=cmd, timeout=timeout)
     return _unsupported(provider)
 
 
