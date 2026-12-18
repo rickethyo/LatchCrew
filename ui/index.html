@@ -98,25 +98,59 @@
         </div>
       </nav>
 
-      <!-- Center: Work Column with Tabs (Conversation first working tab in Phase 3) -->
+      <!-- Center: Work Column with Tabs (Work is the home view in Phase 4) -->
       <section class="work-col feed-col" id="work-col">
         <div class="work-col-head">
           <div class="work-col-heading">
-            <h2 class="work-col-title" id="work-col-title">Conversation</h2>
+            <h2 class="work-col-title" id="work-col-title">Work</h2>
             <span class="work-col-meta" id="work-col-meta"></span>
             <button type="button" class="stat-pill stat-asks stat-btn" id="stat-asks" title="Click to toggle Open Asks filter">0 Open Asks</button>
             <button type="button" class="stat-pill stat-needs stat-btn" id="stat-needs" title="Click to jump to top Needs You item">All Clear</button>
           </div>
           <div class="work-tabs" id="work-tabs" role="tablist" aria-label="Workbench views">
-            <button type="button" class="work-tab" role="tab" data-work-tab="work" aria-selected="false">Work <span class="work-tab-count" id="work-tab-count" hidden>0</span></button>
-            <button type="button" class="work-tab active" role="tab" data-work-tab="conversation" aria-selected="true">Conversation</button>
+            <button type="button" class="work-tab active" role="tab" data-work-tab="work" aria-selected="true">Work <span class="work-tab-count" id="work-tab-count" hidden>0</span></button>
+            <button type="button" class="work-tab" role="tab" data-work-tab="conversation" aria-selected="false">Conversation</button>
             <button type="button" class="work-tab" role="tab" data-work-tab="runs" aria-selected="false">Runs <span class="work-tab-dot" id="work-runs-dot" hidden></span></button>
             <button type="button" class="work-tab" role="tab" data-work-tab="releases" aria-selected="false">Releases</button>
           </div>
         </div>
 
-        <!-- Tab: Conversation (existing message feed unchanged inside it) -->
-        <div class="work-pane" id="work-pane-conversation" data-work-pane="conversation" role="tabpanel">
+        <!-- Tab: Work (Home view: Work items with 6-step stage tracks, state chips, overlap signals) -->
+        <div class="work-pane work-pane-items" id="work-pane-work" data-work-pane="work" role="tabpanel">
+          <div class="work-toolbar" id="work-toolbar">
+            <div class="search-wrap work-search-wrap">
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <input type="text" id="work-search-input" aria-label="Filter work items" placeholder="Filter work by title, PR, or branch…" autocomplete="off" />
+              <button type="button" class="search-clear" id="work-search-clear" hidden title="Clear work filter">✕</button>
+            </div>
+            <div class="work-stage-filters" id="work-stage-filters" role="group" aria-label="Filter work by stage">
+              <button type="button" class="chip active" data-work-stage="">All</button>
+              <button type="button" class="chip" data-work-stage="active">Active</button>
+              <button type="button" class="chip" data-work-stage="needs">Waiting on you</button>
+              <button type="button" class="chip" data-work-stage="merged">Not released</button>
+              <button type="button" class="chip" data-work-stage="blocked">Blocked</button>
+              <button type="button" class="chip" data-work-stage="shipped">Shipped</button>
+            </div>
+            <div class="work-toolbar-right">
+              <button type="button" class="active-filter-pill" id="work-agent-pill" hidden title="Clear crew rail agent filter"></button>
+              <span class="work-kbd-hint" aria-hidden="true"><kbd>J</kbd>/<kbd>K</kbd> move · <kbd>↵</kbd> inspect</span>
+            </div>
+          </div>
+
+          <div class="work-list-stage" id="work-list-stage">
+            <div class="work-list" id="work-list" role="listbox" aria-label="Work items" tabindex="0"></div>
+            <div class="work-shipped-fold" id="work-shipped-fold" hidden>
+              <div class="work-shipped-fold-bar">
+                <button type="button" class="btn btn-ghost btn-xs" id="btn-work-show-shipped" aria-expanded="false"></button>
+                <button type="button" class="btn btn-ghost btn-xs" data-goto-work-tab="releases">View Releases →</button>
+              </div>
+              <div class="work-list work-list-folded" id="work-shipped-list" hidden></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab: Conversation (full message log; system posts hidden behind Show system toggle) -->
+        <div class="work-pane" id="work-pane-conversation" data-work-pane="conversation" role="tabpanel" hidden>
           <div class="filter-bar">
             <div class="search-wrap">
               <span class="search-icon">⌕</span>
@@ -140,6 +174,7 @@
               <select id="topic-filter" class="select-compact" aria-label="Filter by topic" title="Filter by topic">
                 <option value="">All topics</option>
               </select>
+              <button type="button" class="chip" id="btn-show-system" title="Show or hide system bookkeeping posts (sync, align, closing)" aria-pressed="false">Show system</button>
               <button type="button" class="chip" id="btn-full-bodies" title="Toggle full message bodies (Ctrl+F)">Full</button>
               <button type="button" class="chip" id="btn-toggle-threads" title="Expand or collapse all conversation threads">▾ Threads</button>
               <button type="button" class="chip" id="btn-zen-feed" title="Toggle Focus Feed mode (hide/show right inspector)" aria-pressed="false">⤢ Focus</button>
@@ -156,24 +191,6 @@
           <div class="feed-stage">
             <div class="message-feed" id="message-feed" tabindex="0"></div>
             <button type="button" class="jump-latest-btn" id="btn-jump-latest" hidden title="Scroll to newest messages">↓ Jump to latest</button>
-          </div>
-        </div>
-
-        <!-- Tab: Work (Phase 4 slot — shows derived work item summary until Phase 4 adds stage tracks) -->
-        <div class="work-pane" id="work-pane-work" data-work-pane="work" role="tabpanel" hidden>
-          <div class="shell-placeholder-card" id="work-placeholder">
-            <div class="shell-placeholder-head">
-              <span class="shell-placeholder-badge">Phase 4</span>
-              <h3 class="shell-placeholder-title">Work list &amp; stage tracks</h3>
-            </div>
-            <p class="shell-placeholder-copy" id="work-placeholder-copy">
-              Work items are derived from bus threads and will render with 6-step stage tracks and the evidence inspector in Phase 4.
-            </p>
-            <div class="shell-placeholder-list" id="work-preview-list"></div>
-            <div class="shell-placeholder-actions">
-              <button type="button" class="btn btn-primary" data-goto-work-tab="conversation">Open Conversation</button>
-              <button type="button" class="btn btn-ghost" data-goto-work-tab="runs">View Live Runs</button>
-            </div>
           </div>
         </div>
 
@@ -238,6 +255,7 @@
             </span>
           </div>
           <div class="attach-tray" id="attach-tray" hidden></div>
+          <div class="composer-broadcast-warn" id="composer-broadcast-warn" role="alert" hidden></div>
           <div class="composer-suggest" id="composer-suggest" role="listbox" aria-label="Command and mention suggestions" hidden></div>
           <form class="composer-form" id="composer-form">
             <button type="button" class="btn btn-ghost attach-btn" id="btn-attach" title="Attach images, audio, video or documents (up to 5, 10 MB each)" aria-label="Attach files">📎</button>
@@ -261,43 +279,119 @@
         <span class="splitter-grip" aria-hidden="true"></span>
       </div>
 
-      <!-- Right: Inspector (Needs You triage + Asks / Lists & Claims / Tasks) -->
+      <!-- Right: Inspector (Selected Work Item Inspector + Triage view for Needs You / Asks / Claims / Tasks) -->
       <aside class="inspector side-col" id="inspector-panel" aria-label="Inspector">
-        <!-- Needs You Priority Triage -->
-        <section class="panel-block needs-card" id="needs-card">
-          <div class="section-head">
-            <div class="section-head-left">
-              <span class="section-title">Needs You</span>
-              <span class="count-badge" id="needs-badge">0</span>
+        <div class="inspector-mode-bar" id="inspector-mode-bar">
+          <div class="inspector-mode-tabs" id="inspector-mode-tabs" role="tablist" aria-label="Inspector views">
+            <button type="button" class="inspector-mode-tab active" role="tab" data-inspector-mode="item" aria-selected="true">Inspector</button>
+            <button type="button" class="inspector-mode-tab" role="tab" data-inspector-mode="triage" aria-selected="false">Triage <span class="count-badge inspector-triage-count" id="inspector-triage-count" hidden>0</span></button>
+          </div>
+          <div class="inspector-mode-actions">
+            <button type="button" class="btn-inline-manage btn-approve-inline" id="btn-approve" title="Issue structured approval (F2)">✓ Approve</button>
+            <button type="button" class="rail-icon-btn inspector-close-btn" id="btn-inspector-close" title="Close Inspector" aria-label="Close Inspector">✕</button>
+          </div>
+        </div>
+
+        <!-- Mode 1: Selected Work Item Inspector (Phase 4) -->
+        <div class="inspector-item-view" id="inspector-item-view">
+          <div class="insp-empty" id="insp-empty" hidden>
+            <div class="insp-empty-title">No work item selected</div>
+            <p class="insp-empty-copy">Pick a work item from the Work list to inspect its branches, active claims, evidence, and timeline.</p>
+          </div>
+
+          <div class="insp-content" id="insp-content">
+            <header class="insp-head" id="insp-head">
+              <div class="insp-title" id="insp-title">Select a work item</div>
+              <div class="insp-chips" id="insp-chips"></div>
+              <div class="insp-branches" id="insp-branches"></div>
+            </header>
+
+            <div class="insp-body" id="insp-body">
+              <section class="insp-section" id="insp-overlap-section">
+                <div class="insp-section-head">
+                  <span class="section-title">Claims &amp; Active Runs</span>
+                  <span class="insp-section-meta" id="insp-overlap-meta"></span>
+                </div>
+                <div class="insp-overlap-box" id="insp-overlap-box"></div>
+              </section>
+
+              <section class="insp-section" id="insp-evidence-section">
+                <div class="insp-section-head">
+                  <span class="section-title">Evidence</span>
+                  <span class="insp-section-meta" id="insp-verify-meta"></span>
+                </div>
+                <div class="insp-evidence-grid" id="insp-evidence-grid"></div>
+                <div class="insp-legacy-tests" id="insp-legacy-tests" hidden></div>
+              </section>
+
+              <section class="insp-section" id="insp-timeline-section">
+                <div class="insp-section-head">
+                  <span class="section-title">Timeline</span>
+                  <div class="insp-timeline-actions">
+                    <button type="button" class="mini-btn" id="btn-insp-open-thread" title="Open full thread detail modal">Full thread</button>
+                    <button type="button" class="mini-btn" id="btn-insp-goto-conv" title="View in Conversation tab">Conversation</button>
+                  </div>
+                </div>
+                <div class="insp-timeline" id="insp-timeline"></div>
+              </section>
             </div>
-            <div class="section-head-right">
-              <button type="button" class="btn-inline-manage btn-approve-inline" id="btn-approve" title="Issue structured approval (F2)">✓ Approve</button>
-              <button type="button" class="rail-icon-btn inspector-close-btn" id="btn-inspector-close" title="Close Inspector" aria-label="Close Inspector">✕</button>
+
+            <div class="insp-composer" id="insp-composer">
+              <div class="insp-composer-top">
+                <div class="insp-seg" id="insp-composer-kinds" role="group" aria-label="Message kind">
+                  <button type="button" class="insp-seg-btn active" data-insp-kind="ask" aria-pressed="true">Ask</button>
+                  <button type="button" class="insp-seg-btn" data-insp-kind="fyi" aria-pressed="false">FYI</button>
+                  <button type="button" class="insp-seg-btn" data-insp-kind="approve" aria-pressed="false">Approve</button>
+                  <button type="button" class="insp-seg-btn" data-insp-kind="handoff" aria-pressed="false">Hand off</button>
+                </div>
+                <label class="insp-to-wrap">
+                  <span class="insp-to-arrow" aria-hidden="true">→</span>
+                  <select id="insp-composer-to" class="select-compact insp-to-select" aria-label="Reply recipient"></select>
+                </label>
+              </div>
+              <div class="insp-broadcast-warn" id="insp-broadcast-warn" role="alert" hidden></div>
+              <form class="insp-composer-form" id="insp-composer-form">
+                <input type="text" id="insp-composer-input" class="insp-composer-input" aria-label="Reply in selected work item" placeholder="Reply in this work item…" autocomplete="off" />
+                <button type="submit" class="btn btn-primary btn-xs" id="btn-insp-send">Send <kbd class="kbd-inline">Ctrl↵</kbd></button>
+              </form>
             </div>
           </div>
-          <div class="needs-list" id="needs-list"></div>
-        </section>
+        </div>
 
-        <!-- Utility Tabs (Asks, Lists & Claims, Tasks) -->
-        <section class="panel-block workspace-tabs-card">
-          <div class="seg-tabs" id="side-tabs">
-            <button class="seg-tab active" data-tab="asks">Asks <span class="tab-count" id="tab-asks-count">0</span></button>
-            <button class="seg-tab" data-tab="lists">Lists &amp; Claims</button>
-            <button class="seg-tab" data-tab="tasks">Tasks</button>
-          </div>
+        <!-- Mode 2: Triage (Needs You + Asks / Lists & Claims / Tasks) -->
+        <div class="inspector-triage-view" id="inspector-triage-view" hidden>
+          <!-- Needs You Priority Triage -->
+          <section class="panel-block needs-card" id="needs-card">
+            <div class="section-head">
+              <div class="section-head-left">
+                <span class="section-title">Needs You</span>
+                <span class="count-badge" id="needs-badge">0</span>
+              </div>
+            </div>
+            <div class="needs-list" id="needs-list"></div>
+          </section>
 
-          <div class="tab-body" id="tab-asks">
-            <div class="compact-list" id="asks-list"></div>
-          </div>
+          <!-- Utility Tabs (Asks, Lists & Claims, Tasks) -->
+          <section class="panel-block workspace-tabs-card">
+            <div class="seg-tabs" id="side-tabs">
+              <button class="seg-tab active" data-tab="asks">Asks <span class="tab-count" id="tab-asks-count">0</span></button>
+              <button class="seg-tab" data-tab="lists">Lists &amp; Claims</button>
+              <button class="seg-tab" data-tab="tasks">Tasks</button>
+            </div>
 
-          <div class="tab-body" id="tab-lists" hidden>
-            <div class="compact-list" id="lists-list"></div>
-          </div>
+            <div class="tab-body" id="tab-asks">
+              <div class="compact-list" id="asks-list"></div>
+            </div>
 
-          <div class="tab-body" id="tab-tasks" hidden>
-            <div class="tasks-list" id="tasks-list"></div>
-          </div>
-        </section>
+            <div class="tab-body" id="tab-lists" hidden>
+              <div class="compact-list" id="lists-list"></div>
+            </div>
+
+            <div class="tab-body" id="tab-tasks" hidden>
+              <div class="tasks-list" id="tasks-list"></div>
+            </div>
+          </section>
+        </div>
       </aside>
     </main>
 

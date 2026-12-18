@@ -9,7 +9,22 @@
     filterTopic: "",
     search: "",
     fullBodies: false,
-    activeWorkTab: "conversation",
+    showSystemMsgs: false,
+    activeWorkTab: "work",
+    selectedWorkId: "",
+    workSearch: "",
+    workStageFilter: "",
+    showOlderShipped: false,
+    inspectorMode: "item",
+    inspComposerKind: "ask",
+    inspComposerTo: "",
+    inspComposerItemId: "",
+    visibleWorkIds: [],
+    workDetailCache: new Map(),
+    workDetailPending: new Set(),
+    projectsData: null,
+    lastWorkSig: "",
+    lastInspectorSig: "",
     activeSideTab: "asks",
     activeRunAgent: "A",
     inspectorOpen: false,
@@ -1405,11 +1420,984 @@
     renderStatusStrip(snap);
   }
 
+  const WORK_STAGES = ["asked", "working", "pr", "review", "merged", "released"];
+  const WORK_STAGE_LABELS = {
+    asked: "Asked",
+    working: "Working",
+    pr: "PR",
+    review: "Review",
+    merged: "Merged",
+    released: "Released",
+  };
+  const EVIDENCE_SPECS = [
+    { key: "tests", label: "Unit tests" },
+    { key: "ci", label: "GitHub CI" },
+    { key: "screenshots", label: "Theme screenshots" },
+    { key: "frozen", label: "Frozen build" },
+    { key: "webview2", label: "WebView2 visual" },
+    { key: "fresh-pc", label: "Fresh-PC" },
+  ];
+
+  function isSystemMessage(m) {
+    if (!m) return false;
+    if (m.isOpenAsk) return false;
+    if (m.letter === "D" || m.frm === "Dispatcher") return true;
+    const topic = String(m.topic || "").toLowerCase();
+    if (topic === "sync" || topic === "align") return true;
+    const subj = String(m.subject || "").trim();
+    if (/^started sync all repos/i.test(subj)) return true;
+    if (m.kind === "fyi" && /^closing\s+[a-z]\d+/i.test(subj)) return true;
+    return false;
+  }
+
+  function formatRelativeAge(isoStr, nowMs = Date.now()) {
+    const dt = parseUtcDate(isoStr);
+    if (!dt) return "";
+    const diffSec = Math.max(0, Math.round((nowMs - dt.getTime()) / 1000));
+    if (diffSec < 60) return "just now";
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) return `${mins}m`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 48) return `${hrs}h`;
+    const days = Math.floor(hrs / 24);
+    return `${days}d`;
+  }
+
+  function isShippedOlderThan24h(item, nowMs = Date.now()) {
+    if (!item) return false;
+    const isReleased = item.stage === "released" || item.released === "verified";
+    if (!isReleased) return false;
+    const rel = item.stageVerification && item.stageVerification.release;
+    const refIso = (rel && rel.publishedAt) || item.updatedAt || "";
+    const dt = parseUtcDate(refIso);
+    if (!dt) return false;
+    return (nowMs - dt.getTime()) > (24 * 60 * 60 * 1000);
+  }
+
+  function resolveProjectsData(snap) {
+    if (state.projectsData && Array.isArray(state.projectsData.projects)) return state.projectsData;
+    if (window.__LC_PROJECTS__ && Array.isArray(window.__LC_PROJECTS__.projects)) return window.__LC_PROJECTS__;
+    if (snap && Array.isArray(snap.projects)) {
+      return { active: snap.activeProjectId || (snap.activeProject && snap.activeProject.id) || "", projects: snap.projects };
+    }
+    if (snap && snap.activeProject && typeof snap.activeProject === "object") {
+      return { active: snap.activeProject.id || "", projects: [snap.activeProject] };
+    }
+    return { active: "", projects: [] };
+  }
+
+  function resolveWorkProject(item, snap) {
+    const data = resolveProjectsData(snap);
+    const list = data.projects || [];
+    if (item && item.project) {
+      const exact = list.find((p) => p && p.id === item.project);
+      if (exact) return exact;
+    }
+    if (data.active) {
+      const active = list.find((p) => p && p.id === data.active);
+      if (active) return active;
+    }
+    return list.find((p) => p && p.active) || list[0] || null;
+  }
+
+  function resolveWorkBranches(item, snap) {
+    const proj = resolveWorkProject(item, snap);
+    const agents = Array.isArray(snap && snap.agents) ? snap.agents : [];
+    const ownerAgent = item && item.owner ? agents.find((a) => a.letter === item.owner) : null;
+    const bs = ownerAgent && ownerAgent.branchStatus ? ownerAgent.branchStatus : null;
+
+    const checkout = (item && (item.checkoutBranch || item.branch))
+      || (bs && bs.branch)
+      || (proj && proj.branches && item && item.owner ? proj.branches[item.owner] : "")
+      || "";
+
+    const sv = (item && item.stageVerification) || {};
+    const prBase = (item && item.prBase)
+      || sv.baseBranch
+      || (proj && proj.baseBranch)
+      || "";
+
+    const allowed = Array.isArray(item && item.allowedBranches)
+      ? item.allowedBranches.filter(Boolean)
+      : (proj && Array.isArray(proj.allowedBranches) ? proj.allowedBranches.filter(Boolean) : []);
+
+    return {
+      checkout,
+      prBase,
+      allowed,
+      ahead: bs && Number.isFinite(Number(bs.ahead)) ? Number(bs.ahead) : null,
+      behind: bs && Number.isFinite(Number(bs.behind)) ? Number(bs.behind) : null,
+      projectName: proj ? (proj.name || "") : "",
+    };
+  }
+
+  function collectWorkItemMessages(item, snap) {
+    if (!item || !snap) return [];
+    const wanted = new Set(Array.isArray(item.messageIds) ? item.messageIds : [item.id]);
+    const byId = new Map();
+    const addMsg = (m) => {
+      if (m && m.id && (wanted.has(m.id) || m.id === item.id)) byId.set(m.id, m);
+    };
+    (snap.messages || []).forEach(addMsg);
+    (snap.threads || []).forEach((t) => {
+      if (!t) return;
+      if (t.root) addMsg(t.root);
+      (t.messages || []).forEach(addMsg);
+    });
+    const cached = state.workDetailCache.get(item.id);
+    if (Array.isArray(cached)) cached.forEach(addMsg);
+
+    const ordered = [];
+    for (const id of (Array.isArray(item.messageIds) ? item.messageIds : [item.id])) {
+      if (byId.has(id)) ordered.push(byId.get(id));
+    }
+    if (!ordered.length && byId.size) {
+      return Array.from(byId.values());
+    }
+    return ordered;
+  }
+
+  function resolveWorkClaimsAndRuns(item, snap) {
+    const agents = Array.isArray(snap && snap.agents) ? snap.agents : [];
+    const allClaims = Array.isArray(snap && snap.claims) ? snap.claims : [];
+    const itemMsgs = collectWorkItemMessages(item, snap);
+    const rootMsg = itemMsgs[0] || null;
+    const ownerLetter = item && item.owner ? item.owner : "";
+    const ownerName = ownerLetter ? (partyInfo(ownerLetter).name || ownerLetter) : "";
+    const proj = resolveWorkProject(item, snap);
+    const projName = proj && proj.name ? proj.name.toLowerCase() : "";
+    const projPath = proj && proj.path ? proj.path.toLowerCase().replace(/\\/g, "/") : "";
+
+    const msgIdSet = new Set(Array.isArray(item && item.messageIds) ? item.messageIds : []);
+    if (item && item.id) msgIdSet.add(item.id);
+    const topics = new Set(itemMsgs.map((m) => String(m.topic || "").toLowerCase()).filter(Boolean));
+    const participantLetters = new Set();
+    if (ownerLetter) participantLetters.add(ownerLetter);
+    for (const m of itemMsgs) {
+      if (AGENT_LETTERS.includes(m.letter)) participantLetters.add(m.letter);
+      for (const w of (m.waitingLetters || [])) {
+        if (AGENT_LETTERS.includes(w)) participantLetters.add(w);
+      }
+    }
+
+    const sameRepoClaim = (cl) => {
+      const repo = String(cl.repo || "").toLowerCase().replace(/\\/g, "/");
+      if (!repo) return true;
+      if (projPath && (repo === projPath || repo.includes(projPath) || projPath.includes(repo))) return true;
+      if (projName && repo.includes(projName)) return true;
+      return false;
+    };
+
+    const claimOwnerMatches = (cl, letter) => {
+      if (!letter) return false;
+      const clOwner = String(cl.owner || "").trim().toLowerCase();
+      const name = String(partyInfo(letter).name || "").trim().toLowerCase();
+      return clOwner === letter.toLowerCase() || (name && clOwner === name);
+    };
+
+    let matchedClaims;
+    if (Array.isArray(item && item.claims)) {
+      matchedClaims = item.claims;
+    } else {
+      matchedClaims = allClaims.filter((cl) => {
+        if (!cl) return false;
+        const slug = String(cl.slug || "").toLowerCase();
+        if (ownerLetter && claimOwnerMatches(cl, ownerLetter) && sameRepoClaim(cl)) return true;
+        if (topics.has(slug)) return true;
+        if (item && item.id && slug.includes(String(item.id).toLowerCase())) return true;
+        return false;
+      });
+    }
+
+    const isDone = item && (item.stage === "merged" || item.stage === "released");
+    const conflictingClaims = isDone ? [] : allClaims.filter((cl) => {
+      if (!cl || matchedClaims.includes(cl)) return false;
+      if (!sameRepoClaim(cl)) return false;
+      if (ownerLetter && claimOwnerMatches(cl, ownerLetter)) return false;
+      return true;
+    });
+
+    let concurrentRuns;
+    if (Array.isArray(item && item.concurrentRuns)) {
+      concurrentRuns = item.concurrentRuns.map((entry) => {
+        if (typeof entry === "string") {
+          const ag = agents.find((a) => a.letter === entry || a.name === entry);
+          return ag ? { letter: ag.letter, name: ag.name, status: ag.status || "" } : { letter: entry, name: partyInfo(entry).name || entry, status: "" };
+        }
+        return entry;
+      });
+    } else {
+      const runningAgents = agents.filter((a) => a.running && AGENT_LETTERS.includes(a.letter));
+      concurrentRuns = runningAgents.filter((a) => {
+        const st = String(a.status || "");
+        for (const mid of msgIdSet) {
+          if (mid && new RegExp(`\\b${mid.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(st)) return true;
+        }
+        if (ownerLetter && a.letter === ownerLetter && !isDone) return true;
+        return false;
+      }).map((a) => ({ letter: a.letter, name: a.name, status: a.status || "" }));
+    }
+
+    const rootTo = (rootMsg && Array.isArray(rootMsg.to)) ? rootMsg.to.map((x) => String(x).toLowerCase()) : [];
+    const rootIsBroadcastTo = rootTo.includes("all") || rootTo.filter((x) => x !== "owner" && x !== (AGENT_STYLE.R && AGENT_STYLE.R.name.toLowerCase())).length > 1;
+    const isBroadcast = Boolean(item && item.broadcast) || (!ownerLetter && (rootIsBroadcastTo || !rootMsg));
+
+    return {
+      claims: matchedClaims,
+      conflictingClaims,
+      concurrentRuns,
+      isBroadcast,
+      ownerName,
+    };
+  }
+
+  function workItemStateMeta(item, snap, overlap) {
+    const agents = Array.isArray(snap && snap.agents) ? snap.agents : [];
+    const ownerAgent = item && item.owner ? agents.find((a) => a.letter === item.owner) : null;
+    const stage = WORK_STAGES.includes(item && item.stage) ? item.stage : "asked";
+    const ownerLimited = Boolean(
+      ownerAgent && (
+        ownerAgent.state === "limited"
+        || ownerAgent.alertKind === "limit"
+        || (ownerAgent.usage && ownerAgent.usage.cooldown && ownerAgent.usage.cooldown.active && ownerAgent.usage.cooldown.kind === "limit")
+      )
+    );
+    const ownerBlocked = Boolean(ownerAgent && (ownerAgent.state === "blocked" || ownerAgent.state === "auth"));
+
+    if (stage === "released" || (item && item.released === "verified")) {
+      return { stage: "released", label: "Shipped", cls: "is-ok", blocked: false, running: false };
+    }
+    if (stage === "merged" || (item && item.merged === "verified")) {
+      return { stage: "merged", label: "Not released", cls: "is-warn", blocked: false, running: false };
+    }
+    if (item && (item.state === "blocked" || item.prReported === "failed")) {
+      if (ownerLimited) return { stage, label: "Usage limit", cls: "is-err", blocked: true, running: false };
+      return { stage, label: "Blocked", cls: "is-err", blocked: true, running: false };
+    }
+    if (ownerLimited && item && item.state !== "waiting_on_you") {
+      return { stage, label: "Usage limit", cls: "is-err", blocked: true, running: false };
+    }
+    if (ownerBlocked) {
+      return { stage, label: "Blocked", cls: "is-err", blocked: true, running: false };
+    }
+    if (overlap && overlap.concurrentRuns && overlap.concurrentRuns.length > 1) {
+      return { stage, label: `${overlap.concurrentRuns.length} running`, cls: "is-warn", blocked: false, running: true };
+    }
+    if (item && item.state === "waiting_on_you") {
+      return { stage, label: "Waiting on you", cls: "is-acc", blocked: false, running: false };
+    }
+    if ((item && item.state === "running") || (overlap && overlap.concurrentRuns && overlap.concurrentRuns.length === 1)) {
+      return { stage, label: "Running", cls: "is-info", blocked: false, running: true };
+    }
+    if (overlap && overlap.isBroadcast) {
+      return { stage, label: "No owner", cls: "is-warn", blocked: false, running: false };
+    }
+    if (item && item.state === "waiting") {
+      return { stage, label: "Waiting", cls: "", blocked: false, running: false };
+    }
+    return { stage, label: "Active", cls: "", blocked: false, running: false };
+  }
+
+  function filteredWorkItems(snap) {
+    const all = Array.isArray(snap && snap.workItems) ? snap.workItems : [];
+    const q = state.workSearch.trim().toLowerCase();
+    const filterAgentLower = state.filterAgent.trim().toLowerCase();
+    return all.filter((item) => {
+      if (!item) return false;
+      if (filterAgentLower) {
+        const ownerName = item.owner ? (partyInfo(item.owner).name || item.owner).toLowerCase() : "";
+        const ownerLetter = String(item.owner || "").toLowerCase();
+        if (ownerName !== filterAgentLower && ownerLetter !== filterAgentLower) return false;
+      }
+      const overlap = resolveWorkClaimsAndRuns(item, snap);
+      const meta = workItemStateMeta(item, snap, overlap);
+      if (state.workStageFilter === "active") {
+        if (meta.stage === "released") return false;
+      } else if (state.workStageFilter === "needs") {
+        if (item.state !== "waiting_on_you") return false;
+      } else if (state.workStageFilter === "merged") {
+        if (meta.stage !== "merged") return false;
+      } else if (state.workStageFilter === "blocked") {
+        if (!meta.blocked) return false;
+      } else if (state.workStageFilter === "shipped") {
+        if (meta.stage !== "released") return false;
+      }
+      if (q) {
+        const ownerName = item.owner ? (partyInfo(item.owner).name || item.owner) : "broadcast unassigned";
+        const hay = `${item.id} ${item.originAsk || ""} ${item.title || ""} ${ownerName} ${item.pr ? `pr ${item.pr} #${item.pr}` : ""} ${item.branch || ""} ${item.commit || ""} ${meta.stage} ${meta.label}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }
+
+  function renderWorkRowHtml(item, snap, nowMs) {
+    const overlap = resolveWorkClaimsAndRuns(item, snap);
+    const meta = workItemStateMeta(item, snap, overlap);
+    const isSel = item.id === state.selectedWorkId;
+    const ownerMeta = item.owner ? partyInfo(item.owner) : null;
+    const ownerColor = item.owner ? identityColor(item.owner) : "var(--warn)";
+    const ownerInitial = ownerMeta && ownerMeta.name ? ownerMeta.name.charAt(0).toUpperCase() : "?";
+
+    const whoHtml = item.owner
+      ? `<span class="work-who"><span class="work-who-ava" style="background:${ownerColor}">${esc(ownerInitial)}</span>${esc(ownerMeta.name)}</span>`
+      : `<span class="work-who-unassigned" title="Broadcast work without a single named owner">⚠ No single owner</span>`;
+
+    const prHtml = item.pr ? `<span class="mono">PR ${esc(item.pr)}</span>` : "";
+    const rel = item.stageVerification && item.stageVerification.release;
+    const age = formatRelativeAge(item.updatedAt || item.startedAt, nowMs);
+    let originHtml = "";
+    if (meta.stage === "released" && rel && rel.version) {
+      originHtml = `<span class="mono">v${esc(rel.version)}</span>`;
+    } else if (meta.stage === "merged") {
+      originHtml = `<span>merged${age ? ` ${esc(age)} ago` : ""}</span>`;
+    } else if (item.originAsk) {
+      originHtml = `<span>from ${esc(item.originAsk)}${age ? ` · ${esc(age)}` : ""}</span>`;
+    } else if (age) {
+      originHtml = `<span>${esc(age)}</span>`;
+    }
+
+    const claimBadge = overlap.claims.length
+      ? `<span class="work-sub-pill is-claim" title="${esc(overlap.claims.map((c) => `${c.owner}: ${c.slug} (${(c.paths || []).join(", ")})`).join(" | "))}">⚑ ${overlap.claims.length} claim${overlap.claims.length === 1 ? "" : "s"}</span>`
+      : "";
+    const overlapBadge = overlap.concurrentRuns.length > 1
+      ? `<span class="work-sub-pill is-overlap" title="Multiple agents running on this work item">⚠ ${overlap.concurrentRuns.length} concurrent runs</span>`
+      : (overlap.conflictingClaims.length
+        ? `<span class="work-sub-pill is-overlap" title="Another agent holds an active claim on this repository">⚠ ${overlap.conflictingClaims.length} other claim${overlap.conflictingClaims.length === 1 ? "" : "s"}</span>`
+        : "");
+
+    const stageIdx = Math.max(0, WORK_STAGES.indexOf(meta.stage));
+    const stepsHtml = WORK_STAGES.map((st, idx) => {
+      let cls = "work-step";
+      if (idx < stageIdx) cls += " is-done";
+      else if (idx === stageIdx) {
+        if (meta.blocked) cls += " is-blk";
+        else if (meta.stage === "merged" || meta.stage === "released") cls += " is-ok";
+        else cls += " is-now";
+        if (meta.running) cls += " is-running";
+      }
+      return `<i class="${cls}"></i>`;
+    }).join("");
+
+    const labelsHtml = WORK_STAGES.map((st, idx) => {
+      const isCur = idx === stageIdx;
+      const lbl = (isCur && meta.blocked) ? "Blocked" : WORK_STAGE_LABELS[st];
+      const cls = isCur ? (meta.blocked ? "is-blk" : "is-active") : "";
+      return `<span${cls ? ` class="${cls}"` : ""}>${esc(lbl)}</span>`;
+    }).join("");
+
+    return `
+      <div class="work-row${isSel ? " is-selected" : ""}" role="option" tabindex="-1" aria-selected="${isSel ? "true" : "false"}" data-work-id="${esc(item.id)}" style="--row-accent:${ownerColor}">
+        <div class="work-row-main">
+          <div class="work-row-title">${esc(item.title || item.id)}</div>
+          <div class="work-row-sub">
+            ${whoHtml}
+            ${prHtml}
+            ${originHtml}
+            ${claimBadge}
+            ${overlapBadge}
+          </div>
+        </div>
+        <div class="work-track-wrap" aria-label="Stage: ${esc(meta.blocked ? "Blocked" : WORK_STAGE_LABELS[meta.stage])}">
+          <div class="work-track">${stepsHtml}</div>
+          <div class="work-track-labels">${labelsHtml}</div>
+        </div>
+        <div class="work-row-state">
+          <span class="work-chip ${meta.cls}">${esc(meta.label)}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderWorkList(snap, force = false) {
+    const listEl = $("work-list");
+    const foldWrap = $("work-shipped-fold");
+    const foldBtn = $("btn-work-show-shipped");
+    const foldList = $("work-shipped-list");
+    const agentPill = $("work-agent-pill");
+    if (!listEl || !snap) return;
+
+    if (agentPill) {
+      if (state.filterAgent) {
+        agentPill.hidden = false;
+        agentPill.innerHTML = `Crew: <strong>${esc(state.filterAgent)}</strong> ✕`;
+      } else {
+        agentPill.hidden = true;
+        agentPill.innerHTML = "";
+      }
+    }
+
+    const nowMs = Date.now();
+    const matched = filteredWorkItems(snap);
+    const showFoldedInline = state.workStageFilter === "shipped";
+    const primary = [];
+    const olderShipped = [];
+    for (const item of matched) {
+      if (!showFoldedInline && isShippedOlderThan24h(item, nowMs)) {
+        olderShipped.push(item);
+      } else {
+        primary.push(item);
+      }
+    }
+
+    const visibleIds = primary.map((it) => it.id).concat(state.showOlderShipped ? olderShipped.map((it) => it.id) : []);
+    state.visibleWorkIds = visibleIds;
+    if (visibleIds.length && !visibleIds.includes(state.selectedWorkId)) {
+      const allIds = new Set((snap.workItems || []).map((it) => it.id));
+      if (!state.selectedWorkId || !allIds.has(state.selectedWorkId)) {
+        state.selectedWorkId = visibleIds[0];
+      }
+    } else if (!state.selectedWorkId && matched.length) {
+      state.selectedWorkId = matched[0].id;
+    }
+
+    const sig = JSON.stringify([
+      state.selectedWorkId,
+      state.filterAgent,
+      state.workSearch,
+      state.workStageFilter,
+      state.showOlderShipped,
+      (snap.claims || []).map((c) => `${c.owner}:${c.slug}:${(c.paths || []).length}`),
+      (snap.agents || []).map((a) => `${a.letter}:${a.running}:${a.state}:${a.status}`),
+      matched.map((it) => `${it.id}:${it.stage}:${it.state}:${it.owner}:${it.pr}:${it.updatedAt}:${it.merged}:${it.released}`),
+    ]);
+    if (!force && sig === state.lastWorkSig) return;
+    state.lastWorkSig = sig;
+
+    if (!primary.length && !olderShipped.length) {
+      listEl.innerHTML = `<div class="empty-state" style="padding:28px">${(snap.workItems || []).length ? "No work items match the current filter." : "No work items yet. Post an ask or handoff to start tracking work."}</div>`;
+    } else if (!primary.length && olderShipped.length) {
+      listEl.innerHTML = `<div class="empty-state" style="padding:20px">All matching items shipped over 24 hours ago.</div>`;
+    } else {
+      listEl.innerHTML = primary.map((it) => renderWorkRowHtml(it, snap, nowMs)).join("");
+    }
+
+    if (foldWrap && foldBtn && foldList) {
+      if (olderShipped.length > 0 && state.workStageFilter !== "shipped") {
+        foldWrap.hidden = false;
+        foldBtn.textContent = state.showOlderShipped
+          ? `▾ Hide ${olderShipped.length} shipped item${olderShipped.length === 1 ? "" : "s"} (>24h)`
+          : `▸ ${olderShipped.length} shipped item${olderShipped.length === 1 ? "" : "s"} older than 24h`;
+        foldBtn.setAttribute("aria-expanded", state.showOlderShipped ? "true" : "false");
+        foldList.hidden = !state.showOlderShipped;
+        foldList.innerHTML = state.showOlderShipped
+          ? olderShipped.map((it) => renderWorkRowHtml(it, snap, nowMs)).join("")
+          : "";
+      } else {
+        foldWrap.hidden = true;
+        foldList.hidden = true;
+        foldList.innerHTML = "";
+      }
+    }
+
+    const wireRows = (container) => {
+      if (!container) return;
+      container.querySelectorAll(".work-row[data-work-id]").forEach((row) => {
+        row.addEventListener("click", () => {
+          selectWorkItem(row.dataset.workId, { openDrawer: true });
+        });
+      });
+    };
+    wireRows(listEl);
+    wireRows(foldList);
+  }
+
+  function selectWorkItem(workId, opts = {}) {
+    if (!workId) return;
+    state.selectedWorkId = workId;
+    state.inspectorMode = "item";
+    syncInspectorMode();
+    if (opts.openDrawer && isNarrowInspectorViewport()) {
+      toggleInspectorDrawer(true);
+    }
+    if (state.snap) {
+      renderWorkList(state.snap, true);
+      renderWorkInspector(state.snap, true);
+    }
+  }
+
+  function stepWorkSelection(delta) {
+    const ids = state.visibleWorkIds || [];
+    if (!ids.length) return;
+    const curIdx = ids.indexOf(state.selectedWorkId);
+    let nextIdx;
+    if (curIdx < 0) nextIdx = delta > 0 ? 0 : ids.length - 1;
+    else nextIdx = Math.max(0, Math.min(ids.length - 1, curIdx + delta));
+    const nextId = ids[nextIdx];
+    if (!nextId) return;
+    state.selectedWorkId = nextId;
+    state.inspectorMode = "item";
+    syncInspectorMode();
+    if (state.snap) {
+      renderWorkList(state.snap, true);
+      renderWorkInspector(state.snap, true);
+    }
+    const row = document.querySelector(`.work-row[data-work-id="${nextId}"]`);
+    if (row && typeof row.scrollIntoView === "function") {
+      row.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function syncInspectorMode() {
+    const mode = state.inspectorMode === "triage" ? "triage" : "item";
+    state.inspectorMode = mode;
+    const tabs = $("inspector-mode-tabs");
+    if (tabs) {
+      tabs.querySelectorAll(".inspector-mode-tab[data-inspector-mode]").forEach((btn) => {
+        const on = btn.dataset.inspectorMode === mode;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-selected", on ? "true" : "false");
+      });
+    }
+    const itemView = $("inspector-item-view");
+    const triageView = $("inspector-triage-view");
+    if (itemView) itemView.hidden = mode !== "item";
+    if (triageView) triageView.hidden = mode !== "triage";
+  }
+
+  function setInspectorMode(mode, opts = {}) {
+    state.inspectorMode = mode === "triage" ? "triage" : "item";
+    syncInspectorMode();
+    if (opts.openDrawer && isNarrowInspectorViewport()) {
+      toggleInspectorDrawer(true);
+    }
+    if (state.inspectorMode === "item" && state.snap) {
+      renderWorkInspector(state.snap, true);
+    }
+  }
+
+  function ensureWorkDetailLoaded(item) {
+    if (!item || !item.id || window.__STATIC_SNAPSHOT__) return;
+    if (!api() || typeof api().get_detail !== "function") return;
+    if (state.workDetailPending.has(item.id) || state.workDetailCache.has(item.id)) return;
+    const expectedIds = Array.isArray(item.messageIds) ? item.messageIds : [];
+    const haveIds = new Set(collectWorkItemMessages(item, state.snap).map((m) => m.id));
+    const missing = expectedIds.some((id) => !haveIds.has(id));
+    if (!missing) return;
+    state.workDetailPending.add(item.id);
+    api().get_detail(`msg:${item.id}`).then((detail) => {
+      state.workDetailPending.delete(item.id);
+      if (detail && Array.isArray(detail.history)) {
+        state.workDetailCache.set(item.id, detail.history);
+        if (state.snap && state.selectedWorkId === item.id) {
+          renderWorkInspector(state.snap, true);
+        }
+      }
+    }).catch(() => {
+      state.workDetailPending.delete(item.id);
+    });
+  }
+
+  function evidenceCellDisplay(key, entry) {
+    const info = (entry && typeof entry === "object") ? entry : { status: "unknown" };
+    const st = String(info.status || "unknown");
+    const commitShort = info.commit ? String(info.commit).slice(0, 7) : "";
+    const tipParts = [];
+    if (info.messageId) tipParts.push(`from ${info.messageId}`);
+    if (commitShort) tipParts.push(`commit ${commitShort}`);
+    if (info.run) tipParts.push(`CI: ${info.run}`);
+    if (info.installerSha256) tipParts.push(`SHA-256 ${String(info.installerSha256).slice(0, 12)}…`);
+
+    if (st === "pass") {
+      return { text: "pass ✓", cls: "is-ok", title: tipParts.join(" · ") || "Verified pass" };
+    }
+    if (st === "fail") {
+      return { text: "fail ✕", cls: "is-err", title: tipParts.join(" · ") || "Reported failure" };
+    }
+    if (st === "stale") {
+      const prev = info.reportedStatus ? `was ${info.reportedStatus}` : "stale";
+      return {
+        text: commitShort ? `stale (${commitShort})` : "stale",
+        cls: "is-warn",
+        title: [`Stale (${prev}) — newer commit or installer present`, ...tipParts].join(" · "),
+      };
+    }
+    if (st === "not-run") {
+      return {
+        text: "not run",
+        cls: key === "fresh-pc" ? "is-err" : "is-warn",
+        title: tipParts.join(" · ") || "Explicitly marked not run",
+      };
+    }
+    return {
+      text: "not run",
+      cls: key === "fresh-pc" ? "is-warn" : "is-muted",
+      title: "No typed --evidence report for this commit yet",
+    };
+  }
+
+  function renderBroadcastWarningHtml(targetKind, prefix) {
+    const active = shownAgents.filter((l) => AGENT_LETTERS.includes(l));
+    const ownerBtns = active.map((l) => {
+      const p = partyInfo(l);
+      return `<button type="button" class="broadcast-pick-btn" data-${prefix}-pick-owner="${esc(l)}">Assign ${esc(p.name)}</button>`;
+    }).join("");
+    const fyiBtn = prefix === "main"
+      ? `<button type="button" class="broadcast-pick-btn" data-main-switch-fyi="1">Switch to !fyi</button><button type="button" class="broadcast-pick-btn" data-main-use-askall="1">Group question (/ask-all)</button>`
+      : `<button type="button" class="broadcast-pick-btn" data-insp-switch-fyi="1">Switch to FYI</button>`;
+    const kindWord = targetKind === "handoff" ? "Broadcast handoff" : "Broadcast ask";
+    return `
+      <div><strong>⚠ ${esc(kindWord)} has no single owner.</strong> Sending implementation work to everyone wakes all agents and risks overlapping PRs. Pick one owner, switch to FYI, or use <code>/ask-all</code> for an intentional group question.</div>
+      <div class="broadcast-warn-actions">${ownerBtns}${fyiBtn}</div>
+    `;
+  }
+
+  function syncInspectorComposerState(item) {
+    const kindsWrap = $("insp-composer-kinds");
+    const toSel = $("insp-composer-to");
+    const warnEl = $("insp-broadcast-warn");
+    const inp = $("insp-composer-input");
+    const sendBtn = $("btn-insp-send");
+    if (!kindsWrap || !toSel) return;
+
+    if (item && state.inspComposerItemId !== item.id) {
+      state.inspComposerItemId = item.id;
+      state.inspComposerTo = item.owner && AGENT_LETTERS.includes(item.owner) ? item.owner : "all";
+    }
+
+    kindsWrap.querySelectorAll(".insp-seg-btn[data-insp-kind]").forEach((btn) => {
+      const on = btn.dataset.inspKind === state.inspComposerKind;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+
+    const opts = shownAgents.filter((l) => AGENT_LETTERS.includes(l)).map((l) => {
+      const p = partyInfo(l);
+      return `<option value="${esc(l)}"${state.inspComposerTo === l ? " selected" : ""}>${esc(p.name)}</option>`;
+    });
+    if (item && item.owner && AGENT_LETTERS.includes(item.owner) && !shownAgents.includes(item.owner)) {
+      const p = partyInfo(item.owner);
+      opts.unshift(`<option value="${esc(item.owner)}"${state.inspComposerTo === item.owner ? " selected" : ""}>${esc(p.name)}</option>`);
+    }
+    opts.push(`<option value="all"${state.inspComposerTo === "all" || !state.inspComposerTo ? " selected" : ""}>All (broadcast)</option>`);
+    toSel.innerHTML = opts.join("");
+    toSel.value = state.inspComposerTo || "all";
+
+    const isBroadcastWork = (toSel.value === "all" || !toSel.value)
+      && (state.inspComposerKind === "ask" || state.inspComposerKind === "handoff");
+    if (warnEl) {
+      if (isBroadcastWork) {
+        warnEl.hidden = false;
+        warnEl.innerHTML = renderBroadcastWarningHtml(state.inspComposerKind, "insp");
+        warnEl.querySelectorAll("[data-insp-pick-owner]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            state.inspComposerTo = btn.dataset.inspPickOwner;
+            syncInspectorComposerState(item);
+            if (inp) inp.focus();
+          });
+        });
+        const fyiBtn = warnEl.querySelector("[data-insp-switch-fyi]");
+        if (fyiBtn) {
+          fyiBtn.addEventListener("click", () => {
+            state.inspComposerKind = "fyi";
+            syncInspectorComposerState(item);
+            if (inp) inp.focus();
+          });
+        }
+      } else {
+        warnEl.hidden = true;
+        warnEl.innerHTML = "";
+      }
+    }
+
+    if (inp) {
+      const targetName = toSel.value === "all" ? "everyone" : (partyInfo(toSel.value).name || toSel.value);
+      if (state.inspComposerKind === "approve") {
+        inp.placeholder = `Optional note or press Send to approve ${item && item.pr ? `PR ${item.pr}` : "this item"}…`;
+      } else if (state.inspComposerKind === "handoff") {
+        inp.placeholder = `Hand off next step to ${targetName}…`;
+      } else if (state.inspComposerKind === "fyi") {
+        inp.placeholder = `FYI to ${targetName} (wakes nobody)…`;
+      } else {
+        inp.placeholder = `Ask ${targetName} about ${item ? item.id : "this item"}…`;
+      }
+    }
+    if (sendBtn) {
+      sendBtn.innerHTML = state.inspComposerKind === "approve"
+        ? `Approve…`
+        : `Send <kbd class="kbd-inline">Ctrl↵</kbd>`;
+    }
+  }
+
+  function renderWorkInspector(snap, force = false) {
+    if (!snap) return;
+    const triageCount = $("inspector-triage-count");
+    const needsCount = Array.isArray(snap.needs) ? snap.needs.length : 0;
+    if (triageCount) {
+      triageCount.textContent = String(needsCount);
+      triageCount.hidden = needsCount === 0;
+    }
+
+    const workItems = Array.isArray(snap.workItems) ? snap.workItems : [];
+    const item = workItems.find((w) => w && w.id === state.selectedWorkId) || workItems[0] || null;
+    if (item && state.selectedWorkId !== item.id) {
+      state.selectedWorkId = item.id;
+    }
+
+    const emptyEl = $("insp-empty");
+    const contentEl = $("insp-content");
+    if (!emptyEl || !contentEl) return;
+
+    if (!item) {
+      emptyEl.hidden = false;
+      contentEl.hidden = true;
+      return;
+    }
+    emptyEl.hidden = true;
+    contentEl.hidden = false;
+
+    const overlap = resolveWorkClaimsAndRuns(item, snap);
+    const meta = workItemStateMeta(item, snap, overlap);
+    const branches = resolveWorkBranches(item, snap);
+    const msgs = collectWorkItemMessages(item, snap);
+    ensureWorkDetailLoaded(item);
+
+    const sig = JSON.stringify([
+      item.id, item.title, item.stage, item.state, item.owner, item.pr, item.commit, item.branch,
+      item.merged, item.released, item.stageVerification, item.evidence,
+      branches, overlap, msgs.map((m) => m.id),
+      state.inspComposerKind, state.inspComposerTo, state.inspComposerItemId,
+    ]);
+    if (!force && sig === state.lastInspectorSig) return;
+    state.lastInspectorSig = sig;
+
+    // 1. Header
+    const titleEl = $("insp-title");
+    if (titleEl) titleEl.textContent = item.title || item.id;
+
+    const chipsEl = $("insp-chips");
+    if (chipsEl) {
+      const stageChipLbl = meta.blocked ? "Blocked" : WORK_STAGE_LABELS[meta.stage];
+      const stageChipCls = meta.blocked ? "is-err" : ((meta.stage === "merged" || meta.stage === "released") ? "is-ok" : "is-acc");
+      const chips = [`<span class="work-chip ${stageChipCls}">${esc(stageChipLbl)}</span>`];
+      if (meta.stage === "merged") {
+        chips.push(`<span class="work-chip is-warn">Not released</span>`);
+      } else if (meta.stage === "released" && item.stageVerification && item.stageVerification.release && item.stageVerification.release.version) {
+        chips.push(`<span class="work-chip is-ok">v${esc(item.stageVerification.release.version)}</span>`);
+      }
+      if (item.pr) {
+        chips.push(`<button type="button" class="insp-meta-pill mono" data-copy-raw="PR #${esc(item.pr)}" data-copy-label="Copied PR #${esc(item.pr)}" title="Click to copy PR number">PR #${esc(item.pr)}</button>`);
+      }
+      if (item.commit) {
+        const shortSha = String(item.commit).slice(0, 7);
+        chips.push(`<button type="button" class="insp-meta-pill mono" data-copy-raw="${esc(item.commit)}" data-copy-label="Copied ${esc(shortSha)}" title="Click to copy commit SHA ${esc(item.commit)}">${esc(shortSha)}</button>`);
+      }
+      if (item.originAsk) {
+        chips.push(`<button type="button" class="insp-meta-pill mono" data-copy-raw="${esc(item.originAsk)}" data-copy-label="Copied ${esc(item.originAsk)}" title="Origin ask ID">${esc(item.originAsk)}</button>`);
+      }
+      const ownerBadge = item.owner
+        ? `<span class="insp-meta-pill"><span class="work-who-ava" style="background:${identityColor(item.owner)}">${esc(partyInfo(item.owner).name.charAt(0).toUpperCase())}</span>${esc(partyInfo(item.owner).name)}</span>`
+        : `<span class="work-chip is-warn">Unassigned (broadcast)</span>`;
+      chips.push(ownerBadge);
+      chipsEl.innerHTML = chips.join("");
+      wireRichTextActions(chipsEl);
+    }
+
+    // 2. Three separate branch values: Checkout branch, PR base, Allowed branches
+    const branchesEl = $("insp-branches");
+    if (branchesEl) {
+      const abSuffix = (branches.ahead != null || branches.behind != null)
+        ? ` ↑${branches.ahead || 0} ↓${branches.behind || 0}`
+        : "";
+      const behindCls = branches.behind && branches.behind > 0 ? " is-warn" : "";
+      const checkoutTxt = branches.checkout ? `${branches.checkout}${abSuffix}` : "Unset";
+      const prBaseTxt = branches.prBase || "Not set";
+      const allowedFull = branches.allowed.length ? branches.allowed.join(", ") : "Not configured";
+      const allowedSummary = branches.allowed.length > 2
+        ? `${branches.allowed.slice(0, 2).join(", ")} +${branches.allowed.length - 2}`
+        : allowedFull;
+
+      branchesEl.innerHTML = `
+        <div class="insp-branch-cell" title="Agent checkout branch: ${esc(checkoutTxt)}">
+          <span class="insp-branch-label">Checkout branch</span>
+          <span class="insp-branch-val mono${branches.checkout ? behindCls : " is-muted"}">${esc(checkoutTxt)}</span>
+        </div>
+        <div class="insp-branch-cell" title="Pull request base branch: ${esc(prBaseTxt)}">
+          <span class="insp-branch-label">PR base</span>
+          <span class="insp-branch-val mono${branches.prBase ? "" : " is-muted"}">${esc(prBaseTxt)}</span>
+        </div>
+        <div class="insp-branch-cell" title="Allowed branches: ${esc(allowedFull)}">
+          <span class="insp-branch-label">Allowed branches</span>
+          <span class="insp-branch-val mono${branches.allowed.length ? "" : " is-muted"}">${esc(allowedSummary)}</span>
+        </div>
+      `;
+    }
+
+    // 3. Claims & Concurrent Runs (R138 / R139 overlap learnings)
+    const overlapBox = $("insp-overlap-box");
+    const overlapMeta = $("insp-overlap-meta");
+    if (overlapBox) {
+      const blocks = [];
+      if (overlap.concurrentRuns.length > 1) {
+        const names = overlap.concurrentRuns.map((r) => r.name || r.letter).join(", ");
+        blocks.push(`<div class="insp-overlap-alert is-err"><strong>⚠ Overlap risk: ${overlap.concurrentRuns.length} concurrent runs</strong> (${esc(names)}) appear active on this item. Split into separate named handoffs or let one owner finish.</div>`);
+      } else if (overlap.concurrentRuns.length === 1) {
+        const r = overlap.concurrentRuns[0];
+        blocks.push(`<div class="insp-claim-row"><div class="insp-claim-head"><span class="insp-claim-owner">● Running: ${esc(r.name || r.letter)}</span><span class="work-chip is-info">1 active run</span></div>${r.status ? `<div class="insp-claim-paths">${esc(r.status)}</div>` : ""}</div>`);
+      }
+
+      if (overlap.isBroadcast) {
+        blocks.push(`<div class="insp-overlap-alert"><strong>⚠ No single owner:</strong> this broadcast item has no named owner yet. Assign one agent below before implementation starts.</div>`);
+      }
+
+      for (const cl of overlap.claims) {
+        const pathList = Array.isArray(cl.paths) && cl.paths.length ? cl.paths.join(", ") : "(no paths listed)";
+        blocks.push(`
+          <div class="insp-claim-row">
+            <div class="insp-claim-head">
+              <span class="insp-claim-owner">⚑ ${esc(cl.owner || "Unknown")} · <span class="mono">${esc(cl.slug || "claim")}</span></span>
+              <span class="work-sub-pill is-claim">Active claim</span>
+            </div>
+            <div class="insp-claim-paths mono">${esc(pathList)}</div>
+          </div>
+        `);
+      }
+
+      if (overlap.conflictingClaims.length) {
+        const otherSummary = overlap.conflictingClaims.map((c) => `${c.owner} (${c.slug})`).join(", ");
+        blocks.push(`<div class="insp-overlap-alert"><strong>Other active repo claim${overlap.conflictingClaims.length === 1 ? "" : "s"}:</strong> ${esc(otherSummary)}</div>`);
+      }
+
+      if (!blocks.length) {
+        blocks.push(`<div class="insp-overlap-quiet">${meta.stage === "merged" || meta.stage === "released" ? "No active claims or runs (item complete)." : "No active file claims or concurrent runs recorded."}</div>`);
+      }
+      overlapBox.innerHTML = blocks.join("");
+
+      if (overlapMeta) {
+        const parts = [];
+        parts.push(`${overlap.claims.length} claim${overlap.claims.length === 1 ? "" : "s"}`);
+        if (overlap.concurrentRuns.length) parts.push(`${overlap.concurrentRuns.length} running`);
+        overlapMeta.textContent = parts.join(" · ");
+      }
+    }
+
+    // 4. Typed Evidence 2x3 Grid + stage verification freshness
+    const evGrid = $("insp-evidence-grid");
+    const verifyMeta = $("insp-verify-meta");
+    const legacyTestsEl = $("insp-legacy-tests");
+    if (verifyMeta) {
+      const sv = item.stageVerification || {};
+      const age = sv.checkedAt ? formatRelativeAge(sv.checkedAt) : "";
+      if (item.merged === "unknown" && item.released === "unknown") {
+        verifyMeta.textContent = age ? `Stage unknown · checked ${age} ago` : "Stage check unknown";
+      } else if (age) {
+        verifyMeta.textContent = `Checked ${age} ago${sv.source ? ` (${sv.source})` : ""}`;
+      } else {
+        verifyMeta.textContent = sv.source ? `Source: ${sv.source}` : "";
+      }
+    }
+    if (evGrid) {
+      const evMap = (item.evidence && typeof item.evidence === "object") ? item.evidence : {};
+      evGrid.innerHTML = EVIDENCE_SPECS.map(({ key, label }) => {
+        const cell = evidenceCellDisplay(key, evMap[key]);
+        return `
+          <div class="insp-ev-cell" data-evidence-key="${esc(key)}" title="${esc(cell.title)}">
+            <span class="insp-ev-label">${esc(label)}</span>
+            <span class="insp-ev-val ${cell.cls}">${esc(cell.text)}</span>
+          </div>
+        `;
+      }).join("");
+    }
+    if (legacyTestsEl) {
+      const evTests = item.evidence && item.evidence.tests && item.evidence.tests.status;
+      const legacyMsg = [...msgs].reverse().find((m) => m.tests && m.tests.trim());
+      if (legacyMsg && (!evTests || evTests === "unknown")) {
+        legacyTestsEl.hidden = false;
+        legacyTestsEl.textContent = `Unverified report text (${legacyMsg.id}): ${legacyMsg.tests}`;
+      } else {
+        legacyTestsEl.hidden = true;
+        legacyTestsEl.textContent = "";
+      }
+    }
+
+    // 5. Timeline
+    const tlEl = $("insp-timeline");
+    if (tlEl) {
+      if (!msgs.length) {
+        tlEl.innerHTML = `<div class="insp-overlap-quiet">Loading thread events…</div>`;
+      } else {
+        tlEl.innerHTML = msgs.map((m) => {
+          const quiet = isSystemMessage(m);
+          const mColor = quiet ? "var(--surface-3)" : identityColor(m.letter || m.frm, m.color);
+          const initial = quiet ? "⟲" : (m.frm ? m.frm.charAt(0).toUpperCase() : "?");
+          const kindTag = m.kind === "mini" ? `mini ${m.id}` : m.id;
+          const timeTxt = formatEastern(m.when || m.timeShort);
+          const subj = String(m.subject || "").slice(0, 140);
+          return `
+            <div class="insp-tl-row${quiet ? " is-quiet" : ""}" data-tl-msg="${esc(m.id)}">
+              <span class="insp-tl-ava" style="${quiet ? "" : `background:${mColor}`}">${esc(initial)}</span>
+              <div class="insp-tl-text">
+                ${quiet ? "" : `<strong>${esc(m.frm)}</strong> `}${esc(subj)}
+                <button type="button" class="insp-tl-id" data-copy-raw="${esc(m.id)}" data-copy-label="Copied ${esc(m.id)}" title="Click to copy ${esc(m.id)}">${esc(kindTag)}</button>
+              </div>
+              <time class="insp-tl-time">${esc(timeTxt)}</time>
+            </div>
+          `;
+        }).join("");
+        wireRichTextActions(tlEl);
+      }
+    }
+
+    // 6. Scoped Composer
+    syncInspectorComposerState(item);
+  }
+
+  async function submitInspectorComposer() {
+    if (!state.snap) return;
+    if (state.snap.readonly) {
+      showToast("Read-only preview mode: posting disabled.", true);
+      return;
+    }
+    const workItems = Array.isArray(state.snap.workItems) ? state.snap.workItems : [];
+    const item = workItems.find((w) => w && w.id === state.selectedWorkId) || null;
+    const inp = $("insp-composer-input");
+    const toSel = $("insp-composer-to");
+    const text = inp ? inp.value.trim() : "";
+    const target = toSel ? toSel.value : (state.inspComposerTo || "all");
+    const kind = state.inspComposerKind || "ask";
+
+    if (kind === "approve") {
+      const letter = AGENT_LETTERS.includes(target) ? target : (item && item.owner ? item.owner : "");
+      const defAction = item && item.pr ? "merge" : "";
+      const defTarget = item && item.pr ? `PR ${item.pr}` : (text || (item && item.commit ? item.commit.slice(0, 7) : ""));
+      await openApproveModal(letter, defAction, defTarget);
+      return;
+    }
+
+    if (!text) {
+      if (inp) inp.focus();
+      return;
+    }
+
+    let res = null;
+    if ((kind === "ask" || kind === "fyi") && item && AGENT_LETTERS.includes(target) && api() && typeof api().reply_in_thread === "function") {
+      res = await api().reply_in_thread(item.id, target, kind, text, []);
+    } else if (api() && typeof api().run_command === "function") {
+      const who = AGENT_LETTERS.includes(target) ? `@${partyInfo(target).name.toLowerCase()}` : "@all";
+      const rePrefix = item ? `(re ${item.id}) ` : "";
+      const cmd = kind === "fyi"
+        ? `!fyi ${who} ${rePrefix}${text}`
+        : (kind === "handoff" ? `${who} [handoff re ${item ? item.id : ""}] ${text}` : `${who} ${rePrefix}${text}`);
+      res = await api().run_command(cmd);
+    }
+
+    if (res) {
+      showToast(res.output || (res.ok ? "Sent." : "Failed."), !res.ok);
+      if (res.ok && inp) {
+        inp.value = "";
+        if (item) state.workDetailCache.delete(item.id);
+        refresh(true);
+      }
+    }
+  }
+
   function renderWorkTabChrome(snap) {
     const workItems = Array.isArray(snap && snap.workItems) ? snap.workItems : [];
+    const activeCount = workItems.filter((w) => w && w.stage !== "released" && w.released !== "verified").length;
+    const shippedCount = workItems.length - activeCount;
     const workCountEl = $("work-tab-count");
     if (workCountEl) {
-      workCountEl.textContent = String(workItems.length);
+      workCountEl.textContent = String(activeCount || workItems.length);
       workCountEl.hidden = workItems.length === 0;
     }
 
@@ -1421,10 +2409,12 @@
       runs: "Live Runs",
       releases: "Releases",
     };
-    if (titleEl) titleEl.textContent = tabTitles[state.activeWorkTab] || "Conversation";
+    if (titleEl) titleEl.textContent = tabTitles[state.activeWorkTab] || "Work";
     if (metaEl && snap) {
       if (state.activeWorkTab === "work") {
-        metaEl.textContent = `${workItems.length} item${workItems.length === 1 ? "" : "s"} derived`;
+        metaEl.textContent = shippedCount > 0
+          ? `${activeCount} active · ${shippedCount} shipped`
+          : `${activeCount} active`;
       } else if (state.activeWorkTab === "runs") {
         const running = (snap.agents || []).filter((a) => a.running).length;
         metaEl.textContent = running ? `${running} active` : "idle";
@@ -1435,30 +2425,6 @@
       } else {
         const total = Number(snap.totalMessages || (snap.messages && snap.messages.length) || 0);
         metaEl.textContent = `${total} message${total === 1 ? "" : "s"}`;
-      }
-    }
-
-    // Populate lightweight Work preview list inside Phase 4 slot
-    const previewEl = $("work-preview-list");
-    if (previewEl) {
-      if (!workItems.length) {
-        previewEl.innerHTML = "";
-      } else {
-        previewEl.innerHTML = workItems.slice(0, 5).map((item) => {
-          const ownerMeta = item.owner ? partyInfo(item.owner) : null;
-          const ownerColor = item.owner ? identityColor(item.owner) : "var(--text-3)";
-          const initial = ownerMeta && ownerMeta.name ? ownerMeta.name.charAt(0).toUpperCase() : (item.owner || "•");
-          const stageLabel = String(item.stage || "asked");
-          const prBadge = item.pr ? `<span class="mono shell-preview-pr">PR #${esc(item.pr)}</span>` : "";
-          return `
-            <div class="shell-preview-row">
-              <span class="id-monogram shell-preview-ava" style="background:${ownerColor}">${esc(initial)}</span>
-              <span class="shell-preview-title">${esc(item.title || item.id)}</span>
-              ${prBadge}
-              <span class="shell-preview-stage">${esc(stageLabel)}</span>
-            </div>
-          `;
-        }).join("");
       }
     }
   }
@@ -1535,7 +2501,7 @@
 
   function syncWorkTabs() {
     const valid = new Set(["work", "conversation", "runs", "releases"]);
-    if (!valid.has(state.activeWorkTab)) state.activeWorkTab = "conversation";
+    if (!valid.has(state.activeWorkTab)) state.activeWorkTab = "work";
     const tabsWrap = $("work-tabs");
     if (tabsWrap) {
       tabsWrap.querySelectorAll(".work-tab[data-work-tab]").forEach((btn) => {
@@ -1550,12 +2516,19 @@
     });
     if (state.snap) {
       renderWorkTabChrome(state.snap);
-      if (state.activeWorkTab === "runs") renderRuns(state.snap, true);
+      if (state.activeWorkTab === "work") {
+        renderWorkList(state.snap, true);
+        renderWorkInspector(state.snap, true);
+      } else if (state.activeWorkTab === "runs") {
+        renderRuns(state.snap, true);
+      } else if (state.activeWorkTab === "conversation") {
+        renderFeed(state.snap, true);
+      }
     }
   }
 
   function switchWorkTab(tab) {
-    state.activeWorkTab = tab || "conversation";
+    state.activeWorkTab = tab || "work";
     syncWorkTabs();
   }
 
@@ -1898,7 +2871,7 @@
             renderAgents(state.snap);
             return;
           }
-          // Filter feed by clicked agent (toggle off if already selected)
+          // Filter Work list & Conversation feed by clicked agent (toggle off if already selected)
           state.filterAgent = state.filterAgent === seatName ? "" : seatName;
           const af = $("agent-filters");
           if (af) {
@@ -1906,6 +2879,7 @@
           }
           if (state.snap) {
             renderAgents(state.snap);
+            renderWorkList(state.snap, true);
             renderFeed(state.snap, true);
           }
         };
@@ -2189,7 +3163,27 @@
     return `<span class="kind-pill fyi">FYI</span>`;
   }
 
+  function shouldHideSystemMsg(m) {
+    if (state.showSystemMsgs) return false;
+    if (state.filterTopic === "sync" || state.filterTopic === "align") return false;
+    if (state.search.trim()) return false;
+    return isSystemMessage(m);
+  }
+
+  function updateShowSystemButton(snap) {
+    const btn = $("btn-show-system");
+    if (!btn || !snap) return;
+    const msgs = Array.isArray(snap.messages) ? snap.messages : [];
+    const sysCount = msgs.filter((m) => isSystemMessage(m)).length;
+    btn.classList.toggle("active", state.showSystemMsgs);
+    btn.setAttribute("aria-pressed", state.showSystemMsgs ? "true" : "false");
+    btn.textContent = state.showSystemMsgs
+      ? `System shown${sysCount ? ` (${sysCount})` : ""}`
+      : (sysCount ? `Show system (${sysCount})` : "Show system");
+  }
+
   function messageMatchesFilter(m, q) {
+    if (shouldHideSystemMsg(m)) return false;
     if (state.filterAgent && m.frm !== state.filterAgent) return false;
     if (state.filterTopic && m.topic !== state.filterTopic) return false;
     if (state.filterKind === "open-ask" && !m.isOpenAsk) return false;
@@ -2219,8 +3213,9 @@
       if (!t || !t.root) continue;
       const root = t.root;
       const allMsgs = Array.isArray(t.messages) ? t.messages : [root];
-      const replies = allMsgs.filter((m) => m.id !== root.id);
+      const replies = allMsgs.filter((m) => m.id !== root.id && !shouldHideSystemMsg(m));
       if (!activeFilter) {
+        if (shouldHideSystemMsg(root) && replies.length === 0) continue;
         out.push({ thread: t, root, replies, matchedReply: false });
         continue;
       }
@@ -2524,6 +3519,7 @@
   }
 
   function renderFeed(snap, force = false) {
+    updateShowSystemButton(snap);
     renderActiveFilters();
     const useThreads = Array.isArray(snap.threads) && snap.threads.length > 0;
     const canThreadReply = !snap.readonly && (Boolean(window.__STATIC_SNAPSHOT__) || Boolean(api() && typeof api().reply_in_thread === "function"));
@@ -2537,7 +3533,7 @@
       const msgSig = (m) => `${m.id}:${m.isOpenAsk}:${m.isRevoked}:${(m.receipts || []).length}:${(m.taken || m.takenBy || []).length}`;
       const sig = `T|${tList.map(({ thread, root, replies }) =>
         `${thread.id}:${thread.reply_count}:${thread.open_count}:${thread.unread_count}:${msgSig(root)}:${replies.map(msgSig).join(".")}`
-      ).join("|")}|E:${expandedSig}|C:${collapsedSig}|R:${state.activeThreadReplyId}|F:${state.fullBodies}|RF:${state.richFormat}`;
+      ).join("|")}|E:${expandedSig}|C:${collapsedSig}|R:${state.activeThreadReplyId}|F:${state.fullBodies}|RF:${state.richFormat}|SYS:${state.showSystemMsgs}`;
 
       $("feed-count").textContent = `Showing ${tList.length} conversation${tList.length === 1 ? "" : "s"} (${visibleMsgCount} of ${snap.totalMessages} messages)`;
       if (!force && sig === state.lastFeedSig) return;
@@ -3064,19 +4060,23 @@
     $("reply-modal").hidden = false;
   }
 
-  async function openApproveModal(defaultAgent = "") {
+  async function openApproveModal(defaultAgent = "", defaultAction = "", defaultTarget = "") {
+    if (!api() || typeof api().approval_context !== "function") {
+      showToast("Approval dialog is unavailable in preview mode.", false);
+      return;
+    }
     const ctx = await api().approval_context(defaultAgent || null);
     state.approveCtx = ctx;
     $("ap-agent").innerHTML = `<option value="">Pick one agent…</option>` +
       ctx.agents.map((a) => `<option value="${a.letter}"${a.letter === ctx.defaultAgent ? " selected" : ""}>${a.icon} ${esc(a.name)}</option>`).join("");
     $("ap-action").innerHTML = `<option value="">Pick action…</option>` +
-      ctx.actions.map((a) => `<option value="${esc(a)}">${esc(a)}</option>`).join("");
+      ctx.actions.map((a) => `<option value="${esc(a)}"${a === defaultAction ? " selected" : ""}>${esc(a)}</option>`).join("");
     $("ap-expiry").innerHTML = ctx.expiry.map((e) => `<option value="${e.hours}"${e.hours === 24 ? " selected" : ""}>${esc(e.label)}</option>`).join("");
-    $("ap-target").value = "";
+    $("ap-target").value = defaultTarget || "";
     $("ap-error").hidden = true;
     updateApprovePreview();
     $("approve-modal").hidden = false;
-    ($("ap-agent").value ? $("ap-action") : $("ap-agent")).focus();
+    ($("ap-agent").value ? ($("ap-action").value ? $("ap-target") : $("ap-action")) : $("ap-agent")).focus();
   }
 
   function updateApprovePreview() {
@@ -3556,6 +4556,8 @@
       renderSettingsLive();
       renderAgents(snap);
       renderNeeds(snap);
+      renderWorkList(snap);
+      renderWorkInspector(snap);
       renderTopicSelect(snap);
       renderFeed(snap, forceFeed);
       renderRuns(snap);
@@ -3568,6 +4570,7 @@
   // ---- Composer Mode Preview & Autocomplete ----
   const SLASH_COMMANDS = [
     { cmd: "/approve", insert: "/approve ", desc: "Issue a structured single-use approval (F2)" },
+    { cmd: "/ask-all", insert: "/ask-all ", desc: "Ask an intentional group question that wakes all agents" },
     { cmd: "/close", insert: "/close ", desc: "Close an open ask by message ID" },
     { cmd: "/t", insert: "/t ", desc: "Run a numbered task from the Tasks menu" },
     { cmd: "/usage", insert: "/usage", desc: "Open Agent Usage & Limits and refresh live quota" },
@@ -3588,6 +4591,7 @@
     const s = String(raw || "").trim();
     if (!s) return { label: "ASK · All", cls: "is-ask", tip: "Posts a message to the crew" };
     if (/^\/approve\b/i.test(s)) return { label: "APPROVE", cls: "is-approve", tip: "Structured single-use approval" };
+    if (/^\/ask-all\b/i.test(s)) return { label: "ASK · Group", cls: "is-ask", tip: "Intentional group question (wakes all active agents)" };
     if (/^\/t\b/i.test(s)) return { label: "TASK", cls: "is-task", tip: "Run a task from the Tasks menu" };
     if (s.startsWith("/")) {
       const cmd = s.split(/\s+/, 1)[0];
@@ -3611,10 +4615,54 @@
     const pill = $("composer-mode-pill");
     const inp = $("cmd-input");
     if (!pill || !inp) return;
-    const mode = computeComposerMode(inp.value);
+    const raw = inp.value;
+    const mode = computeComposerMode(raw);
     pill.textContent = mode.label;
     pill.className = `composer-mode-pill ${mode.cls}`;
     pill.title = mode.tip;
+
+    const warnEl = $("composer-broadcast-warn");
+    if (warnEl) {
+      const trimmed = String(raw || "").trim();
+      const isBroadcastAsk = Boolean(trimmed)
+        && !trimmed.startsWith("/")
+        && !/^!fyi\b/i.test(trimmed)
+        && (/^@all\b/i.test(trimmed) || !/^@[a-z0-9_-]+/i.test(trimmed));
+      if (isBroadcastAsk) {
+        warnEl.hidden = false;
+        warnEl.innerHTML = renderBroadcastWarningHtml("ask", "main");
+        warnEl.querySelectorAll("[data-main-pick-owner]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const name = partyInfo(btn.dataset.mainPickOwner).name.toLowerCase();
+            const cleaned = inp.value.trim().replace(/^@all\s+/i, "");
+            inp.value = `@${name} ${cleaned}`;
+            updateComposerMode();
+            inp.focus();
+          });
+        });
+        const fyiBtn = warnEl.querySelector("[data-main-switch-fyi]");
+        if (fyiBtn) {
+          fyiBtn.addEventListener("click", () => {
+            const cleaned = inp.value.trim().replace(/^@all\s+/i, "");
+            inp.value = `!fyi @all ${cleaned}`;
+            updateComposerMode();
+            inp.focus();
+          });
+        }
+        const askAllBtn = warnEl.querySelector("[data-main-use-askall]");
+        if (askAllBtn) {
+          askAllBtn.addEventListener("click", () => {
+            const cleaned = inp.value.trim().replace(/^@all\s+/i, "");
+            inp.value = `/ask-all ${cleaned}`;
+            updateComposerMode();
+            inp.focus();
+          });
+        }
+      } else {
+        warnEl.hidden = true;
+        warnEl.innerHTML = "";
+      }
+    }
   }
 
   function buildComposerSuggestions(val) {
@@ -4114,6 +5162,14 @@
       if (state.snap) renderFeed(state.snap, true);
     });
 
+    const btnShowSys = $("btn-show-system");
+    if (btnShowSys) {
+      btnShowSys.addEventListener("click", () => {
+        state.showSystemMsgs = !state.showSystemMsgs;
+        if (state.snap) renderFeed(state.snap, true);
+      });
+    }
+
     $("btn-full-bodies").addEventListener("click", () => {
       state.fullBodies = !state.fullBodies;
       $("btn-full-bodies").classList.toggle("active", state.fullBodies);
@@ -4156,8 +5212,9 @@
           return;
         }
         if (state.zenFeed) toggleZenFeed(false);
+        setInspectorMode("triage", { openDrawer: true });
         const top = state.snap.needs[0];
-        if (top && top.key) openDetail(top.key);
+        if (top && top.key && api() && typeof api().get_detail === "function") openDetail(top.key);
       });
     }
     const statRunning = $("stat-running");
@@ -4198,6 +5255,120 @@
     if (btnInspClose) {
       btnInspClose.addEventListener("click", () => toggleInspectorDrawer(false));
     }
+
+    // Phase 4: Work list toolbar, shipped fold, Inspector mode tabs, and scoped composer
+    const workSearchInp = $("work-search-input");
+    const workSearchClear = $("work-search-clear");
+    if (workSearchInp) {
+      workSearchInp.addEventListener("input", (e) => {
+        state.workSearch = e.target.value;
+        if (workSearchClear) workSearchClear.hidden = !state.workSearch;
+        if (state.snap) renderWorkList(state.snap, true);
+      });
+    }
+    if (workSearchClear) {
+      workSearchClear.addEventListener("click", () => {
+        state.workSearch = "";
+        if (workSearchInp) workSearchInp.value = "";
+        workSearchClear.hidden = true;
+        if (state.snap) renderWorkList(state.snap, true);
+      });
+    }
+    const stageFilters = $("work-stage-filters");
+    if (stageFilters) {
+      stageFilters.addEventListener("click", (ev) => {
+        const btn = ev.target.closest(".chip[data-work-stage]");
+        if (!btn) return;
+        state.workStageFilter = btn.dataset.workStage || "";
+        stageFilters.querySelectorAll(".chip[data-work-stage]").forEach((c) => c.classList.toggle("active", c === btn));
+        if (state.snap) renderWorkList(state.snap, true);
+      });
+    }
+    const workAgentPill = $("work-agent-pill");
+    if (workAgentPill) {
+      workAgentPill.addEventListener("click", () => {
+        state.filterAgent = "";
+        const af = $("agent-filters");
+        if (af) af.querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.agent === ""));
+        if (state.snap) {
+          renderAgents(state.snap);
+          renderWorkList(state.snap, true);
+          renderFeed(state.snap, true);
+        }
+      });
+    }
+    const btnShowShipped = $("btn-work-show-shipped");
+    if (btnShowShipped) {
+      btnShowShipped.addEventListener("click", () => {
+        state.showOlderShipped = !state.showOlderShipped;
+        if (state.snap) renderWorkList(state.snap, true);
+      });
+    }
+    const inspModeTabs = $("inspector-mode-tabs");
+    if (inspModeTabs) {
+      inspModeTabs.querySelectorAll(".inspector-mode-tab[data-inspector-mode]").forEach((btn) => {
+        btn.addEventListener("click", () => setInspectorMode(btn.dataset.inspectorMode));
+      });
+    }
+    const btnInspThread = $("btn-insp-open-thread");
+    if (btnInspThread) {
+      btnInspThread.addEventListener("click", () => {
+        if (state.selectedWorkId && api() && typeof api().get_detail === "function") {
+          openDetail(`msg:${state.selectedWorkId}`);
+        }
+      });
+    }
+    const btnInspGotoConv = $("btn-insp-goto-conv");
+    if (btnInspGotoConv) {
+      btnInspGotoConv.addEventListener("click", () => {
+        if (state.selectedWorkId) {
+          state.search = state.selectedWorkId;
+          const si = $("search-input");
+          if (si) si.value = state.selectedWorkId;
+          const sc = $("search-clear");
+          if (sc) sc.hidden = false;
+        }
+        switchWorkTab("conversation");
+      });
+    }
+    const inspKinds = $("insp-composer-kinds");
+    if (inspKinds) {
+      inspKinds.querySelectorAll(".insp-seg-btn[data-insp-kind]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.inspComposerKind = btn.dataset.inspKind || "ask";
+          const item = state.snap && (state.snap.workItems || []).find((w) => w.id === state.selectedWorkId);
+          syncInspectorComposerState(item || null);
+        });
+      });
+    }
+    const inspToSel = $("insp-composer-to");
+    if (inspToSel) {
+      inspToSel.addEventListener("change", (e) => {
+        state.inspComposerTo = e.target.value;
+        const item = state.snap && (state.snap.workItems || []).find((w) => w.id === state.selectedWorkId);
+        syncInspectorComposerState(item || null);
+      });
+    }
+    const inspForm = $("insp-composer-form");
+    if (inspForm) {
+      inspForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        submitInspectorComposer();
+      });
+    }
+    const inspInp = $("insp-composer-input");
+    if (inspInp) {
+      inspInp.addEventListener("keydown", (e) => {
+        if (e.ctrlKey && e.key === "Enter") {
+          e.preventDefault();
+          submitInspectorComposer();
+        }
+      });
+    }
+    window.addEventListener("latchcrew:projects", (ev) => {
+      state.projectsData = (ev && ev.detail) || window.__LC_PROJECTS__ || null;
+      if (state.snap) renderWorkInspector(state.snap, true);
+    });
 
     // Command Palette triggers & keyboard nav
     const btnPalette = $("btn-palette");
@@ -4789,12 +5960,33 @@
       } else if (e.ctrlKey && e.key.toLowerCase() === "t") {
         e.preventDefault();
         if (state.zenFeed) toggleZenFeed(false);
-        if (isNarrowInspectorViewport()) toggleInspectorDrawer(true);
+        setInspectorMode("triage", { openDrawer: true });
         state.activeSideTab = "tasks";
         syncSideTabs();
       } else if (e.ctrlKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         $("btn-full-bodies").click();
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && state.activeWorkTab === "work") {
+        const tag = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : "";
+        const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable);
+        const anyModalOpen = Array.from(document.querySelectorAll(".modal-backdrop")).some((m) => m && !m.hidden);
+        if (!inField && !anyModalOpen) {
+          const k = String(e.key || "").toLowerCase();
+          if (k === "j") {
+            e.preventDefault();
+            stepWorkSelection(1);
+          } else if (k === "k") {
+            e.preventDefault();
+            stepWorkSelection(-1);
+          } else if (e.key === "Enter" && tag !== "BUTTON" && tag !== "A") {
+            e.preventDefault();
+            if (state.selectedWorkId) {
+              setInspectorMode("item", { openDrawer: true });
+              const inspInput = $("insp-composer-input");
+              if (inspInput) inspInput.focus();
+            }
+          }
+        }
       }
     });
     // Theme switcher + Appearance preferences
@@ -4911,6 +6103,9 @@
   }
 
   function initTheme() {
+    if (document.documentElement && document.documentElement.classList) {
+      document.documentElement.classList.add("is-booting");
+    }
     let saved = "mardi_gras";
     if (window.__STATIC_THEME__) {
       saved = window.__STATIC_THEME__;
@@ -4918,6 +6113,11 @@
       try { saved = localStorage.getItem("latchcrew.theme") || localStorage.getItem("agentbus.theme") || "mardi_gras"; } catch (_) {}
     }
     applyTheme(saved, false);
+    if (!window.__STATIC_SNAPSHOT__ && document.documentElement && document.documentElement.classList) {
+      setTimeout(() => {
+        document.documentElement.classList.remove("is-booting");
+      }, 60);
+    }
   }
 
   function boot() {
@@ -4926,6 +6126,7 @@
     renderPartiesChrome();
     wireEvents();
     syncWorkTabs();
+    syncInspectorMode();
     syncSideTabs();
     refresh(true);
     openWhatsNew(true).catch(() => {});
@@ -4940,6 +6141,7 @@
     initPreferences();
     wireEvents();
     syncWorkTabs();
+    syncInspectorMode();
     syncSideTabs();
     state.snap = window.__STATIC_SNAPSHOT__;
     syncPartiesFromSnapshot(state.snap);
@@ -4947,6 +6149,8 @@
     renderUpdater(state.snap);
     renderAgents(state.snap);
     renderNeeds(state.snap);
+    renderWorkList(state.snap, true);
+    renderWorkInspector(state.snap, true);
     renderTopicSelect(state.snap);
     renderFeed(state.snap, true);
     renderRuns(state.snap);

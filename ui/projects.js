@@ -35,6 +35,8 @@
     const res = await api().list_projects();
     if (!res || !res.ok) { toast(res?.output || "Could not read the project list.", true); return; }
     st.data = res;
+    window.__LC_PROJECTS__ = res;
+    try { window.dispatchEvent(new CustomEvent("latchcrew:projects", { detail: res })); } catch (_) {}
     if (st.selected && !project(st.selected)) st.selected = "";
     renderChip();
     if (!$("project-modal").hidden && (force || !$("project-detail").contains(document.activeElement))) render();   // never under the cursor of an edit
