@@ -4649,8 +4649,18 @@
       };
     }
     if (/^@all\b/i.test(s)) return { label: "ASK · @all", cls: "is-ask", tip: "Ask and wake every active agent" };
-    const m = /^@([a-z0-9_-]+)/i.exec(s);
-    if (m) return { label: `ASK · @${m[1]}`, cls: "is-ask", tip: `Direct ask to @${m[1]}` };
+    const chain = /^@[a-z0-9_-]+(?:(?:\s+@|\s*,\s*@|[,:+]@?)[a-z0-9_-]+)*/i.exec(s);
+    if (chain) {
+      const known = new Set(["all", ...AGENT_LETTERS.map((l) => partyInfo(l).name.toLowerCase())]);
+      const parts = chain[0].split(/[\s,:+@]+/).filter(Boolean).map((n) => n.toLowerCase());
+      const names = [...new Set(parts.filter((n, i) => i === 0 || known.has(n)))];
+      if (names.includes("all")) return { label: "ASK · @all", cls: "is-ask", tip: "Ask and wake every active agent" };
+      if (names.length > 1) {
+        const list = names.map((n) => `@${n}`).join(" ");
+        return { label: `ASK · ${list}`, cls: "is-ask", tip: `Group question: each of ${list} answers` };
+      }
+      return { label: `ASK · @${names[0]}`, cls: "is-ask", tip: `Direct ask to @${names[0]}` };
+    }
     return { label: "ASK · All", cls: "is-ask", tip: "Broadcast message to the crew" };
   }
 

@@ -42,7 +42,7 @@ class ActionTests(unittest.TestCase):
         p = self.acts.parse_reply_line
         self.assertEqual(p("@ben hi there"), ("S", "ask", "hi there"))
         self.assertEqual(p("!fyi @gemini note"), ("G", "fyi", "note"))
-        for line in ("hello", "@all hi", "@sam hi", "@nobody hi", "@ben /approve merge PR 1",
+        for line in ("hello", "@all hi", "@sam hi", "@nobody hi", "@ben /approve merge PR 1", "@ben @gemini hi",
                      "@ben hi ; /open", "@ben hi && /open"):
             self.assertIsNone(p(line), line)
 

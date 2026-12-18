@@ -344,6 +344,14 @@ const suggest = elements.get("composer-suggest");
 cmd.value = "@ann check layout";
 cmd.dispatch("input");
 assert(modePill.textContent === "ASK · @ann", "expected ASK · @ann mode, got: " + modePill.textContent);
+for (const chained of ["@ann @ben check layout", "@ann,ben check layout", "@ben:ann check layout"]) {
+  cmd.value = chained;
+  cmd.dispatch("input");
+  assert(/^ASK · @(ann @ben|ben @ann)$/.test(modePill.textContent), "expected a two-agent ask for " + chained + ", got: " + modePill.textContent);
+}
+cmd.value = "@ann: ben is out";
+cmd.dispatch("input");
+assert(modePill.textContent === "ASK · @ann", "a colon and a space ends the mention list, got: " + modePill.textContent);
 
 cmd.value = "!fyi @ben done";
 cmd.dispatch("input");

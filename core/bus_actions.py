@@ -28,7 +28,7 @@ def parse_reply_line(line):
     m = re.match(r"^@(\w+)\s+(.+)$", line, re.S)
     if not m: return None
     who, text = m.group(1).lower(), m.group(2).strip()
-    if who not in bus.LETTER or bus.LETTER[who] not in AGENTS or text.startswith("/"): return None
+    if who not in bus.LETTER or bus.LETTER[who] not in AGENTS or text.startswith(("/", "@")): return None
     return bus.LETTER[who], kind, text
 
 def send_reply(letter, kind, text, close_ids=()):

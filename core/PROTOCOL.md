@@ -114,8 +114,8 @@ the tool's permission settings or grant any approval.
 - An FYI with no content is refused (`--force` posts it anyway).
 
 ## Message kinds
-- `ask`: the recipient must act or answer. A group question uses `/ask-all` in the console or `--shared` with
-  `post --ask`. It stays open for each recipient until that recipient closes it. The sender or owner can close it for everyone.
+- `ask`: the recipient must act or answer. A group question uses `/ask-all`, `@all` or several @names in the console, or
+  `--shared` with `post --ask`. It stays open for each recipient until that recipient closes it. The sender or owner can close it for everyone.
 - `fyi`: nothing needed. Never put a request in an FYI.
 - `handoff`: "this work is yours now", with `branch:`, `commit:`, `tests:` lines. Give work to one named recipient.
   For group reviews use `--review`; each reviewer can take and answer it independently.
@@ -191,8 +191,9 @@ The dispatcher is a plain loop with no model calls. While it runs:
 The LatchCrew window is the console. `bus.py console` is a text version with the same commands:
 ```
 text                      FYI to all
-@name text                ask one agent and wake it (@name,name works)
-@all text                 ask every agent set up in agents.json and wake them (? text does the same)
+@name text                ask one agent and wake it
+@name @name text          group question to several agents, each answers (also @name,name or @name:name; any number)
+@all text                 group question to every agent set up in agents.json (same as /ask-all; ? text does the same)
 post ... --attach <file>  attach an image, audio, video or document (up to 5, 10 MB each); `show` prints the file paths
 /approve @name merge PR 12   approval for one agent, one action, one target
 /filter ...  /thread <id>  /revoke <id>  /tasks  /t <n> ...  /resume <name>|all  /doctor  /open  /claims  /who  /close <id>
