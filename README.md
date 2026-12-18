@@ -14,6 +14,8 @@ Compile `installer/latchcrew.iss` with Inno Setup 7, passing `/DPayloadDir=<abso
 
 First-time Setup installs missing local CLI tools with Windows Package Manager and keeps agent launches off during onboarding. **GitHub Access** defaults to the **GitHub CLI (`gh`)** with account status and optional read-only repository permission checks (no pushes, pull requests, or agent runs). An existing agent GitHub connector is available under **Advanced** as explicitly **Unverified in Setup** with a clear switch back to `gh`, and **Local-only** mode lets users finish Setup without GitHub. A separate **Starting Repository** section lets users open an existing checkout, clone from GitHub with `gh`, or initialize a new local repository (keeping Setup usable before the first commit) to fill blank agent folders. See [installation instructions](INSTALL-V8.md).
 
+When WinGet cannot create Codex's command shortcut, Setup detects its packaged executable and uses its full path for sign-in and saved launches.
+
 ## Settings
 
 Press **⚙ Settings** in the console header (or Ctrl+, or type `/settings`) for everything LatchCrew lets you change, in one place:

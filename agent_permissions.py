@@ -49,6 +49,7 @@ def provider(cmd):
     if not cmd: return None
     name = re.split(r"[\\/]", cmd[0])[-1].lower()
     name = re.sub(r"(-headless)?(\.(exe|cmd|bat|ps1))?$", "", name)
+    if name in ("codex-x86_64-pc-windows-msvc", "codex-aarch64-pc-windows-msvc"): return "codex"
     return name if name in FLAGS else None
 
 

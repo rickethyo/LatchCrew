@@ -2,6 +2,7 @@
 Installs and sign-ins run in a visible window so the owner sees them and accepts any terms. LatchCrew never
 handles a password or key."""
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -100,7 +101,31 @@ def _github_cli_folder():
 
 
 def executable(key):
-    return shutil.which(key)
+    found = shutil.which(key)
+    if found or sys.platform != "win32" or key.lower() not in ("codex", "codex.exe"):
+        return found
+    # WinGet can install the portable payload but fail to create its codex.exe
+    # alias on a standard Windows account. Use the shipped executable directly.
+    folders = [Path(p.strip('"')) for p in os.environ.get("PATH", "").split(";") if p]
+    for variable in ("LOCALAPPDATA", "ProgramFiles"):
+        root = os.environ.get(variable)
+        if root:
+            packages = Path(root) / "Microsoft" / "WinGet" / "Packages" if variable == "LOCALAPPDATA" else Path(root) / "WinGet" / "Packages"
+            folders.extend(sorted(packages.glob("OpenAI.Codex_*")))
+    arch = "aarch64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64"
+    for folder in folders:
+        candidate = folder / f"codex-{arch}-pc-windows-msvc.exe"
+        if candidate.is_file(): return str(candidate.resolve())
+    return None
+
+
+def resolve_command(command):
+    """Keep working commands; resolve a missing Codex alias for saved launches."""
+    result = list(command)
+    if result and isinstance(result[0], str) and result[0].lower() in ("codex", "codex.exe") and not shutil.which(result[0]):
+        found = executable(result[0])
+        if found: result[0] = found
+    return result
 
 
 def installed(key):
@@ -169,7 +194,7 @@ def sign_in(key):
     if key not in TOOLS or not TOOLS[key][2]: return {"ok": False, "message": "Nothing to sign in to."}
     refresh_path()
     if not installed(key): return {"ok": False, "message": f"Install {TOOLS[key][0]} first."}
-    _in_window(TOOLS[key][2])
+    _in_window(resolve_command(TOOLS[key][2]))
     return {"ok": True, "message": f"Sign in to {TOOLS[key][0]} in the new window, then close it."}
 
 

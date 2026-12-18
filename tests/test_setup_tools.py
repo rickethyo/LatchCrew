@@ -70,6 +70,37 @@ class ToolTests(unittest.TestCase):
         with mock.patch("shutil.which", return_value=str(self.tmp / "python.exe")):
             self.assertTrue(agent_tools.installed("python"))
 
+    def test_codex_without_winget_alias_is_detected_and_launchable(self):
+        package = self.tmp / "Microsoft" / "WinGet" / "Packages" / "OpenAI.Codex_test"
+        package.mkdir(parents=True)
+        binary = package / "codex-x86_64-pc-windows-msvc.exe"
+        binary.write_bytes(b"fixture")
+        with mock.patch.dict("os.environ", {"LOCALAPPDATA": str(self.tmp), "PATH": ""}), \
+                mock.patch.object(agent_tools.sys, "platform", "win32"), \
+                mock.patch.object(agent_tools.platform, "machine", return_value="AMD64"), \
+                mock.patch("shutil.which", return_value=None), \
+                mock.patch.object(agent_tools, "_in_window") as launch:
+            self.assertTrue(agent_tools.installed("codex"))
+            self.assertTrue(agent_tools.sign_in("codex")["ok"])
+            launch.assert_called_once_with([str(binary.resolve()), "login"])
+            original = {"agents": {"S": {"cmd": ["codex", "exec", "{prompt}"]}}}
+            resolved = agent_setup.resolve_commands(original)
+            self.assertEqual(resolved["agents"]["S"]["cmd"], [str(binary.resolve()), "exec", "{prompt}"])
+            self.assertEqual(original["agents"]["S"]["cmd"][0], "codex")
+            self.assertEqual(permissions.provider(resolved["agents"]["S"]["cmd"]), "codex")
+            self.assertEqual(permissions.level_of(permissions.set_level(resolved["agents"]["S"]["cmd"], "edit")), "edit")
+        binary.unlink()
+        with mock.patch.dict("os.environ", {"LOCALAPPDATA": str(self.tmp), "PATH": ""}), \
+                mock.patch("shutil.which", return_value=None):
+            self.assertFalse(agent_tools.installed("codex"))
+
+    def test_codex_path_and_explicit_custom_commands_are_preserved(self):
+        for command in (["codex", "exec", "{prompt}"], [str(self.tmp / "custom.exe"), "{prompt}"]):
+            with mock.patch("shutil.which", return_value="existing"), \
+                    mock.patch.object(agent_tools, "executable") as find:
+                self.assertEqual(agent_tools.resolve_command(command), command)
+                find.assert_not_called()
+
     @unittest.skipUnless(shutil.which("git"), "needs Git")
     def test_prepare_folder_creates_it_and_makes_a_repository_once(self):
         folder = self.tmp / "new" / "project"
