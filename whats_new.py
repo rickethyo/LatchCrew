@@ -6,6 +6,13 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("9.3.0", (
+        'A calmer look: shared colours for dark and light themes, new agent colours, and a check that text stays readable in every theme.',
+        'Confetti and snow are off by default; turn them on in Settings > Appearance.',
+        "Agents use less usage per run: they read recent messages instead of the whole bus, and each run's usage is logged.",
+        'A handoff an agent ran on without taking is no longer retried over and over.',
+        'Work items and branch status are added to the console data, ready for the new Work view.',
+    )),
     ("9.2.4", (
         'Messages show code blocks, lists, links and clickable message IDs, with a toggle in Settings > Appearance.',
         'Handoffs show their branch, commit and test results as badges.',
