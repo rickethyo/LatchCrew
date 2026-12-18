@@ -29,6 +29,9 @@ After setup, pick the repository your agents work in from the **Project** chip i
 agent's folder for you (its own Git worktree by default), so you don't have to change folders in Setup when you change
 repositories.
 
+When the main checkout is named `Include`, new worktrees use its parent folder's name, for example
+`Example\Example-Copilot` alongside `Example\Include`.
+
 To change agents, permission levels, timing, names or the theme later, press **⚙ Settings** in the console header.
 
 Agents need Python 3.9 or later to send messages, and Codex needs Git unless it has Full access. Agents that open

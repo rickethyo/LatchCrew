@@ -161,9 +161,12 @@ class SetupBridge:
         existing = self._folder_on_branch(info["top"], branch)
         if existing: return {"ok": True, "cwd": existing, "message": f"Using the worktree on {branch}: {existing}"}
         top = Path(info["top"])
-        folder = str(top.parent / f"{top.name}-{str(name).strip() or branch.split('/')[0]}")
+        trees = projects.worktrees(top)
+        folder = projects.worktree_folder(top, str(name).strip() or branch.split('/')[0], trees)
+        primary = trees[0]["path"] if trees else str(top)
         projects._git(str(top), "worktree", "prune")   # forget worktrees whose folders were deleted, so the branch is free
-        project = {"path": str(top), "allowedBranches": [branch], "baseBranch": info.get("defaultBranch") or "main"}
+        project = {"path": primary, "allowedBranches": [branch],
+                   "baseBranch": projects.describe(primary).get("defaultBranch") or "main"}
         problem = projects.make_worktree(project, folder, branch)
         if problem: return {"ok": False, "message": f"Could not make the worktree: {problem}"}
         return {"ok": True, "cwd": folder, "message": f"Made {folder} on {branch}."}
