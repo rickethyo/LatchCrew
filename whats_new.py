@@ -6,6 +6,12 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("9.1.1", (
+        'Setup shows which agent CLIs are signed in and checks again when their sign-in window closes.',
+        'Open agent Setup from Settings and reuse or create a worktree when adding an agent back.',
+        'Preview a diagnostics bundle in Settings and save a copy with sensitive details removed.',
+        'Setup separates required programs from optional tools.',
+    )),
     ("9.1.0", (
         "Setup can install and sign in the GitHub CLI, and check that your agents can reach your repository.",
         "Setup has a GitHub Access card and helps you pick a starting repository: open, clone or create one.",
