@@ -60,6 +60,7 @@ class ToolTests(unittest.TestCase):
         (home / ".claude").mkdir(parents=True); (home / ".claude" / ".credentials.json").write_text("{}")
         with mock.patch.object(agent_tools, "executable", side_effect=lambda key: key), \
                 mock.patch.object(agent_tools.subprocess, "run", side_effect=run), \
+                mock.patch.object(agent_tools, "_windows_credential", return_value=False), \
                 mock.patch.object(Path, "home", return_value=home), mock.patch.dict("os.environ", {}, clear=True):
             states = agent_tools.signed_in(["codex", "agy", "gh", "claude", "grok", "copilot"])
         self.assertEqual(states, {"codex": True, "agy": False, "gh": False, "claude": True, "grok": False, "copilot": None})

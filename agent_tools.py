@@ -199,7 +199,7 @@ def _windows_credential(target):
         listed = subprocess.run(["cmdkey", "/list"], capture_output=True, text=True, timeout=10,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
     except (OSError, subprocess.SubprocessError): return False
-    return target.casefold() in (listed or "").casefold()
+    return isinstance(listed, str) and target.casefold() in listed.casefold()
 
 
 def _check_signed_in(key):
