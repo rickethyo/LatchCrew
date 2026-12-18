@@ -167,6 +167,15 @@ def _job_state(key):
                                           "Press Install to try again; accept the terms and any Windows permission prompt."}
 
 
+def _groups(found):
+    """Python, Git and the GitHub CLI are required. Every agent is too until one is installed; after that the
+    other agents are optional. Experimental agents are always optional."""
+    agents = [key for key in dict.fromkeys(AGENT_TOOL.values()) if key not in EXPERIMENTAL]
+    any_agent = any(found.get(key) for key in agents)
+    return {key: "optional" if key in EXPERIMENTAL or key in agents and any_agent and not found.get(key) else "required"
+            for key in TOOLS}
+
+
 def status():
     refresh_path()
     tools = []
@@ -174,6 +183,8 @@ def status():
         state, notice = _job_state(key)
         tools.append({"key": key, "label": label, "installed": installed(key), "installing": state == "installing",
                       "notice": notice, "canSignIn": bool(sign_in), "experimental": key in EXPERIMENTAL})
+    groups = _groups({t["key"]: t["installed"] for t in tools})
+    for tool in tools: tool["group"] = groups[tool["key"]]
     return tools
 
 

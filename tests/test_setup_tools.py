@@ -38,6 +38,18 @@ class ToolTests(unittest.TestCase):
             self.assertTrue(agent_tools.sign_in("gh")["ok"])
         self.assertEqual(seen[-1], ["gh", "auth", "login"])
 
+    def test_programs_split_into_required_and_optional(self):
+        def groups(have):
+            with mock.patch.object(agent_tools, "installed", side_effect=lambda key: key in have):
+                return {t["key"]: t["group"] for t in agent_tools.status()}
+        fresh = groups(set())
+        self.assertEqual({k for k, g in fresh.items() if g == "required"}, {"python", "git", "gh", "claude", "codex", "agy"})
+        self.assertEqual({k for k, g in fresh.items() if g == "optional"}, set(agent_tools.EXPERIMENTAL))
+        one = groups({"codex"})
+        self.assertEqual({k for k, g in one.items() if g == "required"}, {"python", "git", "gh", "codex"})
+        self.assertEqual(groups({"codex", "copilot"})["copilot"], "optional")   # experimental stays optional
+        self.assertEqual(groups({"copilot"})["claude"], "required")   # an experimental agent doesn't count
+
     def test_setup_reports_how_an_install_ended(self):
         self.addCleanup(agent_tools._jobs.clear)
         for code, found, ok, words in ((None, False, None, None), (0, True, True, "is installed"),
