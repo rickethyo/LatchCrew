@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.2.1", (
+        'Resolved requests hidden from Conversation also disappear from Work, while open questions and all message history stay available.',
+    )),
     ("10.2.0", (
         "LatchCrew checks for an update about once an hour while it's open and lets you know when one is ready.",
         'Your theme and look settings are kept across updates and reinstalls.',
