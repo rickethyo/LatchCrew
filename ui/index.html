@@ -382,6 +382,14 @@
               <button type="button" class="btn btn-ghost" id="btn-settings-open-bus">Open bus folder</button>
               <button type="button" class="btn btn-ghost" id="btn-settings-doctor">↻ Run Doctor</button>
             </div>
+            <h4 class="settings-pane-subtitle">Diagnostics</h4>
+            <p class="settings-help">For help with a problem: preview what would be shared, then save it as a zip in the Logs folder.
+              Paths, names, emails, command arguments and secrets are removed. Nothing is sent anywhere.</p>
+            <div class="settings-actions">
+              <button type="button" class="btn btn-ghost" id="btn-settings-diag-preview">Preview diagnostics</button>
+              <button type="button" class="btn btn-ghost" id="btn-settings-diag-save" disabled>Save zip…</button>
+            </div>
+            <pre class="settings-mono settings-diag" id="settings-diag" hidden></pre>
           </section>
         </div>
       </div>
