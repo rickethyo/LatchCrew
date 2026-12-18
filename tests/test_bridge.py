@@ -262,7 +262,8 @@ class BridgeTests(unittest.TestCase):
         with mock.patch.object(bridge_module.subprocess, "Popen") as popen:
             self.assertTrue(self.bridge.open_agent_setup()["ok"])
         argv = popen.call_args.args[0]
-        self.assertEqual(argv[-3:], ["--setup", "--bus-dir", str(self.tmp)])
+        self.assertEqual(argv[-3:-1], ["--setup", "--bus-dir"])
+        self.assertEqual(Path(argv[-1]).resolve(), self.tmp.resolve())
         with mock.patch.object(bridge_module.subprocess, "Popen") as popen:
             self.assertFalse(BusBridge(self.tmp, readonly=True).open_agent_setup()["ok"])
         popen.assert_not_called()
