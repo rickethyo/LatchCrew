@@ -111,7 +111,7 @@ try {
     gh release create "v$version" $setup.FullName "$($setup.FullName).sha256" --repo $repo --draft `
         --target $commit --title "LatchCrew $version" --generate-notes
     if ($LASTEXITCODE) { throw 'Could not create the draft release' }
-    Write-Host 'Draft created. Publish it when the owner asks; for installer, setup or updater changes, run the fresh-PC checklist on a clean VM first.' -ForegroundColor Green
+    Write-Host 'Draft created. Publish it only when the owner asks. The fresh-PC checklist is installation testing; the owner decides whether this release needs it.' -ForegroundColor Green
     Write-Host "Checklist: $checklist" -ForegroundColor Green
 } finally {
     Pop-Location
