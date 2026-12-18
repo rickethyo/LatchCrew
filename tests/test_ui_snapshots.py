@@ -874,6 +874,222 @@ process.stdout.write(JSON.stringify(sentPayloads[0]));
         self.assertEqual(rc, 1)
         self.assertIn("No Chromium-based browser found", err.getvalue())
 
+    def test_relative_one_component_browser_override_launches_exact_validated_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            exe_name = Path(sys.executable).name
+            scratch_exe = tmp_path / exe_name
+            scratch_exe.write_bytes(b"")
+            expected_abs = Path(os.path.abspath(scratch_exe))
+            orig_cwd = Path.cwd()
+            seen_cmds: list[list[str]] = []
+
+            def fake_run(cmd, **kwargs):
+                seen_cmds.append(list(cmd))
+                shot_arg = next(a for a in cmd if a.startswith("--screenshot="))
+                shot_path = Path(shot_arg.split("=", 1)[1])
+                url = cmd[-1]
+                parsed = urllib.parse.urlsplit(url)
+                qs = urllib.parse.parse_qs(parsed.query)
+                if "token" in qs:
+                    token = qs["token"][0]
+                    status_url = f"{parsed.scheme}://{parsed.netloc}/__snapshot_status?token={urllib.parse.quote(token)}"
+                    req = urllib.request.Request(
+                        status_url,
+                        data=json.dumps({"ok": True, "theme": "light", "errors": []}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        self.assertEqual(resp.status, 204)
+                shot_path.write_bytes(self._sample_png_bytes())
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            try:
+                os.chdir(tmp_path)
+                for override in (f"./{exe_name}", exe_name):
+                    found = ui_snapshots.find_browser(explicit=override)
+                    self.assertEqual(found, expected_abs)
+                    self.assertTrue(found is not None and found.is_absolute())
+
+                env_found = ui_snapshots.find_browser(
+                    env={"LATCHCREW_SNAPSHOT_BROWSER": f"./{exe_name}"}
+                )
+                self.assertEqual(env_found, expected_abs)
+                self.assertTrue(env_found is not None and env_found.is_absolute())
+
+                # Verify OS process launch targets the validated scratch file instead of the parent Python binary.
+                with self.assertRaises(OSError):
+                    subprocess.run([str(found), "--version"], capture_output=True, text=True, timeout=5, check=False)
+
+                with mock.patch.object(ui_snapshots.subprocess, "run", side_effect=fake_run):
+                    ui_snapshots.capture_theme(
+                        Path(f"./{exe_name}"),
+                        url="http://127.0.0.1:12345/index.html?theme=light",
+                        out_path=Path("direct") / "light.png",
+                    )
+                self.assertEqual(seen_cmds[-1][0], str(expected_abs))
+
+                out = io.StringIO()
+                err = io.StringIO()
+                with (
+                    mock.patch.object(ui_snapshots.subprocess, "run", side_effect=fake_run),
+                    redirect_stdout(out),
+                    redirect_stderr(err),
+                ):
+                    rc = ui_snapshots.main(
+                        ["--out", "cli-out", "--themes", "light", "--browser", f"./{exe_name}"]
+                    )
+                self.assertEqual(rc, 0, err.getvalue())
+                self.assertEqual(seen_cmds[-1][0], str(expected_abs))
+            finally:
+                os.chdir(orig_cwd)
+
+    def test_capture_theme_resolves_parent_only_and_handles_symlink_and_dir_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_browser = tmp_path / "msedge.exe"
+            fake_browser.write_bytes(b"")
+            out_dir = tmp_path / "out"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            resolved_dir = out_dir.resolve()
+            expected_shot = resolved_dir / "light.png"
+
+            with self.assertRaisesRegex(ValueError, "must name a file"):
+                ui_snapshots._resolve_output_path(Path("."))
+            with self.assertRaisesRegex(ValueError, "must name a file"):
+                ui_snapshots._resolve_output_path(out_dir / "..")
+
+            existing_dir_out = out_dir / "as_dir"
+            existing_dir_out.mkdir()
+            with self.assertRaises(IsADirectoryError):
+                ui_snapshots.capture_theme(
+                    fake_browser,
+                    url="http://127.0.0.1:12345/index.html?theme=light",
+                    out_path=existing_dir_out,
+                )
+
+            # Even where OS symlinks are denied, verify capture_theme keeps the final filename literal
+            # and unlinks a dangling symlink (is_symlink() True, exists() False) before launching the browser.
+            unlinked: list[Path] = []
+            seen_shots: list[Path] = []
+            orig_is_symlink = Path.is_symlink
+            orig_unlink = Path.unlink
+            orig_resolve = Path.resolve
+            symlink_present = {"active": True}
+
+            def fake_resolve(path_self, *args, **kwargs):
+                if path_self == out_dir / "light.png" or path_self == expected_shot:
+                    raise AssertionError("capture_theme must not resolve the final screenshot filename")
+                return orig_resolve(path_self, *args, **kwargs)
+
+            def fake_is_symlink(path_self):
+                if path_self == expected_shot and symlink_present["active"]:
+                    return True
+                return orig_is_symlink(path_self)
+
+            def fake_unlink(path_self, *args, **kwargs):
+                if path_self == expected_shot and symlink_present["active"]:
+                    symlink_present["active"] = False
+                    unlinked.append(path_self)
+                    return
+                return orig_unlink(path_self, *args, **kwargs)
+
+            def fake_run(cmd, **kwargs):
+                shot_arg = next(a for a in cmd if a.startswith("--screenshot="))
+                shot_path = Path(shot_arg.split("=", 1)[1])
+                seen_shots.append(shot_path)
+                shot_path.write_bytes(self._sample_png_bytes())
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with (
+                mock.patch.object(Path, "resolve", autospec=True, side_effect=fake_resolve),
+                mock.patch.object(Path, "is_symlink", autospec=True, side_effect=fake_is_symlink),
+                mock.patch.object(Path, "unlink", autospec=True, side_effect=fake_unlink),
+                mock.patch.object(ui_snapshots.subprocess, "run", side_effect=fake_run),
+            ):
+                dims = ui_snapshots.capture_theme(
+                    fake_browser,
+                    url="http://127.0.0.1:12345/index.html?theme=light",
+                    out_path=out_dir / "light.png",
+                )
+
+            self.assertEqual(dims, (1600, 960))
+            self.assertEqual(unlinked, [expected_shot])
+            self.assertEqual(seen_shots, [expected_shot])
+            self.assertTrue(expected_shot.is_file())
+
+    def test_capture_theme_preserves_target_of_existing_screenshot_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            outside_dir = tmp_path / "outside"
+            outside_dir.mkdir(parents=True, exist_ok=True)
+            out_dir = tmp_path / "out"
+            out_dir.mkdir(parents=True, exist_ok=True)
+
+            target = outside_dir / "keep.png"
+            sentinel = b"KEEP_OUTSIDE_TARGET_INTACT"
+            target.write_bytes(sentinel)
+            link_path = out_dir / "light.png"
+            try:
+                os.symlink(target, link_path)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"file symlinks are not supported in this environment: {exc}")
+
+            dangling_target = outside_dir / "never_created.png"
+            dangling_link = out_dir / "dark.png"
+            os.symlink(dangling_target, dangling_link)
+
+            fake_browser = tmp_path / "msedge.exe"
+            fake_browser.write_bytes(b"")
+            seen_shots: list[Path] = []
+
+            def fake_run(cmd, **kwargs):
+                shot_arg = next(a for a in cmd if a.startswith("--screenshot="))
+                shot_path = Path(shot_arg.split("=", 1)[1])
+                seen_shots.append(shot_path)
+                shot_path.write_bytes(self._sample_png_bytes())
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with mock.patch.object(ui_snapshots.subprocess, "run", side_effect=fake_run):
+                dims_light = ui_snapshots.capture_theme(
+                    fake_browser,
+                    url="http://127.0.0.1:12345/index.html?theme=light",
+                    out_path=link_path,
+                )
+                dims_dark = ui_snapshots.capture_theme(
+                    fake_browser,
+                    url="http://127.0.0.1:12345/index.html?theme=dark",
+                    out_path=dangling_link,
+                )
+
+            self.assertEqual(dims_light, (1600, 960))
+            self.assertEqual(dims_dark, (1600, 960))
+            self.assertEqual(seen_shots, [out_dir.resolve() / "light.png", out_dir.resolve() / "dark.png"])
+            self.assertTrue(target.exists())
+            self.assertEqual(target.read_bytes(), sentinel)
+            self.assertFalse(link_path.is_symlink())
+            self.assertTrue(link_path.is_file())
+            self.assertFalse(dangling_target.exists())
+            self.assertFalse(dangling_link.is_symlink())
+            self.assertTrue(dangling_link.is_file())
+
+            # Also verify a failed render check after replacing a symlink does not touch the original target.
+            link_path.unlink()
+            os.symlink(target, link_path)
+            with mock.patch.object(ui_snapshots.subprocess, "run", side_effect=fake_run):
+                with self.assertRaisesRegex(RuntimeError, "boom"):
+                    ui_snapshots.capture_theme(
+                        fake_browser,
+                        url="http://127.0.0.1:12345/index.html?theme=light",
+                        out_path=link_path,
+                        render_check=lambda: {"ok": False, "errors": ["boom"]},
+                    )
+            self.assertTrue(target.exists())
+            self.assertEqual(target.read_bytes(), sentinel)
+            self.assertFalse(link_path.exists())
+            self.assertFalse(link_path.is_symlink())
+
 
 if __name__ == "__main__":
     unittest.main()

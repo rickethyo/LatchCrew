@@ -770,6 +770,19 @@ def inject_static_snapshot(
     return rendered
 
 
+def _normalize_browser_path(browser: str | Path) -> Path:
+    """Expand ``~`` and return an absolute executable path."""
+    return Path(os.path.abspath(Path(browser).expanduser()))
+
+
+def _resolve_output_path(out_path: Path) -> Path:
+    """Resolve ``out_path``'s parent directory while keeping the final filename literal."""
+    raw_out = Path(out_path).expanduser()
+    if not raw_out.name or raw_out.name in (".", ".."):
+        raise ValueError(f"Output path must name a file: {out_path}")
+    return raw_out.parent.resolve() / raw_out.name
+
+
 def find_browser(explicit: str | None = None, env: dict[str, str] | None = None) -> Path | None:
     """Locate a headless-capable Chromium binary (Edge, Chrome, or Chromium)."""
     env_map = os.environ if env is None else env
@@ -777,19 +790,19 @@ def find_browser(explicit: str | None = None, env: dict[str, str] | None = None)
         text = str(explicit).strip()
         if not text:
             return None
-        p = Path(text).expanduser()
+        p = _normalize_browser_path(text)
         return p if p.is_file() else None
 
     env_browser = env_map.get("LATCHCREW_SNAPSHOT_BROWSER", "").strip()
     if env_browser:
-        p = Path(env_browser)
+        p = _normalize_browser_path(env_browser)
         if p.is_file():
             return p
 
     for cmd in ("msedge", "chrome", "google-chrome", "chromium", "chromium-browser"):
         found = shutil.which(cmd)
         if found:
-            return Path(found)
+            return _normalize_browser_path(found)
 
     candidates: list[Path] = []
     if sys.platform == "win32":
@@ -822,7 +835,7 @@ def find_browser(explicit: str | None = None, env: dict[str, str] | None = None)
 
     for candidate in candidates:
         if candidate.is_file():
-            return candidate
+            return _normalize_browser_path(candidate)
     return None
 
 
@@ -952,15 +965,25 @@ def capture_theme(
     render_check: Callable[[], dict | None] | None = None,
 ) -> tuple[int, int]:
     """Run headless Chromium to screenshot ``url`` into ``out_path``."""
-    resolved_out = Path(out_path).expanduser().resolve()
+    browser_path = _normalize_browser_path(browser)
+    if not browser_path.is_file():
+        raise FileNotFoundError(
+            f"Specified browser path does not exist or is not a file: {browser}"
+        )
+
+    resolved_out = _resolve_output_path(out_path)
     resolved_out.parent.mkdir(parents=True, exist_ok=True)
-    if resolved_out.exists():
+    if resolved_out.is_symlink():
+        resolved_out.unlink()
+    elif resolved_out.is_dir():
+        raise IsADirectoryError(f"Output path is a directory: {resolved_out}")
+    elif resolved_out.exists():
         resolved_out.unlink()
 
     w, h = viewport
     with tempfile.TemporaryDirectory(prefix="latchcrew-snap-") as profile_dir:
         cmd = [
-            str(browser),
+            str(browser_path),
             "--headless=new",
             "--disable-gpu",
             "--hide-scrollbars",
@@ -1022,7 +1045,7 @@ def capture_all(
     """Capture screenshots for all requested themes and return metadata rows."""
     resolved_themes = resolve_themes(themes)
     if browser is not None:
-        resolved_browser = Path(browser).expanduser()
+        resolved_browser = _normalize_browser_path(browser)
         if not resolved_browser.is_file():
             raise FileNotFoundError(
                 f"Specified browser path does not exist or is not a file: {browser}"
