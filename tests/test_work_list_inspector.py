@@ -173,6 +173,25 @@ const sideTabBtns = ["asks", "lists", "tasks"].map((tab) => {
 });
 elements.get("side-tabs").querySelectorAll = (sel) => (sel.includes("seg-tab") ? sideTabBtns : []);
 
+let ribbonBtns = [];
+const ribbonEl = elements.get("work-stage-ribbon");
+let ribbonHtml = "";
+Object.defineProperty(ribbonEl, "innerHTML", {
+  get() { return ribbonHtml; },
+  set(v) {
+    ribbonHtml = String(v);
+    ribbonBtns = [];
+    const re = /data-ribbon-stage="([^"]+)"/g;
+    let rm;
+    while ((rm = re.exec(ribbonHtml)) !== null) {
+      const btn = makeEl(`ribbon-${rm[1]}`, "button", "stage-ribbon-pill");
+      btn.dataset.ribbonStage = rm[1];
+      ribbonBtns.push(btn);
+    }
+  },
+});
+ribbonEl.querySelectorAll = (sel) => (sel.includes("data-ribbon-stage") ? ribbonBtns : []);
+
 const docListeners = {};
 const document = {
   hidden: false,
@@ -638,6 +657,33 @@ Promise.resolve().then(async () => {
   assert(stageMatrixHtml.includes("wsm-table") && stageMatrixHtml.includes("Ann") && stageMatrixHtml.includes("Ben"),
     "Stage matrix should render Crew x Stage grid");
 
+  // 10b. Clicking ribbon stage filters by exact stage (not broad 'active') and toggles/clears cleanly
+  const reviewRibbonBtn = ribbonBtns.find((b) => b.dataset.ribbonStage === "review");
+  assert(reviewRibbonBtn, "Review ribbon button should be present");
+  reviewRibbonBtn.click();
+  const reviewFilteredHtml = elements.get("work-list").innerHTML;
+  assert(reviewFilteredHtml.includes("Add five-theme visual harness"), "Review ribbon filter must include Review item R1");
+  assert(!reviewFilteredHtml.includes("Doctor skips removed agents") && !reviewFilteredHtml.includes("Sam blocked on usage limit") && !reviewFilteredHtml.includes("Audit onboarding diagnostics"),
+    "Review ribbon filter must exclude non-Review active/merged items");
+  assert(elements.get("work-stage-pill").hidden === false && elements.get("work-stage-pill").innerHTML.includes("Review"),
+    "Exact stage filter pill must show active Review stage");
+  assert(elements.get("work-stage-ribbon").innerHTML.includes('data-ribbon-stage="review" aria-pressed="true"'),
+    "Active ribbon pill must mark aria-pressed=true");
+
+  const workingRibbonBtn = ribbonBtns.find((b) => b.dataset.ribbonStage === "working");
+  assert(workingRibbonBtn, "Working ribbon button should be present");
+  workingRibbonBtn.click();
+  const workingFilteredHtml = elements.get("work-list").innerHTML;
+  assert(workingFilteredHtml.includes("Sam blocked on usage limit") && !workingFilteredHtml.includes("Add five-theme visual harness"),
+    "Working ribbon filter must show only Working item R5");
+
+  // Clicking the stage filter pill clears exact stage filtering and restores all non-folded items
+  elements.get("work-stage-pill").click();
+  assert(elements.get("work-stage-pill").hidden === true, "Clearing stage filter pill should hide it");
+  const restoredWorkHtml = elements.get("work-list").innerHTML;
+  assert(restoredWorkHtml.includes("Add five-theme visual harness") && restoredWorkHtml.includes("Sam blocked on usage limit") && restoredWorkHtml.includes("Audit onboarding diagnostics"),
+    "Clearing stage filter should restore all non-folded items");
+
   const claimsMatrixHtml = elements.get("work-claims-matrix").innerHTML;
   assert(claimsMatrixHtml.includes("ui-qa") && claimsMatrixHtml.includes("bridge.py"),
     "Claims ownership matrix should list all active claims and paths");
@@ -654,6 +700,29 @@ Promise.resolve().then(async () => {
   assert(elements.get("work-pane-work").dataset.workView === "list", "List view button should activate list mode");
   workViewBtns[0].click(); // overview
   assert(elements.get("work-pane-work").dataset.workView === "overview", "Overview view button should return to overview mode");
+
+  // 10c. Review-all actions use latest-round reviewedBy to omit only agents who responded to the latest round
+  const r1Item = snap.workItems.find((w) => w.id === "R1");
+  const origPending = r1Item.reviewPending;
+  const origReviewed = r1Item.reviewedBy;
+  r1Item.reviewPending = ["all"];
+  r1Item.reviewedBy = ["G"];
+  elements.get("work-stage-pill").click(); // triggers renderWorkList
+  const matrixRound1 = elements.get("work-action-matrix").innerHTML;
+  const annRow1 = matrixRound1.slice(matrixRound1.indexOf("Ann"), matrixRound1.indexOf("Ben"));
+  const samRow1 = matrixRound1.slice(matrixRound1.indexOf("Sam"));
+  assert(annRow1.includes("Review PR #14"), "Ann should see Review PR #14 when reviewPending=['all'] and reviewedBy=['G']");
+  assert(!samRow1.includes("Review PR #14"), "Sam should be omitted when Sam is in latest-round reviewedBy");
+
+  r1Item.reviewedBy = [];
+  elements.get("work-stage-pill").click();
+  const matrixRound2 = elements.get("work-action-matrix").innerHTML;
+  const annRow2 = matrixRound2.slice(matrixRound2.indexOf("Ann"), matrixRound2.indexOf("Ben"));
+  const samRow2 = matrixRound2.slice(matrixRound2.indexOf("Sam"));
+  assert(annRow2.includes("Review PR #14") && samRow2.includes("Review PR #14"),
+    "Both Ann and Sam must see Review PR #14 when a new review-all round clears reviewedBy");
+  r1Item.reviewPending = origPending;
+  r1Item.reviewedBy = origReviewed;
 
   // 11. Composer wrapping textarea: Shift+Enter does not submit; Enter submits (R147)
   assert(elements.get("cmd-input").tagName === "TEXTAREA", "Main composer #cmd-input must be a wrapping <textarea>");
@@ -689,6 +758,7 @@ class WorkListInspectorTests(unittest.TestCase):
             "work-list",
             "work-toolbar",
             "work-stage-filters",
+            "work-stage-pill",
             "work-shipped-fold",
             "btn-show-system",
             "composer-broadcast-warn",
@@ -716,6 +786,7 @@ class WorkListInspectorTests(unittest.TestCase):
             ".work-claims-bar",
             ".work-branch-graph",
             ".work-matrix-table",
+            ".stage-ribbon-pill.active",
             ".wsm-table",
             ".crew-claim-badge",
             ".insp-branches",
