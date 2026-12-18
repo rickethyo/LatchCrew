@@ -200,6 +200,26 @@ class UsageParserTests(unittest.TestCase):
         self.assertTrue(obs["primary"]["resetsAt"].endswith("Z"))
         self.assertNotIn("acct-should-not-leak", json.dumps(obs))
 
+    def test_percent_split_never_hides_recent_use_or_a_last_sliver(self):
+        self.assertEqual(agent_usage._split_used(0), (100, 0))
+        self.assertEqual(agent_usage._split_used(0.3), (99, 1))
+        self.assertEqual(agent_usage._split_used(21.4), (79, 21))
+        self.assertEqual(agent_usage._split_used(77), (23, 77))
+        self.assertEqual(agent_usage._split_used(99.8), (1, 99))
+        self.assertEqual(agent_usage._split_used(100), (0, 100))
+        self.assertEqual(agent_usage._split_remaining(99.7), (99, 1))
+        with self.assertRaises(ValueError):
+            agent_usage._split_used(float("nan"))
+        obs = agent_usage.parse_codex_rate_limits({"rateLimits": {
+            "limitId": "codex",
+            "primary": {"usedPercent": 0.4, "windowDurationMins": 300, "resetsAt": 1766000000},
+            "secondary": {"usedPercent": 49, "windowDurationMins": 10080, "resetsAt": 1766400000},
+        }})
+        by_label = {b["label"]: b for b in obs["buckets"]}
+        self.assertEqual(by_label["5h"]["remainingPct"], 99)
+        self.assertEqual(by_label["7d"]["remainingPct"], 51)
+        self.assertEqual(obs["primary"]["label"], "7d")
+
     def test_parse_codex_unlimited_credits_and_rpc_error(self):
         unlimited = {
             "id": 2,
@@ -897,8 +917,9 @@ class UsageUiTests(unittest.TestCase):
         )
         data = json.loads(res.stdout)
         grid = data["gridHtml"]
-        self.assertIn("80%", grid)
-        self.assertIn("15%", grid)
+        self.assertIn("80% left", grid)
+        self.assertIn("15% left", grid)
+        self.assertIn("7d 60% left", grid)
         self.assertIn("89%", grid)
         self.assertIn("stale", grid)
         self.assertIn("6/6h", grid)
