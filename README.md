@@ -87,10 +87,6 @@ Bundled components keep their own licenses: [third-party notices](THIRD-PARTY-NO
 
 ## Sync All Repos (built in)
 
-`/sync` in the console (or **Sync now** in Settings) fetches every checkout LatchCrew knows about, meaning each agent's working folder, each project folder, and any folders listed in an optional `sync.json` next to `bus.py`, and fast-forwards the ones that are clean, have an upstream and haven't diverged. It never switches branches, merges, rebases, resets, stashes or forces. A summary is posted to the bus and the full result goes to `Logs/sync.log`. It runs at most once a minute.
+`/sync` in the console (or **Sync now** in Settings) fetches each agent's working folder and each project folder, and fast-forwards the ones that are clean, have an upstream and haven't diverged. It never switches branches, merges, rebases, resets, stashes or forces. A summary is posted to the bus and the full result goes to `Logs/sync.log`. It runs at most once a minute.
 
-```json
-{"roots": ["C:\\Projects"], "depth": 4, "protectedPaths": ["data/local-only"]}
-```
-
-`roots` are extra folders to search, `depth` how far below them, and `protectedPaths` files an update must never delete (such an update is skipped for a person to do). Everything in `sync.json` is optional.
+There is no settings file to maintain. For anything else, say what you want in plain words, for example `/sync my work folders on D:`, and an agent works out the folders live, shows you the list with a dry run, then runs it. Agents and power users can pass the exact options: `bus.py sync --root DIR` (repeatable), `--only-roots`, `--depth N`, `--protect PATH` (an update that would delete it is skipped) and `--dry-run`. `/sync --root DIR ...` takes the same options.

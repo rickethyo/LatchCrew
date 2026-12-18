@@ -63,10 +63,23 @@ class SyncTests(CoreCase):
     def test_targets_include_agent_checkouts_and_roots_once(self):
         clone = self.make_pair()
         (self.root / "agents.json").write_text(json.dumps({"agents": {"A": {"cwd": str(clone)}}}))
-        (self.root / "sync.json").write_text(json.dumps({"roots": [str(clone.parent), str(clone.parent / "missing")]}))
-        found, missing = self.sync.targets(str(self.root))
+        found, missing = self.sync.targets(str(self.root), [str(clone.parent), str(clone.parent / "missing")], 3)
         self.assertEqual(sum(1 for c in found if Path(c).name == "clone"), 1)
         self.assertEqual([Path(m).name for m in missing], ["missing"])
+        only, _ = self.sync.targets(str(self.root), [str(clone.parent)], 3, include_known=False)
+        self.assertIn("clone", [Path(c).name for c in only])
+
+    def test_dry_run_lists_without_running_git(self):
+        clone = self.make_pair()
+        with patch.object(self.sync, "git", side_effect=AssertionError("git ran")):
+            rows = self.sync.run(str(self.root), roots=[str(clone.parent)], include_known=False, dry_run=True)
+        self.assertEqual([r[3] for r in rows if Path(r[0]).name == "clone"], ["would sync"])
+
+    def test_plain_words_become_an_ask_to_an_agent(self):
+        (self.root / "agents.json").write_text(json.dumps({"agents": {"S": {"enabled": True}}}))
+        self.bus.ask_sync_agent("my work folders on D:")
+        ask = [m for m in self.bus.load() if m.kind == "ask"][-1]
+        self.assertIn("my work folders on D:", ask.text); self.assertIn("--dry-run", ask.text)
 
     def test_missing_remote_and_summary(self):
         solo = Path(self.tmp.name) / "solo"; solo.mkdir(); subprocess.run(["git", "init", "-q", str(solo)], check=True)
