@@ -33,6 +33,7 @@ When the main checkout is named `Include`, new worktrees use its parent folder's
 `Example\Example-Copilot` alongside `Example\Include`.
 
 To change agents, permission levels, timing, names or the theme later, press **⚙ Settings** in the console header.
+Press **◔ Usage** (or type `/usage`) to view live read-only CLI quota for supported providers (Antigravity and Codex) separately from each agent's LatchCrew hourly run cap and reactive dispatcher cooldown.
 
 Agents need Python 3.9 or later to send messages, and Codex needs Git unless it has Full access. Agents that open
 pull requests use the GitHub CLI (`gh`) by default; **Sign in** runs `gh auth login`, and Setup shows the signed-in account and optional read-only repository permission checks. If you prefer an existing agent connector, select it under **Advanced: Existing GitHub Connector** (shown as unverified in Setup), or choose **Local-only** to work without GitHub. Setup can install these programs with

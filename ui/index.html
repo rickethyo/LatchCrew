@@ -119,6 +119,8 @@
             <span class="section-title">Agents</span>
             <div class="section-head-right">
               <span class="section-meta" id="disp-warn-banner" hidden></span>
+              <button class="btn-inline-manage" id="btn-usage-open" type="button" title="View live CLI quota, hourly run caps, and cooldowns (/usage)">◔ Usage</button>
+              <button class="btn-inline-manage btn-inline-refresh" id="btn-usage-refresh" type="button" title="Refresh live CLI quota" aria-label="Refresh usage">↻</button>
               <button class="btn-inline-manage" id="btn-agents-manage" type="button" title="Agent settings: permissions, enable/disable, run limits">⚙ Manage</button>
             </div>
           </div>
@@ -402,6 +404,26 @@
         <button type="button" class="btn btn-ghost" id="btn-settings-revert" disabled>Revert</button>
         <button type="button" class="btn btn-primary" id="btn-settings-save" disabled>Save changes</button>
         <button type="button" class="btn btn-ghost" data-close="settings-modal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Usage & Limits Modal (read-only CLI quota separate from LatchCrew run caps & dispatcher cooldowns) -->
+  <div class="modal-backdrop" id="usage-modal" hidden>
+    <div class="modal-surface modal-wide" role="dialog" aria-modal="true" aria-labelledby="usage-modal-title">
+      <div class="modal-head">
+        <div>
+          <h2 class="modal-title" id="usage-modal-title">Agent Usage &amp; Limits</h2>
+          <div class="modal-sub" id="usage-modal-sub">Read-only CLI quota · kept separate from LatchCrew hourly run caps and dispatcher cooldowns</div>
+        </div>
+        <button class="modal-close" data-close="usage-modal" title="Close (Esc)">✕</button>
+      </div>
+      <div class="modal-body usage-modal-body" id="usage-modal-body"></div>
+      <div class="modal-foot usage-modal-foot">
+        <span class="usage-advisory-note">Advisory only — actual limit pauses stay managed by the dispatcher.</span>
+        <button type="button" class="btn btn-ghost" id="btn-usage-open-limits">⚙ Run limits…</button>
+        <button type="button" class="btn btn-primary" id="btn-usage-modal-refresh">↻ Refresh Usage</button>
+        <button type="button" class="btn btn-ghost" data-close="usage-modal">Close</button>
       </div>
     </div>
   </div>

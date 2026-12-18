@@ -114,6 +114,8 @@ def start_services(bridge, bus_dir, logger):
         if not result.get("ok"): logger.warning("dispatcher not started: %s", result.get("output"))
     bridge.start_doctor()
     bridge.check_updates()
+    if hasattr(bridge, "start_usage"):
+        bridge.start_usage()
 
 
 def run_window(args, bus_dir, instance, logger):
