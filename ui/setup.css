@@ -909,6 +909,25 @@ html[data-theme="xp"] .lock-pill {
   color: var(--text-primary);
 }
 .tool-actions { text-align: right; }
+.tools-group + .tools-group { margin-top: 14px; }
+.tools-group-title {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 0 6px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border);
+}
+.tools-group-title span {
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text-muted, var(--text-body));
+}
 .folder-help { display: flex; gap: 10px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
 
 /* Preserve classic XP Luna left border on agent setup cards */

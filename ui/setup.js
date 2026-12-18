@@ -892,14 +892,21 @@
     tools.forEach((t) => { state.toolsByKey[t.key] = t; });
     const list = $("tools-list");
     if (list) {
-      list.innerHTML = tools.map((t) => `
+      const row = (t) => `
         <div class="tool-row">
           <span>${esc(t.label)}</span>
           <span class="token-pill ${t.installed ? "ok" : "warn"}">${t.installed ? "✓ Installed" : t.installing ? "Installing…" : "Not installed"}</span>
           <span class="tool-actions">${t.installed
             ? (t.canSignIn ? `<button type="button" class="btn btn-ghost btn-sm" data-sign-in="${t.key}">Sign in</button>` : "")
             : t.installing ? "" : `<button type="button" class="btn btn-ghost btn-sm" data-install="${t.key}">Install</button>`}</span>
-        </div>`).join("");
+        </div>`;
+      // Required: Python, Git, GitHub CLI and the agents until one is installed. Optional: the rest.
+      const group = (name, title, note) => {
+        const items = tools.filter((t) => (t.group || "required") === name);
+        return items.length ? `<div class="tools-group"><div class="tools-group-title">${title}<span>${note}</span></div>${items.map(row).join("")}</div>` : "";
+      };
+      list.innerHTML = group("required", "Required", "Setup needs these, and at least one agent.")
+        + group("optional", "Optional", "Other agents, and experimental ones. Install any time.");
       list.querySelectorAll("[data-install], [data-sign-in]").forEach((btn) => {
         btn.addEventListener("click", async () => {
           const out = btn.dataset.install ? await api().install_tool(btn.dataset.install) : await api().sign_in_tool(btn.dataset.signIn);
