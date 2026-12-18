@@ -6,6 +6,10 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.1.1", (
+        'Sync no longer needs a settings file: type /sync and say in plain words what else to include, and an agent works out the folders and shows you the list first.',
+        '/sync also takes exact options: --root, --only-roots, --depth, --protect and --dry-run.',
+    )),
     ("10.1.0", (
         'Sync All Repos is now built in: /sync (or Settings > Sync now) updates every agent checkout and project folder, and posts a summary. Extra folders go in sync.json.',
         'Agents find tools you install while LatchCrew is running (such as the GitHub CLI) without a restart.',
