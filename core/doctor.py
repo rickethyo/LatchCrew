@@ -86,6 +86,33 @@ def branch_policy_problem(cfg, acfg):
     return (f"its branch {want} isn't on the authorized list ({', '.join(allowed)}); "
             f"ask {bus.OWNER} to add it or pick a listed branch")
 
+GH_SCOPES = ("repo", "read:org")   # pull requests, and reading the org's teams/repos the way gh pr does
+
+def github_cli_problem(cfg):
+    """(level, text) about the GitHub CLI agents use for pull requests, or None when it's fine or not used.
+    A connector set up in Setup replaces gh, so gh isn't checked then."""
+    github = (cfg or {}).get("github")
+    if isinstance(github, dict) and github.get("method") == "connector": return None
+    import dispatch
+    dispatch.refresh_path()   # an install since LatchCrew started counts
+    if not shutil.which("gh"):
+        return "warn", "GitHub CLI (gh) not found: agents can't open pull requests. Install it in Setup, then gh auth login"
+    try:
+        p = subprocess.run(["gh", "auth", "status", "--hostname", "github.com"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=20, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e: return "warn", f"gh auth status did not run: {e}"
+    text = p.stdout + p.stderr
+    if p.returncode != 0:
+        return "warn", "GitHub CLI isn't signed in (or its sign-in expired): run gh auth login in a new terminal"
+    scopes = re.search(r"Token scopes:\s*(.*)", text)
+    if scopes:   # fine-grained tokens list no scopes; only classic ones can be checked
+        have = set(re.findall(r"[\w:-]+", scopes.group(1)))
+        missing = [x for x in GH_SCOPES if x not in have]
+        if missing:
+            return "warn", (f"GitHub CLI token lacks {', '.join(missing)}: run gh auth refresh -s {','.join(missing)}")
+    who = re.search(r"account\s+(\S+)", text)
+    return "ok", "GitHub CLI signed in" + (f" as {who.group(1)}" if who else "")
+
 def run():
     """(lines, healthy). Lines start with ok, warn or FAIL; only FAIL makes it unhealthy."""
     import dispatch, limits
@@ -113,8 +140,10 @@ def run():
         p = bus.pause_of(x)
         if p: add("warn", f"{name}: " + (f"usage limit until {limits.local(p.get('until'))}" if p.get("kind") == "limit"
                                          else f"signed out; /resume {name.lower()} after signing in"))
-    pid = bus.rd(dispatch.LOCK).strip()
-    if pid.isdigit() and dispatch.alive(int(pid)): add("ok", "dispatcher running")
+    if agents:
+        gh = github_cli_problem(cfg)
+        if gh: add(*gh)
+    if dispatch.lock_pid(): add("ok", "dispatcher running")
     else: add("FAIL", "dispatcher not running: press Dispatcher OFF at the top to start it")
     if os.path.exists(os.path.join(bus.D["state"], "dispatch.paused")): add("warn", "dispatcher is paused (state/dispatch.paused)")
     warn = bus.rd(dispatch.WARN).strip()

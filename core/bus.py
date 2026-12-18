@@ -38,7 +38,6 @@ CARD_END = "<!-- end of agent card -->"
 FIELDS = ("project", "attachments", "closes", "approved-by", "action", "branch", "commit", "tests", "task", "job",
           "source", "relayed-by", "scope", "quote", "where", "revokes", "session", "target", "expires", "purpose",
           "pr", "evidence")
-SYNC = os.path.join(ROOT, "sync.cmd")   # Sync All Repos, then align
 CFG = os.path.join(ROOT, "agents.json")
 TASKS_JSON = os.path.join(ROOT, "tasks.json")
 ARCHIVE = "_archive"                     # finished checklists are moved here by task 15
@@ -95,6 +94,10 @@ def refresh_names():
         LETTER.update(party_names.aliases(ROOT, NAMES))
         _loaded_names = saved
 
+
+def sent_by(m, letter):
+    """True when m comes from letter under its current name or any earlier one (names.json keeps renames)."""
+    return LETTER.get(str(m.frm).casefold()) == letter
 
 def L(x):
     """A party from its letter (the one the owner gave it, else its key) or its name, old names included."""
@@ -444,7 +447,7 @@ def acked(line): return any(a.lower() in line.lower() for a in acks())
 
 def asks_to_owner(x, msgs):
     """Open asks agent x sent to the owner: a message from the owner to x answers (and closes) them."""
-    return [m.id for m in open_asks(msgs) if "R" in m.waiting and m.frm == NAMES[x]]
+    return [m.id for m in open_asks(msgs) if "R" in m.waiting and sent_by(m, x)]
 
 def links(m):
     return set(m.re) | set(m.closes) | set(ids_in(m.fields.get("approved-by"))) | set(ids_in(m.fields.get("revokes")))
@@ -500,7 +503,7 @@ def for_me(m, letter):
     return m.frm != NAMES[letter] and (NAMES[letter] in m.to or to_all)
 
 # ---------- approvals ----------
-def revoked_ids(msgs): return {i for m in msgs if m.frm == OWNER for i in ids_in(m.fields.get("revokes"))}
+def revoked_ids(msgs): return {i for m in msgs if sent_by(m, "R") for i in ids_in(m.fields.get("revokes"))}
 def approval_problem(i, action, msgs, letter=None, target=None):
     """Why approval i doesn't cover this action (for this agent), or None if it does. What counts is who posted it,
     not its source field: only the owner's own posts cover merges and pushes; one relayed by an agent covers device installs.
@@ -511,7 +514,7 @@ def approval_problem(i, action, msgs, letter=None, target=None):
     if m.frm != OWNER and action != "install":
         return f"{i} was given in chat, which covers device installs only; {action} needs {OWNER}'s /approve on the bus"
     if letter and letter in AGENTS:
-        named = NAMES[letter] in m.to if m.frm == OWNER else m.fields.get("relayed-by") == NAMES[letter]
+        named = NAMES[letter] in m.to if sent_by(m, "R") else m.fields.get("relayed-by") == NAMES[letter]
         if not named:
             return (f"{i} is addressed to {', '.join(m.to)}, not {NAMES[letter]}; "
                     f"{OWNER} must /approve @{NAMES[letter].lower()}")
@@ -701,7 +704,7 @@ def dispatch_scope(letter, msgs):
     started = env("DISPATCH_STARTED")
     if not assigned or not started or session() != "cli" or env("AGENT") != letter:
         return None
-    roots = assigned | {m.id for m in msgs if m.kind == "ask" and m.frm == NAMES[letter]
+    roots = assigned | {m.id for m in msgs if m.kind == "ask" and sent_by(m, letter)
                         and m.t >= parse_t(started) and in_project(m, env("PROJECT"))}
     return roots | {m.id for m in msgs if roots.intersection([*m.re, *m.closes])}
 
@@ -714,7 +717,7 @@ def unread(letter, msgs=None):
 def blocking_unread(letter, msgs):
     """What a post reports as unread: in a headless run only asks, handoffs, approvals and the owner's messages."""
     pending = unread(letter, msgs)
-    if session() == "cli": pending = [m for m in pending if m.kind in ("ask", "handoff", "approve") or m.frm == OWNER]
+    if session() == "cli": pending = [m for m in pending if m.kind in ("ask", "handoff", "approve") or sent_by(m, "R")]
     return pending
 
 def id_prefix(letter):
@@ -954,7 +957,8 @@ def c_whoami(a):
           f"Session: {session()}. (From {how}.)")
     p = active_project()
     if p: print(f"Project: {p.get('name', p['id'])} ({p.get('remote') or p.get('path', '')}), id {p['id']}. "
-                f"Allowed branches: {', '.join(p.get('allowed_branches') or []) or 'any'}.")
+                f"Allowed branches: {', '.join(p.get('allowed_branches') or []) or 'any'}."
+                + (f" Pull requests go to {p['base_branch']}." if p.get("base_branch") else ""))
 
 def git_out(cwd, *args, timeout=20):
     try:
@@ -998,7 +1002,7 @@ def c_inbox(a):
     asks = [m for m in open_asks(msgs) if scope is None or m.id in scope]
     mine = [m.id for m in asks if x in m.waiting]
     if mine: print("Open asks addressed to you: " + ", ".join(mine))
-    own = [m.id for m in asks if m.frm == NAMES[x]]
+    own = [m.id for m in asks if sent_by(m, x)]
     if own: print("Your own open asks (don't end your turn on these: bus.py wait --until <id>): " + ", ".join(own))
     for t in all_tasks(msgs) if scope is None else ():
         if x in t.who and x not in t.done: print(f"Checklist {t.slug} still needs your done mark.")
@@ -1014,7 +1018,7 @@ def check_line(x, msgs=None):
     asks = [m for m in open_asks(msgs) if scope is None or m.id in scope]
     todo = [m.id for m in asks if x in m.waiting and m.id not in newids]
     if todo: parts.append("still to answer: " + ", ".join(todo))
-    own = [m.id for m in asks if m.frm == NAMES[x]]
+    own = [m.id for m in asks if sent_by(m, x)]
     lists = [t.slug for t in all_tasks(msgs, include_done=False) if x in t.who] if scope is None else []
     if own or lists:
         parts.append("waiting on: " + ", ".join(own + lists) + " (don't end your turn: bus.py wait --until <id>)")
@@ -1110,9 +1114,9 @@ def wait_for_owner_before_idle(letter):
     while True:
         msgs = load()
         scope = dispatch_scope(letter, msgs)
-        asks = [m for m in open_asks(msgs) if m.frm == NAMES[letter] and "R" in m.waiting
+        asks = [m for m in open_asks(msgs) if sent_by(m, letter) and "R" in m.waiting
                 and (scope is None or m.id in scope)]
-        pending = [m for m in asks if not any(n.frm == OWNER and m.id in n.re for n in msgs)]
+        pending = [m for m in asks if not any(sent_by(n, "R") and m.id in n.re for n in msgs)]
         remaining = max((maximum - (datetime.now(timezone.utc) - m.t).total_seconds() for m in pending), default=0)
         if remaining <= 0: return
         touch(letter)
@@ -1167,7 +1171,7 @@ def c_wait(a):
         ok, why = target_done(target, msgs)
         if ok:
             st.pop(target, None); save_wait(x, st); print(why); return
-        new = [m for m in unread(x, msgs) if m.kind in ("ask", "handoff", "approve") or m.frm == OWNER or target in m.re]
+        new = [m for m in unread(x, msgs) if m.kind in ("ask", "handoff", "approve") or sent_by(m, "R") or target in m.re]
         if new:
             for m in new: print(m.text.rstrip() + "\n")
             mark_read(x, [m.id for m in new], how="inbox")
@@ -1461,7 +1465,7 @@ def _release(a):
 
 def last_session(x, msgs=None):
     for m in reversed(msgs if msgs is not None else load()):
-        if m.frm == NAMES[x] and m.fields.get("session"): return m.fields["session"]
+        if sent_by(m, x) and m.fields.get("session"): return m.fields["session"]
     return ""
 
 def c_who(a=None):
@@ -1648,7 +1652,7 @@ HELP = """Type to post as __R__. Chain commands: a ; b runs both, a && b stops a
   /doctor                    check agents, folders, branches and the dispatcher
   /checklist slug A,S title  new checklist (done when every listed agent runs done); /checklists [all]
   /close A8 S9  /ack <warning text> (/ack lists, /unack n)  /open  /claims  /who  /topic X (filter, /topic off)  /mute S  /unmute S
-  /sync                      fetch and fast-forward all repos (own window; once a minute at most)
+  /sync                      fetch and fast-forward all repos LatchCrew knows (once a minute at most)
   /scope [A12 S7] [in X]     give messages to the active project, or to project X (also fixes a wrong tag)
   /full (show bodies)  /show A3  /help  /quit"""
 for _tag, _name in (("__R__", OWNER), ("__S__", NAMES["S"]), ("__s__", NAMES["S"].lower()), ("__a__", NAMES["A"].lower())):
@@ -1734,9 +1738,36 @@ def c_console(a):
 def sync_ok():
     p = os.path.join(D["state"], "sync.last")
     last = rd(p).strip()
-    if last and time.time() - float(last) < SYNC_COOLDOWN:
-        sys.exit(f"sync ran {int(time.time() - float(last))} s ago; wait a minute between syncs")
+    try: age = time.time() - float(last) if last else None
+    except ValueError: age = None
+    if age is not None and age < SYNC_COOLDOWN:
+        sys.exit(f"sync ran {int(age)} s ago; wait a minute between syncs")
     wr(p, str(time.time()))
+
+_SYNCING = threading.Lock()
+
+def record_sync(rows):
+    """Write the full result to Logs/sync.log and post the summary for everyone."""
+    import sync
+    with open(log_file("sync.log"), "a", encoding="utf-8") as f:
+        f.write(f"\n===== {now()} =====\n{sync.table(rows)}\n{sync.summary(rows)}\n")
+    return post("R", "all", "fyi", sync.summary(rows), "sync", body=sync.notable(rows))
+
+def start_sync():
+    """Built-in Sync All Repos (core/sync.py), on its own thread so the console stays usable. The thread isn't a
+    daemon: a one-shot `bus.py` command waits for it, so the summary is always posted."""
+    if not _SYNCING.acquire(blocking=False): sys.exit("Sync All Repos is already running")
+    try: sync_ok()
+    except SystemExit: _SYNCING.release(); raise
+    def work():
+        try:
+            import sync
+            record_sync(sync.run(ROOT))
+        except (Exception, SystemExit) as e:
+            with contextlib.suppress(Exception, SystemExit): post("R", "all", "fyi", f"Sync All Repos failed: {e}", "sync")
+        finally: _SYNCING.release()
+    threading.Thread(target=work, name="sync-all-repos").start()
+    print("Sync All Repos started; the summary is posted when it finishes (detail in Logs/sync.log)")
 
 def answering(to):
     """Compatibility helper: addressing an agent never closes asks implicitly."""
@@ -1800,12 +1831,7 @@ def console_cmd(line, st):
         for c in claim_list(): print(f"{c.slug}: {c.owner} since {c.since:%H:%M} {c.repo} {', '.join(c.paths)}")
     elif cmd == "/sync":
         # Fetch + fast-forward of clean checkouts only, so it can't overwrite uncommitted work.
-        if not os.path.exists(SYNC): sys.exit(f"not found: {SYNC}")
-        sync_ok()
-        try: subprocess.Popen(["cmd", "/c", SYNC], cwd=os.path.dirname(SYNC),
-                              creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
-        except OSError as e: sys.exit(f"could not start sync: {e}")
-        post("R", "all", "fyi", "Started Sync All Repos; clean checkouts may move to newer commits", "sync")
+        start_sync()
     elif cmd == "/reply":
         ask_id, _, text = rest.partition(" ")
         if not text.strip(): sys.exit("usage: /reply <ask-id> <answer>")

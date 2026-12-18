@@ -17,7 +17,7 @@ def is_chain(line):
 # ---------- replies ----------
 def asks_waiting_on_owner(letter, msgs):
     """Open asks agent `letter` sent that still wait on the owner, newest first."""
-    return [m for m in reversed(bus.open_asks(msgs)) if m.frm == bus.NAMES[letter] and "R" in m.waiting]
+    return [m for m in reversed(bus.open_asks(msgs)) if bus.sent_by(m, letter) and "R" in m.waiting]
 
 def parse_reply_line(line):
     """'@codex text' -> ('S', 'ask', 'text'); '!fyi @codex text' -> ('S', 'fyi', 'text'). None for anything else:

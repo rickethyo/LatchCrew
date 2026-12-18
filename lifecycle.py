@@ -115,9 +115,9 @@ class DispatcherController:
 
     def status(self):
         bus, dispatch = load_core(self.bus_dir)
-        raw = bus.rd(str(self.bus_dir / "state" / "dispatch.lock")).strip()
-        pid = int(raw) if raw.isdigit() else None
-        return {"running": bool(pid and dispatch.alive(pid)), "pid": pid,
+        raw = bus.rd(str(self.bus_dir / "state" / "dispatch.lock")).split()
+        pid = int(raw[0]) if raw and raw[0].isdigit() else None
+        return {"running": bool(dispatch.lock_pid(str(self.bus_dir / "state" / "dispatch.lock"))), "pid": pid,
                 "paused": (self.bus_dir / "state" / "dispatch.paused").exists()}
 
     def command(self):
@@ -172,4 +172,4 @@ def run_dispatcher(bus_dir):
             finally:
                 for process, *_ in dispatch.RUNNING.values():
                     if process.poll() is None: dispatch.kill_tree(process)
-                if bus.rd(dispatch.LOCK).strip() == str(os.getpid()): os.remove(dispatch.LOCK)
+                if dispatch.own_lock(): os.remove(dispatch.LOCK)

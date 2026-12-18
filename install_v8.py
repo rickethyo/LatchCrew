@@ -15,7 +15,7 @@ import uuid
 
 CORE_FILES = ("updater.py", "party_names.py", "receipt_store.py", "work_evidence.py", "bus.py", "dispatch.py",
               "doctor.py", "align.py", "limits.py", "tasks.json",
-              "PROTOCOL.md", "AGENT-RULES-SNIPPET.md", "busui.py", "busui_actions.py", "busui_theme.py", "busui.tcss", "bus_actions.py")
+              "PROTOCOL.md", "AGENT-RULES-SNIPPET.md", "busui.py", "busui_actions.py", "busui_theme.py", "busui.tcss", "bus_actions.py", "sync.py")
 
 
 # Shipped files a person may edit; an upgrade leaves their copy alone.
@@ -96,8 +96,7 @@ def main():
     from lifecycle import load_core
     bus, dispatch = load_core(bus_dir)
     import align
-    raw = bus.rd(str(bus_dir / "state" / "dispatch.lock")).strip()
-    if raw.isdigit() and dispatch.alive(int(raw)): parser.error("stop dispatcher before replacing the bus")
+    if dispatch.lock_pid(str(bus_dir / "state" / "dispatch.lock")): parser.error("stop dispatcher before replacing the bus")
     if align.headless_running(): parser.error("an agent session is still running")
     # v8 target must be explicitly approved in the v7 bus; no v6 bootstrap needed.
     bus.consume_approval(args.approved_by, "install", "LatchCrew v8", "S")
