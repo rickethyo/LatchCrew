@@ -43,6 +43,19 @@ class BridgeTests(unittest.TestCase):
             sys.path.remove(str(self.tmp))
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def test_running_session_survives_dispatcher_restart(self):
+        from unittest.mock import patch
+        import time
+        state = self.tmp / "state" / "G.session.json"
+        for expires, alive, expected in [(time.time() + 60, True, True),
+                                         (time.time() + 60, False, False),
+                                         (0, True, False)]:
+            state.write_text(json.dumps({"id": "surviving-run", "pid": 1234,
+                                         "expires": expires}))
+            with patch.object(self.bridge, "_dispatcher_on", return_value=True):
+                with patch.object(self.bridge._dispatch, "alive", return_value=alive):
+                    self.assertEqual(self.bridge._running_map()["G"], expected)
+
     def test_snapshot_is_json_serializable(self):
         snap = self.bridge.get_snapshot()
         encoded = json.dumps(snap)
