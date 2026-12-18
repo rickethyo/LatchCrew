@@ -126,6 +126,13 @@ const workTabBtns = ["work", "conversation", "runs", "releases"].map((tab) => {
 });
 elements.get("work-tabs").querySelectorAll = (sel) => (sel.includes("work-tab") ? workTabBtns : []);
 
+const workViewBtns = ["overview", "graph", "matrix", "list"].map((mode) => {
+  const btn = makeEl(`work-view-${mode}`, "button", mode === "overview" ? "work-view-btn active" : "work-view-btn");
+  btn.dataset.workViewBtn = mode;
+  return btn;
+});
+elements.get("work-view-switcher").querySelectorAll = (sel) => (sel.includes("work-view-btn") ? workViewBtns : []);
+
 const inspModeBtns = ["item", "triage"].map((mode) => {
   const btn = makeEl(`insp-mode-${mode}`, "button", mode === "item" ? "inspector-mode-tab active" : "inspector-mode-tab");
   btn.dataset.inspectorMode = mode;
@@ -278,8 +285,8 @@ const snap = {
   openAsks: [],
   checklists: [],
   claims: [
-    { slug: "ui-qa", owner: "Ben", repo: "SampleApp", paths: ["tools/ui_snapshots.py", "ui/app.js"] },
-    { slug: "other-work", owner: "Ann", repo: "SampleApp", paths: ["bridge.py"] },
+    { slug: "ui-qa", owner: "Ben", ownerLetter: "S", repo: "SampleApp", paths: ["tools/ui_snapshots.py", "ui/app.js"], since: isoAgo(1800_000) },
+    { slug: "other-work", owner: "Ann", ownerLetter: "A", repo: "SampleApp", paths: ["bridge.py"], since: isoAgo(900_000) },
   ],
   activeProjectId: "proj-1",
   projects: [
@@ -314,6 +321,11 @@ const snap = {
         "fresh-pc": { status: "not-run" },
       },
       messageIds: ["R1", "R2", "S1"], openAsks: ["R1"],
+      waitingOn: ["R", "S"],
+      participants: ["R", "S", "A"],
+      reviewPending: ["A"],
+      reviewedBy: [],
+      handoffs: [{ id: "S1", from: "S", to: ["A"], purpose: "review" }],
       startedAt: isoAgo(3600_000), updatedAt: isoAgo(1200_000),
     },
     {
@@ -595,6 +607,61 @@ Promise.resolve().then(async () => {
   inspModeBtns[0].click(); // Item
   assert(elements.get("inspector-item-view").hidden === false && elements.get("inspector-triage-view").hidden === true, "Inspector tab should return to Work Item view");
 
+  // 9. Active Claims visibility across header pill, Crew Rail badges, and Work Claims strip (R146)
+  workTabBtns[0].click(); // Back to Work tab
+  const statClaimsEl = elements.get("stat-claims");
+  assert(statClaimsEl.textContent.includes("2 Claims"), "Header claims pill should report active claim count: " + statClaimsEl.textContent);
+  const agentsHtml = elements.get("agent-grid").innerHTML;
+  assert(agentsHtml.includes("crew-claim-badge") && agentsHtml.includes("ui-qa") && agentsHtml.includes("other-work"),
+    "Crew Rail should display active claim badges directly on owning agents");
+  const claimsCardsHtml = elements.get("work-claims-cards").innerHTML;
+  assert(claimsCardsHtml.includes("ui-qa") && claimsCardsHtml.includes("other-work") && claimsCardsHtml.includes("tools/ui_snapshots.py"),
+    "Work Active Claims strip should display claim cards with paths");
+
+  // 10. Graphical Branch & Work Flow SVG, Who Needs to Do What Matrix, Pipeline Matrix, and View Switcher
+  const graphHtml = elements.get("work-branch-graph").innerHTML;
+  assert(graphHtml.includes("<svg") && graphHtml.includes("wbg-trunk-line") && graphHtml.includes("codex/main") && graphHtml.includes("claude/main"),
+    "Branch graph SVG should render main trunk and crew branches");
+  assert(graphHtml.includes("wbg-node") && graphHtml.includes("wbg-merge-arc") && graphHtml.includes("wbg-handoff-arc"),
+    "Branch graph SVG should render work nodes, merge-back arcs, and review handoff arrows");
+
+  const actionHtml = elements.get("work-action-matrix").innerHTML;
+  assert(actionHtml.includes("Owner") && actionHtml.includes("Ann") && actionHtml.includes("Ben") && actionHtml.includes("Unassigned"),
+    "Action matrix should render Owner, crew agents, and Unassigned rows");
+  assert(actionHtml.includes("Approve merge PR #14") || actionHtml.includes("PR #14"),
+    "Action matrix should surface pending approval / review actions");
+
+  const stageRibbonHtml = elements.get("work-stage-ribbon").innerHTML;
+  const stageMatrixHtml = elements.get("work-stage-matrix").innerHTML;
+  assert(stageRibbonHtml.includes("Asked") && stageRibbonHtml.includes("Review") && stageRibbonHtml.includes("Released"),
+    "Stage pipeline ribbon should render all lifecycle stages");
+  assert(stageMatrixHtml.includes("wsm-table") && stageMatrixHtml.includes("Ann") && stageMatrixHtml.includes("Ben"),
+    "Stage matrix should render Crew x Stage grid");
+
+  const claimsMatrixHtml = elements.get("work-claims-matrix").innerHTML;
+  assert(claimsMatrixHtml.includes("ui-qa") && claimsMatrixHtml.includes("bridge.py"),
+    "Claims ownership matrix should list all active claims and paths");
+
+  // View switcher toggles modes and persists latchcrew.workView
+  workViewBtns[1].click(); // graph
+  assert(elements.get("work-pane-work").dataset.workView === "graph" && localStorage.getItem("latchcrew.workView") === "graph",
+    "Switching to Branches view should update data-work-view and persist preference");
+  assert(elements.get("work-branch-graph").innerHTML.includes("wbg-node-sub"),
+    "Expanded Branches view should render node subtitle labels");
+  workViewBtns[2].click(); // matrix
+  assert(elements.get("work-pane-work").dataset.workView === "matrix", "Matrix view button should activate matrix mode");
+  workViewBtns[3].click(); // list
+  assert(elements.get("work-pane-work").dataset.workView === "list", "List view button should activate list mode");
+  workViewBtns[0].click(); // overview
+  assert(elements.get("work-pane-work").dataset.workView === "overview", "Overview view button should return to overview mode");
+
+  // 11. Composer wrapping textarea: Shift+Enter does not submit; Enter submits (R147)
+  assert(elements.get("cmd-input").tagName === "TEXTAREA", "Main composer #cmd-input must be a wrapping <textarea>");
+  assert(elements.get("insp-composer-input").tagName === "TEXTAREA", "Inspector composer #insp-composer-input must be a wrapping <textarea>");
+  cmdInp.value = "First line";
+  cmdInp.dispatch("keydown", { key: "Enter", shiftKey: true });
+  assert(cmdInp.value === "First line", "Shift+Enter in #cmd-input must NOT clear/submit the draft");
+
   console.log("PHASE4_WORK_INSPECTOR_OK");
 }).catch((err) => {
   console.error(err);
@@ -610,6 +677,15 @@ class WorkListInspectorTests(unittest.TestCase):
         proj_js = PROJECTS_JS.read_text(encoding="utf-8")
 
         for el_id in (
+            "stat-claims",
+            "work-view-switcher",
+            "work-claims-bar",
+            "work-overview-grid",
+            "work-branch-graph",
+            "work-action-matrix",
+            "work-stage-ribbon",
+            "work-stage-matrix",
+            "work-claims-matrix",
             "work-list",
             "work-toolbar",
             "work-stage-filters",
@@ -628,11 +704,20 @@ class WorkListInspectorTests(unittest.TestCase):
         ):
             self.assertIn(f'id="{el_id}"', html, f"missing id={el_id} in ui/index.html")
 
+        self.assertIn('<textarea', html)
+        self.assertRegex(html, r'<textarea[^>]*id="cmd-input"')
+        self.assertRegex(html, r'<textarea[^>]*id="insp-composer-input"')
+
         for rule in (
             ".work-row",
             ".work-track",
             ".work-step.is-blk",
             ".work-chip.is-warn",
+            ".work-claims-bar",
+            ".work-branch-graph",
+            ".work-matrix-table",
+            ".wsm-table",
+            ".crew-claim-badge",
             ".insp-branches",
             ".insp-evidence-grid",
             ".insp-timeline",

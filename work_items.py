@@ -130,6 +130,72 @@ def build_work_items(msgs, links, open_asks, running, letter, iso=lambda s: s, o
         else:
             state = "active"
 
+        waiting_on: list[str] = []
+        for m in group:
+            if m.id not in open_ids:
+                continue
+            for w in m.waiting:
+                wl = w if len(w) == 1 else letter(w)
+                if wl and wl not in waiting_on:
+                    waiting_on.append(wl)
+
+        participants: list[str] = []
+        for m in group:
+            fl = letter(m.frm)
+            if fl and fl != "D" and fl not in participants:
+                participants.append(fl)
+            for t in m.to:
+                tl = letter(t)
+                if tl and tl != "D" and tl not in participants:
+                    participants.append(tl)
+
+        review_ids = {m.id for m in reviews}
+        reviewed_by: list[str] = []
+        latest_review = reviews[-1] if reviews else None
+        latest_review_responders: set[str] = set()
+        for m in group:
+            if m.id in review_ids:
+                continue
+            ml = letter(m.frm)
+            if not ml or ml in ("D", owner):
+                continue
+            if any(rid in review_ids for rid in m.re):
+                if ml not in reviewed_by:
+                    reviewed_by.append(ml)
+            if latest_review and latest_review.id in m.re:
+                latest_review_responders.add(ml)
+
+        review_pending: list[str] = []
+        if latest_review and pr_reported != "merged":
+            for t in latest_review.to:
+                if str(t).lower() == "all":
+                    if "all" not in review_pending:
+                        review_pending.append("all")
+                else:
+                    tl = letter(t)
+                    if tl and tl not in ("D", owner) and tl not in latest_review_responders and tl not in review_pending:
+                        review_pending.append(tl)
+
+        handoff_chain = []
+        for m in group:
+            if m.kind != "handoff":
+                continue
+            frm_l = letter(m.frm)
+            to_list = []
+            for t in m.to:
+                if str(t).lower() == "all":
+                    to_list.append("all")
+                else:
+                    tl = letter(t)
+                    if tl and tl != "D":
+                        to_list.append(tl)
+            handoff_chain.append({
+                "id": m.id,
+                "from": frm_l,
+                "to": to_list,
+                "purpose": m.fields.get("purpose", "work"),
+            })
+
         items.append({
             "id": root,
             "title": _title(origin or rootm),
@@ -144,6 +210,11 @@ def build_work_items(msgs, links, open_asks, running, letter, iso=lambda s: s, o
             "project": project,
             "messageIds": [m.id for m in group],
             "openAsks": [m.id for m in group if m.id in open_ids],
+            "waitingOn": waiting_on,
+            "participants": participants,
+            "reviewPending": review_pending,
+            "reviewedBy": reviewed_by,
+            "handoffs": handoff_chain[-6:],
             "startedAt": iso(rootm.when),
             "updatedAt": iso(group[-1].when),
         })

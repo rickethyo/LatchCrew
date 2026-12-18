@@ -11,6 +11,7 @@
     fullBodies: false,
     showSystemMsgs: false,
     activeWorkTab: "work",
+    workView: "overview",
     selectedWorkId: "",
     workSearch: "",
     workStageFilter: "",
@@ -25,6 +26,7 @@
     workDetailPending: new Set(),
     projectsData: null,
     lastWorkSig: "",
+    lastWorkOverviewSig: "",
     lastInspectorSig: "",
     activeSideTab: "asks",
     activeRunAgent: "A",
@@ -1375,6 +1377,23 @@
     const runsDot = $("work-runs-dot");
     if (runsDot) runsDot.hidden = runningAgents.length === 0;
 
+    const claimsList = Array.isArray(snap.claims) ? snap.claims : [];
+    const claimsPill = $("stat-claims");
+    if (claimsPill) {
+      const unclaimedRunners = runningAgents.filter((a) => !claimsForAgent(a.letter, a.name, claimsList).length);
+      if (claimsList.length > 0) {
+        claimsPill.textContent = `⚑ ${claimsList.length} Claim${claimsList.length === 1 ? "" : "s"}`;
+        claimsPill.className = "stat-pill stat-claims stat-btn has-items" + (unclaimedRunners.length ? " has-warn" : "");
+        claimsPill.title = claimsList.map((c) => `${c.owner}: ${c.slug} (${(c.paths || []).join(", ")})`).join("\n");
+      } else {
+        claimsPill.textContent = unclaimedRunners.length ? `⚑ 0 Claims · ${unclaimedRunners.length} unclaimed` : "⚑ 0 Claims";
+        claimsPill.className = "stat-pill stat-claims stat-btn" + (unclaimedRunners.length ? " has-warn" : "");
+        claimsPill.title = unclaimedRunners.length
+          ? `${unclaimedRunners.map((a) => a.name).join(", ")} running without an active claim`
+          : "No active file claims";
+      }
+    }
+
     const totalOpenAsks = snap.messages.filter((m) => m.isOpenAsk).length;
     const asksPill = $("stat-asks");
     if (asksPill) {
@@ -1810,6 +1829,1030 @@
     `;
   }
 
+  const WORK_VIEW_MODES = ["overview", "graph", "matrix", "list"];
+
+  function applyWorkView(view, persist = true) {
+    const next = WORK_VIEW_MODES.includes(view) ? view : "overview";
+    state.workView = next;
+    const pane = $("work-pane-work");
+    if (pane && pane.dataset) pane.dataset.workView = next;
+    const sw = $("work-view-switcher");
+    if (sw) {
+      sw.querySelectorAll(".work-view-btn[data-work-view-btn]").forEach((btn) => {
+        const on = btn.dataset.workViewBtn === next;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-selected", on ? "true" : "false");
+      });
+    }
+    if (persist) {
+      try {
+        if (typeof savePref === "function") savePref("latchcrew.workView", next);
+        else localStorage.setItem("latchcrew.workView", next);
+      } catch (_) {}
+    }
+    if (state.snap) {
+      renderWorkOverview(state.snap, true);
+    }
+  }
+
+  function claimsForAgent(letter, name, claims) {
+    const list = Array.isArray(claims) ? claims : [];
+    const lLow = String(letter || "").trim().toLowerCase();
+    const nLow = String(name || "").trim().toLowerCase();
+    return list.filter((cl) => {
+      if (!cl) return false;
+      const clLetter = String(cl.ownerLetter || "").trim().toLowerCase();
+      const clOwner = String(cl.owner || "").trim().toLowerCase();
+      return (lLow && (clLetter === lLow || clOwner === lLow)) || (nLow && clOwner === nLow);
+    });
+  }
+
+  function claimOwnerLetter(cl, snap) {
+    if (!cl) return "";
+    if (cl.ownerLetter && AGENT_LETTERS.includes(cl.ownerLetter)) return cl.ownerLetter;
+    const raw = String(cl.owner || "").trim().toLowerCase();
+    if (!raw) return "";
+    const agents = Array.isArray(snap && snap.agents) ? snap.agents : [];
+    const found = agents.find((a) => a && (String(a.letter || "").toLowerCase() === raw || String(a.name || "").toLowerCase() === raw));
+    if (found) return found.letter;
+    for (const l of AGENT_LETTERS) {
+      if ((AGENT_STYLE[l] && AGENT_STYLE[l].name || "").toLowerCase() === raw) return l;
+    }
+    return "";
+  }
+
+  function findWorkItemForClaim(cl, snap) {
+    const items = Array.isArray(snap && snap.workItems) ? snap.workItems : [];
+    const slugLow = String(cl && cl.slug || "").toLowerCase();
+    const ownerL = claimOwnerLetter(cl, snap);
+    const activeItems = items.filter((w) => w && w.stage !== "released" && w.released !== "verified");
+    if (slugLow) {
+      const bySlug = activeItems.find((w) => String(w.id || "").toLowerCase() === slugLow
+        || String(w.title || "").toLowerCase().includes(slugLow.replace(/[-_]+/g, " ")));
+      if (bySlug) return bySlug;
+    }
+    if (ownerL) {
+      const owned = activeItems.find((w) => w.owner === ownerL);
+      if (owned) return owned;
+    }
+    return null;
+  }
+
+  function toggleWorkAgentFilter(agentName) {
+    const target = String(agentName || "").trim();
+    state.filterAgent = (state.filterAgent === target) ? "" : target;
+    const af = $("agent-filters");
+    if (af) af.querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.agent === state.filterAgent));
+    if (state.snap) {
+      renderAgents(state.snap);
+      renderWorkList(state.snap, true);
+      renderFeed(state.snap, true);
+    }
+  }
+
+  function applyWorkStageFilter(stageKey) {
+    const map = {
+      asked: "active",
+      working: "active",
+      pr: "active",
+      review: "active",
+      merged: "merged",
+      released: "shipped",
+      active: "active",
+      needs: "needs",
+      blocked: "blocked",
+      shipped: "shipped",
+    };
+    const next = stageKey ? (map[stageKey] !== undefined ? map[stageKey] : stageKey) : "";
+    state.workStageFilter = (state.workStageFilter === next && next !== "") ? "" : next;
+    const stageFilters = $("work-stage-filters");
+    if (stageFilters) {
+      stageFilters.querySelectorAll(".chip[data-work-stage]").forEach((c) => {
+        c.classList.toggle("active", (c.dataset.workStage || "") === state.workStageFilter);
+      });
+    }
+    if (state.snap) renderWorkList(state.snap, true);
+  }
+
+  function renderWorkClaimsBar(snap, nowMs) {
+    const barEl = $("work-claims-bar");
+    const countEl = $("work-claims-count");
+    const alertEl = $("work-claims-alert");
+    const cardsEl = $("work-claims-cards");
+    if (!barEl || !cardsEl) return;
+
+    const claims = Array.isArray(snap && snap.claims) ? snap.claims : [];
+    const agents = Array.isArray(snap && snap.agents) ? snap.agents : [];
+    const runningAgents = agents.filter((a) => a && a.running && AGENT_LETTERS.includes(a.letter));
+    const unclaimedRunners = runningAgents.filter((a) => !claimsForAgent(a.letter, a.name, claims).length);
+
+    // Group claims by repo to highlight shared-repo activity
+    const repoOwners = new Map();
+    for (const cl of claims) {
+      const repo = String(cl.repo || "workspace").trim().toLowerCase();
+      if (!repoOwners.has(repo)) repoOwners.set(repo, new Set());
+      repoOwners.get(repo).add(String(cl.owner || "?"));
+    }
+    const multiOwnerRepos = [];
+    for (const [repo, owners] of repoOwners.entries()) {
+      if (owners.size > 1) multiOwnerRepos.push({ repo, count: owners.size });
+    }
+
+    if (countEl) {
+      countEl.textContent = claims.length ? `${claims.length} active` : "None active";
+      countEl.className = "work-claims-count" + (claims.length ? " is-active" : "");
+    }
+
+    if (alertEl) {
+      if (unclaimedRunners.length) {
+        alertEl.hidden = false;
+        alertEl.className = "work-claims-alert is-warn";
+        alertEl.textContent = `⚠ ${unclaimedRunners.map((a) => a.name).join(", ")} running without a claim`;
+      } else if (multiOwnerRepos.length) {
+        alertEl.hidden = false;
+        alertEl.className = "work-claims-alert is-info";
+        alertEl.textContent = `⇄ ${multiOwnerRepos[0].count} agents actively claiming paths in ${multiOwnerRepos[0].repo}`;
+      } else {
+        alertEl.hidden = true;
+        alertEl.textContent = "";
+      }
+    }
+
+    barEl.classList.toggle("has-claims", claims.length > 0);
+    barEl.classList.toggle("has-warning", unclaimedRunners.length > 0);
+
+    if (!claims.length) {
+      cardsEl.innerHTML = `<div class="work-claims-empty">No active file claims right now — agents lock paths via <code>bus.py claim</code> before editing so work never collides.</div>`;
+      return;
+    }
+
+    cardsEl.innerHTML = claims.map((cl, idx) => {
+      const ownerL = claimOwnerLetter(cl, snap);
+      const ownerName = ownerL ? (partyInfo(ownerL).name || cl.owner) : (cl.owner || "Unknown");
+      const color = ownerL ? identityColor(ownerL) : "var(--info)";
+      const initial = ownerName.charAt(0).toUpperCase();
+      const paths = Array.isArray(cl.paths) ? cl.paths : [];
+      const shownPaths = paths.slice(0, 3);
+      const extraPaths = paths.length - shownPaths.length;
+      const age = cl.since ? formatRelativeAge(cl.since, nowMs) : "";
+      const linked = findWorkItemForClaim(cl, snap);
+      const pathChips = shownPaths.map((p) => `<span class="work-claim-path mono" title="${esc(p)}">${esc(p)}</span>`).join("")
+        + (extraPaths > 0 ? `<span class="work-claim-path is-more" title="${esc(paths.slice(3).join(", "))}">+${extraPaths} more</span>` : "");
+      const tip = [
+        `${ownerName} claimed ${cl.slug}`,
+        cl.repo ? `Repo: ${cl.repo}` : "",
+        age ? `Held for ${age}` : "",
+        paths.length ? `Paths: ${paths.join(", ")}` : "",
+        linked ? `Click to inspect ${linked.id}: ${linked.title}` : `Click to filter by ${ownerName}`,
+      ].filter(Boolean).join("\n");
+
+      return `
+        <button type="button" class="work-claim-card" data-claim-idx="${idx}" data-claim-owner="${esc(ownerName)}" data-claim-work="${esc(linked ? linked.id : "")}" style="--claim-color:${color}" title="${esc(tip)}">
+          <div class="work-claim-card-top">
+            <span class="work-who-ava" style="background:${color}">${esc(initial)}</span>
+            <span class="work-claim-owner-name">${esc(ownerName)}</span>
+            <span class="work-claim-slug mono">${esc(cl.slug || "claim")}</span>
+            ${cl.repo ? `<span class="work-claim-repo">${esc(cl.repo)}</span>` : ""}
+            ${age ? `<span class="work-claim-age">${esc(age)}</span>` : ""}
+          </div>
+          <div class="work-claim-paths-row">${pathChips || `<span class="work-claim-path is-more">(workspace lock)</span>`}</div>
+        </button>
+      `;
+    }).join("");
+
+    cardsEl.querySelectorAll(".work-claim-card").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const workId = btn.dataset.claimWork;
+        const ownerName = btn.dataset.claimOwner;
+        if (workId) {
+          selectWorkItem(workId, { openDrawer: true });
+        } else if (ownerName) {
+          toggleWorkAgentFilter(ownerName);
+        }
+      });
+    });
+  }
+
+  function renderWorkBranchGraph(snap, matched, nowMs) {
+    const graphEl = $("work-branch-graph");
+    const metaEl = $("work-branch-meta");
+    if (!graphEl) return;
+
+    const agents = (Array.isArray(snap && snap.agents) ? snap.agents : []).filter((a) => a && AGENT_LETTERS.includes(a.letter));
+    const claims = Array.isArray(snap && snap.claims) ? snap.claims : [];
+    const projData = resolveProjectsData(snap);
+    const activeProj = (projData.projects || []).find((p) => p && (p.id === projData.active || p.active)) || (projData.projects || [])[0] || null;
+    const baseBranch = (activeProj && activeProj.baseBranch) || "main";
+
+    const items = Array.isArray(matched) ? matched : [];
+    const unassignedItems = items.filter((w) => w && !w.owner && w.stage !== "released" && w.released !== "verified");
+
+    const lanes = agents.map((a) => {
+      const bs = a.branchStatus || {};
+      const branch = bs.branch
+        || (activeProj && activeProj.branches && activeProj.branches[a.letter])
+        || `${String(a.role || a.name || a.letter).toLowerCase().split(/\s+/)[0]}/main`;
+      const owned = items.filter((w) => w && w.owner === a.letter);
+      const activeOwned = owned.filter((w) => w.stage !== "released" && w.released !== "verified");
+      const recentShipped = owned.filter((w) => w.stage === "released" || w.released === "verified").slice(0, 1);
+      const laneItems = activeOwned.slice(0, 4).concat(activeOwned.length < 3 ? recentShipped : []);
+      const agentClaims = claimsForAgent(a.letter, a.name, claims);
+      return {
+        key: a.letter,
+        letter: a.letter,
+        name: a.name || partyInfo(a.letter).name,
+        branch,
+        color: identityColor(a.letter, a.color),
+        running: Boolean(a.running),
+        state: a.state || "idle",
+        bs,
+        claims: agentClaims,
+        items: laneItems,
+        totalOwned: owned.length,
+        isUnassigned: false,
+      };
+    });
+
+    if (unassignedItems.length) {
+      lanes.push({
+        key: "UNASSIGNED",
+        letter: "",
+        name: "Unassigned",
+        branch: "broadcast / no owner",
+        color: "var(--warn)",
+        running: false,
+        state: "warn",
+        bs: null,
+        claims: [],
+        items: unassignedItems.slice(0, 4),
+        totalOwned: unassignedItems.length,
+        isUnassigned: true,
+      });
+    }
+
+    const totalBranches = agents.length;
+    const activeBranchItems = lanes.reduce((acc, l) => acc + l.items.filter((i) => i.stage !== "released").length, 0);
+    if (metaEl) {
+      metaEl.textContent = `${baseBranch} · ${totalBranches} crew branch${totalBranches === 1 ? "" : "es"} · ${activeBranchItems} in-flight`;
+    }
+
+    if (!lanes.length) {
+      graphEl.innerHTML = `<div class="empty-state" style="padding:20px">Configure agents to visualize branch topology and work flow.</div>`;
+      return;
+    }
+
+    const isExpanded = state.workView === "graph";
+    const W = isExpanded ? 980 : 760;
+    const leftW = isExpanded ? 214 : 186;
+    const rightPad = isExpanded ? 64 : 42;
+    const stageSpan = W - leftW - rightPad;
+    const stageXs = WORK_STAGES.map((_, idx) => Math.round(leftW + 24 + (idx / (WORK_STAGES.length - 1)) * (stageSpan - 48)));
+    const trunkY = 44;
+    const laneStep = isExpanded ? 76 : 58;
+    const firstLaneY = 98;
+    const H = Math.max(150, firstLaneY + (lanes.length - 1) * laneStep + (isExpanded ? 54 : 46));
+
+    // Find latest verified release version for trunk badge
+    let latestReleaseVer = "";
+    for (const w of (snap.workItems || [])) {
+      const v = w && w.stageVerification && w.stageVerification.release && w.stageVerification.release.version;
+      if (v) { latestReleaseVer = v; break; }
+    }
+
+    const svgParts = [];
+    // Defs for handoff arrowheads
+    svgParts.push(`
+      <defs>
+        <marker id="wbg-arrow-review" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--info)" />
+        </marker>
+        <marker id="wbg-arrow-work" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--accent)" />
+        </marker>
+      </defs>
+    `);
+
+    // Stage vertical guides & column headers
+    WORK_STAGES.forEach((st, idx) => {
+      const x = stageXs[idx];
+      svgParts.push(`<line class="wbg-guide" x1="${x}" y1="22" x2="${x}" y2="${H - 12}" />`);
+      svgParts.push(`<text class="wbg-stage-hdr" x="${x}" y="15" text-anchor="middle">${esc(WORK_STAGE_LABELS[st])}</text>`);
+    });
+
+    // Main trunk line
+    const trunkX1 = leftW - 6;
+    const trunkX2 = W - 18;
+    svgParts.push(`<line class="wbg-trunk-line" x1="${trunkX1}" y1="${trunkY}" x2="${trunkX2}" y2="${trunkY}" />`);
+    svgParts.push(`
+      <g class="wbg-trunk-badge">
+        <rect x="10" y="${trunkY - 12}" width="${leftW - 24}" height="24" rx="6" class="wbg-trunk-pill" />
+        <circle cx="24" cy="${trunkY}" r="4.5" fill="var(--ok)" />
+        <text x="35" y="${trunkY + 4}" class="wbg-trunk-text mono">${esc(baseBranch)}</text>
+        ${latestReleaseVer ? `<text x="${leftW - 22}" y="${trunkY + 3.5}" text-anchor="end" class="wbg-trunk-ver mono">v${esc(latestReleaseVer)}</text>` : ""}
+      </g>
+    `);
+    // Trunk head node
+    svgParts.push(`<circle cx="${trunkX2}" cy="${trunkY}" r="4" fill="var(--ok)" />`);
+
+    const laneYByLetter = new Map();
+    const nodePosById = new Map();
+    const handoffEdges = [];
+
+    lanes.forEach((lane, idx) => {
+      const ly = firstLaneY + idx * laneStep;
+      if (lane.letter) laneYByLetter.set(lane.letter, ly);
+      const isFiltered = state.filterAgent && state.filterAgent === lane.name;
+
+      // Branch fork curve from trunk into lane
+      const forkStartX = leftW + 2;
+      const forkEndX = stageXs[0] - 4;
+      const cpX = Math.round((forkStartX + forkEndX) / 2);
+      const laneActive = lane.running || lane.items.some((i) => i.stage !== "released") || lane.claims.length > 0;
+      svgParts.push(`<path class="wbg-branch-fork${laneActive ? " is-active" : ""}" d="M ${forkStartX} ${trunkY} C ${cpX} ${trunkY}, ${cpX} ${ly}, ${forkEndX} ${ly}" stroke="${lane.color}" />`);
+      svgParts.push(`<line class="wbg-branch-rail${laneActive ? " is-active" : ""}" x1="${forkEndX}" y1="${ly}" x2="${trunkX2 - 8}" y2="${ly}" stroke="${lane.color}" />`);
+
+      // Left branch label block (clickable to filter by agent)
+      let deltaTxt = "";
+      let deltaCls = "wbg-delta";
+      if (lane.bs) {
+        if (lane.bs.result === "SKIPPED" || lane.bs.result === "FAILED") {
+          deltaTxt = lane.bs.result.toLowerCase();
+          deltaCls = "wbg-delta is-err";
+        } else if (lane.bs.ahead != null || lane.bs.behind != null) {
+          const ah = lane.bs.ahead || 0;
+          const bh = lane.bs.behind || 0;
+          if (ah === 0 && bh === 0) {
+            deltaTxt = "level";
+            deltaCls = "wbg-delta is-ok";
+          } else {
+            deltaTxt = `↑${ah}${bh > 0 ? ` ↓${bh}` : ""}`;
+            deltaCls = bh > 0 ? "wbg-delta is-warn" : "wbg-delta is-info";
+          }
+        }
+      }
+      const claimFlag = lane.claims.length ? ` ⚑${lane.claims.length}` : "";
+      const initial = lane.isUnassigned ? "!" : (lane.name.charAt(0).toUpperCase() || "?");
+      const brShort = lane.branch.length > 18 ? lane.branch.slice(0, 17) + "…" : lane.branch;
+
+      svgParts.push(`
+        <g class="wbg-lane-label${isFiltered ? " is-selected" : ""}" data-graph-agent="${esc(lane.isUnassigned ? "" : lane.name)}" role="button" tabindex="0">
+          <title>${esc(`${lane.name} · ${lane.branch}${deltaTxt ? ` (${deltaTxt})` : ""}${lane.claims.length ? ` · Claims: ${lane.claims.map((c) => c.slug).join(", ")}` : ""}`)}</title>
+          <rect x="10" y="${ly - 18}" width="${leftW - 24}" height="36" rx="8" class="wbg-lane-bg${isFiltered ? " is-selected" : ""}" />
+          <circle cx="26" cy="${ly}" r="10" fill="${lane.color}" />
+          <text x="26" y="${ly + 3.5}" text-anchor="middle" class="wbg-ava-txt">${esc(initial)}</text>
+          ${lane.running ? `<circle cx="34" cy="${ly - 8}" r="3.5" fill="var(--ok)" stroke="var(--surface-1)" stroke-width="1.5" />` : ""}
+          <text x="42" y="${ly - 3}" class="wbg-agent-name">${esc(lane.name)}${claimFlag ? `<tspan class="wbg-claim-tag">${esc(claimFlag)}</tspan>` : ""}</text>
+          <text x="42" y="${ly + 11}" class="wbg-branch-name mono">${esc(brShort)}</text>
+          ${deltaTxt ? `<text x="${leftW - 20}" y="${ly - 3}" text-anchor="end" class="${deltaCls} mono">${esc(deltaTxt)}</text>` : ""}
+        </g>
+      `);
+
+      // Group items by stage index to avoid overlapping nodes in the same lane+stage
+      const byStage = new Map();
+      for (const it of lane.items) {
+        const overlap = resolveWorkClaimsAndRuns(it, snap);
+        const meta = workItemStateMeta(it, snap, overlap);
+        const sIdx = Math.max(0, WORK_STAGES.indexOf(meta.stage));
+        if (!byStage.has(sIdx)) byStage.set(sIdx, []);
+        byStage.get(sIdx).push({ item: it, meta, overlap });
+      }
+
+      for (const [sIdx, bucket] of byStage.entries()) {
+        const baseX = stageXs[sIdx];
+        bucket.forEach((entry, bIdx) => {
+          const { item, meta } = entry;
+          const spread = bucket.length > 1 ? (bIdx - (bucket.length - 1) / 2) * (isExpanded ? 34 : 26) : 0;
+          const nx = Math.max(leftW + 18, Math.min(trunkX2 - 14, Math.round(baseX + spread)));
+          const ny = ly;
+          nodePosById.set(item.id, { x: nx, y: ny, lane, item, meta });
+
+          // Merge-back Bezier curve into main trunk for merged or shipped items
+          if (meta.stage === "merged" || meta.stage === "released") {
+            const mergeX = Math.min(trunkX2 - 8, nx + 26);
+            svgParts.push(`<path class="wbg-merge-arc" d="M ${nx} ${ny} C ${nx + 14} ${ny}, ${mergeX - 10} ${trunkY}, ${mergeX} ${trunkY}" stroke="var(--ok)" />`);
+            svgParts.push(`<circle cx="${mergeX}" cy="${trunkY}" r="3.5" fill="var(--ok)" />`);
+          }
+
+          // Collect cross-agent handoff/review arcs
+          const reviewTargets = Array.isArray(item.reviewPending) ? item.reviewPending : [];
+          if (meta.stage === "review" && reviewTargets.length) {
+            for (const target of reviewTargets) {
+              if (target === "all") {
+                for (const other of lanes) {
+                  if (other.letter && other.letter !== lane.letter) {
+                    handoffEdges.push({ fromId: item.id, toLetter: other.letter, kind: "review", label: item.pr ? `PR #${item.pr}` : item.id });
+                  }
+                }
+              } else if (target && target !== lane.letter) {
+                handoffEdges.push({ fromId: item.id, toLetter: target, kind: "review", label: item.pr ? `PR #${item.pr}` : item.id });
+              }
+            }
+          } else if (Array.isArray(item.handoffs) && item.handoffs.length && meta.stage !== "released" && meta.stage !== "merged") {
+            const lastH = item.handoffs[item.handoffs.length - 1];
+            if (lastH && lastH.from && Array.isArray(lastH.to)) {
+              for (const t of lastH.to) {
+                if (t && t !== "all" && t !== lane.letter && laneYByLetter.has(t)) {
+                  handoffEdges.push({ fromId: item.id, toLetter: t, kind: lastH.purpose === "review" ? "review" : "work", label: lastH.purpose === "review" ? "review" : "handoff" });
+                }
+              }
+            }
+          }
+        });
+      }
+    });
+
+    // Draw cross-lane handoff & review curves underneath nodes
+    const seenEdges = new Set();
+    for (const edge of handoffEdges) {
+      const fromPos = nodePosById.get(edge.fromId);
+      const toY = laneYByLetter.get(edge.toLetter);
+      if (!fromPos || toY == null || toY === fromPos.y) continue;
+      const key = `${edge.fromId}->${edge.toLetter}`;
+      if (seenEdges.has(key)) continue;
+      seenEdges.add(key);
+      const ctrlX = fromPos.x + 30;
+      const targetX = fromPos.x + 8;
+      const marker = edge.kind === "review" ? "url(#wbg-arrow-review)" : "url(#wbg-arrow-work)";
+      const stroke = edge.kind === "review" ? "var(--info)" : "var(--accent)";
+      svgParts.push(`<path class="wbg-handoff-arc" d="M ${fromPos.x} ${fromPos.y} Q ${ctrlX} ${(fromPos.y + toY) / 2}, ${targetX} ${toY + (toY > fromPos.y ? -9 : 9)}" stroke="${stroke}" marker-end="${marker}" />`);
+    }
+
+    // Draw interactive work nodes on top
+    for (const [id, pos] of nodePosById.entries()) {
+      const { x, y, lane, item, meta } = pos;
+      const isSel = id === state.selectedWorkId;
+      let fill = "var(--surface-1)";
+      let stroke = lane.color;
+      let glyph = "";
+      let glyphFill = "var(--id-monogram-on)";
+
+      if (meta.blocked) {
+        fill = "var(--err)";
+        stroke = "var(--err)";
+        glyph = "!";
+      } else if (meta.stage === "merged" || meta.stage === "released") {
+        fill = "var(--ok)";
+        stroke = "var(--ok)";
+        glyph = "✓";
+      } else if (item.state === "waiting_on_you") {
+        fill = "var(--warn)";
+        stroke = "var(--warn)";
+        glyph = "?";
+      } else if (meta.running) {
+        fill = lane.color;
+        stroke = lane.color;
+        glyph = "●";
+      } else {
+        fill = "var(--surface-1)";
+        stroke = lane.color;
+        glyph = "";
+      }
+
+      const tag = item.pr ? `#${item.pr}` : item.id;
+      const maxTitle = isExpanded ? 20 : 13;
+      const shortTitle = (item.title || "").length > maxTitle
+        ? (item.title || "").slice(0, maxTitle - 1) + "…"
+        : (item.title || "");
+      const age = formatRelativeAge(item.updatedAt || item.startedAt, nowMs);
+      const tip = [
+        `${item.id}${item.pr ? ` (PR #${item.pr})` : ""}: ${item.title}`,
+        `Owner: ${lane.name} · Stage: ${WORK_STAGE_LABELS[meta.stage]} (${meta.label})`,
+        item.branch ? `Branch: ${item.branch}` : "",
+        age ? `Updated ${age} ago` : "",
+      ].filter(Boolean).join("\n");
+
+      svgParts.push(`
+        <g class="wbg-node${isSel ? " is-selected" : ""}${meta.running ? " is-running" : ""}" data-work-id="${esc(id)}" role="button" tabindex="0">
+          <title>${esc(tip)}</title>
+          ${meta.running ? `<circle class="wbg-pulse-ring" cx="${x}" cy="${y}" r="13" stroke="${lane.color}" />` : ""}
+          ${isSel ? `<circle class="wbg-select-ring" cx="${x}" cy="${y}" r="13" />` : ""}
+          <circle cx="${x}" cy="${y}" r="8.5" fill="${fill}" stroke="${stroke}" stroke-width="2.2" />
+          ${glyph ? `<text x="${x}" y="${y + 3.5}" text-anchor="middle" class="wbg-node-glyph" fill="${glyphFill}">${esc(glyph)}</text>` : `<circle cx="${x}" cy="${y}" r="3" fill="${lane.color}" />`}
+          <text x="${x}" y="${y + 21}" text-anchor="middle" class="wbg-node-tag mono">${esc(tag)}</text>
+          ${isExpanded && shortTitle ? `<text x="${x}" y="${y + 36}" text-anchor="middle" class="wbg-node-sub">${esc(shortTitle)}</text>` : ""}
+        </g>
+      `);
+    }
+
+    graphEl.innerHTML = `<svg class="wbg-svg" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Branch and work flow graph">${svgParts.join("")}</svg>`;
+
+    graphEl.querySelectorAll(".wbg-node[data-work-id]").forEach((node) => {
+      node.addEventListener("click", () => {
+        selectWorkItem(node.dataset.workId, { openDrawer: true });
+      });
+    });
+    graphEl.querySelectorAll(".wbg-lane-label[data-graph-agent]").forEach((lbl) => {
+      lbl.addEventListener("click", () => {
+        const ag = lbl.dataset.graphAgent;
+        if (ag) toggleWorkAgentFilter(ag);
+      });
+    });
+  }
+
+  function renderWorkActionMatrix(snap, matched) {
+    const matEl = $("work-action-matrix");
+    const metaEl = $("work-action-meta");
+    if (!matEl) return;
+
+    const allItems = Array.isArray(snap && snap.workItems) ? snap.workItems : [];
+    const activeItems = (Array.isArray(matched) ? matched : allItems).filter((w) => w && w.stage !== "released" && w.released !== "verified");
+    const agents = (Array.isArray(snap && snap.agents) ? snap.agents : []).filter((a) => a && AGENT_LETTERS.includes(a.letter));
+    const claims = Array.isArray(snap && snap.claims) ? snap.claims : [];
+    const needs = Array.isArray(snap && snap.needs) ? snap.needs : [];
+    const openAsks = Array.isArray(snap && snap.openAsks) ? snap.openAsks : [];
+
+    // 1. Owner (You) row
+    const ownerName = (AGENT_STYLE.R && AGENT_STYLE.R.name) || "Owner";
+    const ownerActions = [];
+    const seenOwnerWork = new Set();
+
+    for (const w of activeItems) {
+      const waiting = Array.isArray(w.waitingOn) ? w.waitingOn : [];
+      if (w.state === "waiting_on_you" || waiting.includes("R")) {
+        seenOwnerWork.add(w.id);
+        const isAppr = /approv/i.test(w.title || "");
+        ownerActions.push({
+          label: isAppr ? `Approve ${w.pr ? `PR #${w.pr}` : w.id}` : `Answer ${w.originAsk || w.id}`,
+          cls: isAppr ? "is-acc" : "is-warn",
+          workId: w.id,
+          title: w.title,
+        });
+      }
+    }
+    for (const n of needs) {
+      if (n.key && n.key.startsWith("msg:") && seenOwnerWork.has(n.id)) continue;
+      ownerActions.push({
+        label: `${n.badge || "ACTION"} · ${String(n.text || n.id).slice(0, 26)}`,
+        cls: n.severity === "error" ? "is-err" : "is-warn",
+        needKey: n.key || "",
+        title: n.text || "",
+      });
+    }
+    const mergedNotReleased = activeItems.filter((w) => w.stage === "merged" && w.released !== "verified");
+    if (mergedNotReleased.length) {
+      ownerActions.push({
+        label: `Ship ${mergedNotReleased.length} merged`,
+        cls: "is-ok",
+        workId: mergedNotReleased[0].id,
+        title: mergedNotReleased.map((w) => `${w.id}: ${w.title}`).join("\n"),
+      });
+    }
+
+    const rows = [];
+    rows.push({
+      key: "R",
+      name: ownerName,
+      role: "owner",
+      color: identityColor("R"),
+      initial: ownerName.charAt(0).toUpperCase(),
+      statusLabel: ownerActions.length ? `${ownerActions.length} action${ownerActions.length === 1 ? "" : "s"}` : "All clear",
+      statusCls: ownerActions.length ? "is-acc" : "is-ok",
+      actions: ownerActions.slice(0, 4),
+      extraActions: Math.max(0, ownerActions.length - 4),
+      owned: [],
+      claims: [],
+      branchText: "",
+    });
+
+    let totalAgentActions = 0;
+    let totalRunning = 0;
+
+    for (const a of agents) {
+      if (a.running) totalRunning++;
+      const aClaims = claimsForAgent(a.letter, a.name, claims);
+      const aOwned = activeItems.filter((w) => w.owner === a.letter);
+      const aActions = [];
+      const seenAsk = new Set();
+
+      // Open asks waiting on this agent
+      for (const w of activeItems) {
+        const waiting = Array.isArray(w.waitingOn) ? w.waitingOn : [];
+        if (waiting.includes(a.letter)) {
+          seenAsk.add(w.id);
+          aActions.push({
+            label: `Reply ${w.originAsk || w.id}`,
+            cls: "is-acc",
+            workId: w.id,
+            title: w.title,
+          });
+        }
+      }
+      for (const oa of openAsks) {
+        if (seenAsk.has(oa.id)) continue;
+        const wNames = Array.isArray(oa.waiting) ? oa.waiting.map((x) => String(x).toLowerCase()) : [];
+        if (wNames.includes(String(a.name || "").toLowerCase()) || wNames.includes(a.letter.toLowerCase())) {
+          aActions.push({
+            label: `Reply ${oa.id}`,
+            cls: "is-acc",
+            workId: oa.id,
+            title: oa.text,
+          });
+        }
+      }
+      // Pending reviews for this agent
+      for (const w of activeItems) {
+        if (w.owner === a.letter) continue;
+        const rp = Array.isArray(w.reviewPending) ? w.reviewPending : [];
+        const rb = Array.isArray(w.reviewedBy) ? w.reviewedBy : [];
+        if ((rp.includes(a.letter) || (rp.includes("all") && !rb.includes(a.letter))) && w.stage === "review") {
+          aActions.push({
+            label: `Review ${w.pr ? `PR #${w.pr}` : w.id}`,
+            cls: "is-info",
+            workId: w.id,
+            title: w.title,
+          });
+        }
+      }
+      // Blocked owned work
+      for (const w of aOwned) {
+        if (w.state === "blocked" || w.prReported === "failed") {
+          aActions.push({
+            label: `Unblock ${w.pr ? `PR #${w.pr}` : w.id}`,
+            cls: "is-err",
+            workId: w.id,
+            title: w.title,
+          });
+        }
+      }
+      if (a.running && !aClaims.length) {
+        aActions.push({
+          label: "Claim paths",
+          cls: "is-warn",
+          agentName: a.name,
+          title: `${a.name} is currently running without an active claim`,
+        });
+      }
+
+      totalAgentActions += aActions.length;
+
+      let statusLabel = "Idle";
+      let statusCls = "";
+      if (a.running) { statusLabel = "Running"; statusCls = "is-info"; }
+      else if (a.state === "limited" || a.alertKind === "limit") { statusLabel = "Limited"; statusCls = "is-err"; }
+      else if (a.state === "blocked" || a.state === "auth" || a.alertKind === "error") { statusLabel = "Blocked"; statusCls = "is-err"; }
+      else if (aActions.length) { statusLabel = "Needs action"; statusCls = "is-warn"; }
+
+      const bs = a.branchStatus || {};
+      const branchText = bs.branch
+        ? `${bs.branch}${bs.ahead != null ? ` ↑${bs.ahead}${bs.behind ? ` ↓${bs.behind}` : ""}` : (bs.result ? ` · ${bs.result.toLowerCase()}` : "")}`
+        : "";
+
+      rows.push({
+        key: a.letter,
+        name: a.name,
+        role: a.role || "",
+        color: identityColor(a.letter, a.color),
+        initial: (a.name || a.letter).charAt(0).toUpperCase(),
+        statusLabel,
+        statusCls,
+        actions: aActions.slice(0, 3),
+        extraActions: Math.max(0, aActions.length - 3),
+        owned: aOwned.slice(0, 3),
+        extraOwned: Math.max(0, aOwned.length - 3),
+        claims: aClaims,
+        branchText,
+      });
+    }
+
+    const unassigned = activeItems.filter((w) => !w.owner);
+    if (unassigned.length) {
+      rows.push({
+        key: "UNASSIGNED",
+        name: "Unassigned",
+        role: "broadcast",
+        color: "var(--warn)",
+        initial: "!",
+        statusLabel: `${unassigned.length} unowned`,
+        statusCls: "is-warn",
+        actions: unassigned.slice(0, 3).map((w) => ({
+          label: `Assign ${w.id}`,
+          cls: "is-warn",
+          workId: w.id,
+          title: w.title,
+        })),
+        extraActions: Math.max(0, unassigned.length - 3),
+        owned: unassigned.slice(0, 3),
+        extraOwned: Math.max(0, unassigned.length - 3),
+        claims: [],
+        branchText: "Needs 1 owner",
+      });
+    }
+
+    if (metaEl) {
+      const parts = [];
+      if (ownerActions.length) parts.push(`${ownerActions.length} for ${ownerName}`);
+      if (totalAgentActions) parts.push(`${totalAgentActions} crew action${totalAgentActions === 1 ? "" : "s"}`);
+      if (totalRunning) parts.push(`${totalRunning} running`);
+      metaEl.textContent = parts.length ? parts.join(" · ") : "Crew clear";
+    }
+
+    const tableRowsHtml = rows.map((r) => {
+      const actionsHtml = r.actions.length
+        ? r.actions.map((act) => `<button type="button" class="wam-pill ${act.cls}"${act.workId ? ` data-wam-work="${esc(act.workId)}"` : ""}${act.needKey ? ` data-wam-need="${esc(act.needKey)}"` : ""}${act.agentName ? ` data-wam-agent="${esc(act.agentName)}"` : ""} title="${esc(act.title || act.label)}">${esc(act.label)}</button>`).join("")
+          + (r.extraActions ? `<span class="wam-more">+${r.extraActions}</span>` : "")
+        : `<span class="wam-quiet">Clear</span>`;
+
+      const ownedHtml = r.owned.length
+        ? r.owned.map((w) => {
+          const stLbl = WORK_STAGE_LABELS[w.stage] || w.stage;
+          return `<button type="button" class="wam-work-chip" data-wam-work="${esc(w.id)}" title="${esc(`${w.id}: ${w.title} (${stLbl})`)}"><span class="mono">${esc(w.pr ? `#${w.pr}` : w.id)}</span> · ${esc(stLbl)}</button>`;
+        }).join("") + (r.extraOwned ? `<span class="wam-more">+${r.extraOwned}</span>` : "")
+        : `<span class="wam-quiet">—</span>`;
+
+      const claimsHtml = r.claims.length
+        ? r.claims.map((c) => `<span class="wam-claim-chip mono" title="${esc(`${c.slug}: ${(c.paths || []).join(", ")}`)}">⚑ ${esc(c.slug)}</span>`).join("")
+        : (r.branchText ? `<span class="wam-branch mono">${esc(r.branchText)}</span>` : `<span class="wam-quiet">—</span>`);
+
+      return `
+        <tr class="wam-row${r.key === "R" ? " is-owner" : ""}${r.key === "UNASSIGNED" ? " is-unassigned" : ""}">
+          <td class="wam-col-party">
+            <button type="button" class="wam-party-btn" data-wam-party="${esc(r.key === "R" || r.key === "UNASSIGNED" ? "" : r.name)}">
+              <span class="work-who-ava" style="background:${r.color}">${esc(r.initial)}</span>
+              <span class="wam-party-meta">
+                <span class="wam-party-name">${esc(r.name)}</span>
+                <span class="work-chip wam-status-chip ${r.statusCls}">${esc(r.statusLabel)}</span>
+              </span>
+            </button>
+          </td>
+          <td class="wam-col-actions"><div class="wam-pill-group">${actionsHtml}</div></td>
+          <td class="wam-col-owned"><div class="wam-pill-group">${ownedHtml}</div></td>
+          <td class="wam-col-claims"><div class="wam-pill-group">${claimsHtml}</div></td>
+        </tr>
+      `;
+    }).join("");
+
+    matEl.innerHTML = `
+      <table class="work-matrix-table">
+        <thead>
+          <tr>
+            <th>Party</th>
+            <th>Needs To Do</th>
+            <th>In-Flight Work</th>
+            <th>Claims / Branch</th>
+          </tr>
+        </thead>
+        <tbody>${tableRowsHtml}</tbody>
+      </table>
+    `;
+
+    matEl.querySelectorAll("[data-wam-work]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const wid = btn.dataset.wamWork;
+        if (wid) selectWorkItem(wid, { openDrawer: true });
+      });
+    });
+    matEl.querySelectorAll("[data-wam-need]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setInspectorMode("triage", { openDrawer: true });
+        if (btn.dataset.wamNeed && api() && typeof api().get_detail === "function") {
+          openDetail(btn.dataset.wamNeed);
+        }
+      });
+    });
+    matEl.querySelectorAll("[data-wam-party]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.wamParty;
+        if (name) toggleWorkAgentFilter(name);
+      });
+    });
+  }
+
+  function renderWorkStageMatrix(snap, matched) {
+    const ribbonEl = $("work-stage-ribbon");
+    const matEl = $("work-stage-matrix");
+    const metaEl = $("work-stage-meta");
+    if (!matEl) return;
+
+    const items = Array.isArray(matched) ? matched : [];
+    const agents = (Array.isArray(snap && snap.agents) ? snap.agents : []).filter((a) => a && AGENT_LETTERS.includes(a.letter));
+
+    // Stage totals
+    const totals = Object.fromEntries(WORK_STAGES.map((s) => [s, 0]));
+    for (const w of items) {
+      const overlap = resolveWorkClaimsAndRuns(w, snap);
+      const meta = workItemStateMeta(w, snap, overlap);
+      if (totals[meta.stage] != null) totals[meta.stage]++;
+    }
+
+    if (metaEl) {
+      const activeTotal = items.length - totals.released;
+      metaEl.textContent = `${activeTotal} in pipeline · ${totals.released} shipped`;
+    }
+
+    if (ribbonEl) {
+      ribbonEl.innerHTML = WORK_STAGES.map((st) => {
+        const cnt = totals[st] || 0;
+        const cls = st === "released" ? "is-ok" : (st === "merged" ? "is-warn" : (cnt > 0 ? "is-acc" : ""));
+        return `<button type="button" class="stage-ribbon-pill ${cls}" data-ribbon-stage="${esc(st)}" title="Filter by ${esc(WORK_STAGE_LABELS[st])}">${esc(WORK_STAGE_LABELS[st])} <strong>${cnt}</strong></button>`;
+      }).join("");
+      ribbonEl.querySelectorAll("[data-ribbon-stage]").forEach((btn) => {
+        btn.addEventListener("click", () => applyWorkStageFilter(btn.dataset.ribbonStage));
+      });
+    }
+
+    const rowDefs = agents.map((a) => ({
+      key: a.letter,
+      name: a.name,
+      color: identityColor(a.letter, a.color),
+      initial: (a.name || a.letter).charAt(0).toUpperCase(),
+      filterName: a.name,
+    }));
+    const hasUnassigned = items.some((w) => !w.owner);
+    if (hasUnassigned) {
+      rowDefs.push({
+        key: "UNASSIGNED",
+        name: "Unassigned",
+        color: "var(--warn)",
+        initial: "!",
+        filterName: "",
+      });
+    }
+
+    const bodyRows = rowDefs.map((row) => {
+      const cells = WORK_STAGES.map((st) => {
+        const cellItems = items.filter((w) => {
+          const matchesOwner = row.key === "UNASSIGNED" ? !w.owner : w.owner === row.key;
+          if (!matchesOwner) return false;
+          const overlap = resolveWorkClaimsAndRuns(w, snap);
+          return workItemStateMeta(w, snap, overlap).stage === st;
+        });
+        if (!cellItems.length) {
+          return `<td class="wsm-cell is-empty"><span class="wsm-zero">·</span></td>`;
+        }
+        let cellCls = "";
+        const metas = cellItems.map((w) => workItemStateMeta(w, snap, resolveWorkClaimsAndRuns(w, snap)));
+        if (metas.some((m) => m.blocked)) cellCls = "is-err";
+        else if (cellItems.some((w) => w.state === "waiting_on_you")) cellCls = "is-acc";
+        else if (metas.some((m) => m.running)) cellCls = "is-info";
+        else if (st === "merged" || row.key === "UNASSIGNED") cellCls = "is-warn";
+        else if (st === "released") cellCls = "is-ok";
+        const tip = cellItems.map((w) => `${w.id}${w.pr ? ` (#${w.pr})` : ""}: ${w.title}`).join("\n");
+        const singleId = cellItems.length === 1 ? cellItems[0].id : "";
+        return `
+          <td class="wsm-cell">
+            <button type="button" class="wsm-cell-btn ${cellCls}" data-wsm-stage="${esc(st)}" data-wsm-agent="${esc(row.filterName)}" data-wsm-work="${esc(singleId)}" title="${esc(tip)}">${cellItems.length}</button>
+          </td>
+        `;
+      }).join("");
+      return `
+        <tr>
+          <th class="wsm-row-head">
+            <button type="button" class="wsm-party-btn" data-wsm-agent="${esc(row.filterName)}">
+              <span class="work-who-ava" style="background:${row.color}">${esc(row.initial)}</span>
+              <span>${esc(row.name)}</span>
+            </button>
+          </th>
+          ${cells}
+        </tr>
+      `;
+    }).join("");
+
+    matEl.innerHTML = `
+      <table class="wsm-table">
+        <thead>
+          <tr>
+            <th>Crew</th>
+            ${WORK_STAGES.map((st) => `<th>${esc(WORK_STAGE_LABELS[st])}</th>`).join("")}
+          </tr>
+        </thead>
+        <tbody>${bodyRows}</tbody>
+      </table>
+    `;
+
+    matEl.querySelectorAll(".wsm-cell-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const wid = btn.dataset.wsmWork;
+        const ag = btn.dataset.wsmAgent;
+        const st = btn.dataset.wsmStage;
+        if (wid) {
+          selectWorkItem(wid, { openDrawer: true });
+          return;
+        }
+        if (ag) state.filterAgent = ag;
+        applyWorkStageFilter(st);
+        if (state.snap) renderAgents(state.snap);
+      });
+    });
+    matEl.querySelectorAll(".wsm-party-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (btn.dataset.wsmAgent) toggleWorkAgentFilter(btn.dataset.wsmAgent);
+      });
+    });
+  }
+
+  function renderWorkClaimsMatrix(snap, nowMs) {
+    const matEl = $("work-claims-matrix");
+    const metaEl = $("work-claims-matrix-meta");
+    if (!matEl) return;
+
+    const claims = Array.isArray(snap && snap.claims) ? snap.claims : [];
+    const agents = (Array.isArray(snap && snap.agents) ? snap.agents : []).filter((a) => a && AGENT_LETTERS.includes(a.letter));
+    const unclaimedRunners = agents.filter((a) => a.running && !claimsForAgent(a.letter, a.name, claims).length);
+
+    if (metaEl) {
+      metaEl.textContent = `${claims.length} active lock${claims.length === 1 ? "" : "s"}${unclaimedRunners.length ? ` · ${unclaimedRunners.length} unclaimed runner${unclaimedRunners.length === 1 ? "" : "s"}` : ""}`;
+    }
+
+    if (!claims.length && !unclaimedRunners.length) {
+      matEl.innerHTML = `<div class="work-claims-empty">No active file claims or running agents.</div>`;
+      return;
+    }
+
+    const rowsHtml = claims.map((cl) => {
+      const ownerL = claimOwnerLetter(cl, snap);
+      const ownerName = ownerL ? (partyInfo(ownerL).name || cl.owner) : (cl.owner || "Unknown");
+      const color = ownerL ? identityColor(ownerL) : "var(--info)";
+      const age = cl.since ? formatRelativeAge(cl.since, nowMs) : "—";
+      const linked = findWorkItemForClaim(cl, snap);
+      const paths = Array.isArray(cl.paths) ? cl.paths : [];
+      return `
+        <tr>
+          <td class="mono"><strong>${esc(cl.slug || "claim")}</strong></td>
+          <td><span class="work-who"><span class="work-who-ava" style="background:${color}">${esc(ownerName.charAt(0).toUpperCase())}</span>${esc(ownerName)}</span></td>
+          <td class="mono">${esc(cl.repo || "—")}</td>
+          <td class="mono wcm-paths">${esc(paths.join(", ") || "—")}</td>
+          <td>${esc(age)}</td>
+          <td>${linked ? `<button type="button" class="wam-work-chip" data-wcm-work="${esc(linked.id)}">${esc(linked.pr ? `PR #${linked.pr}` : linked.id)}</button>` : `<span class="wam-quiet">—</span>`}</td>
+          <td><span class="work-chip is-info">Locked</span></td>
+        </tr>
+      `;
+    });
+
+    for (const a of unclaimedRunners) {
+      const color = identityColor(a.letter, a.color);
+      rowsHtml.push(`
+        <tr>
+          <td class="mono wam-quiet">(none)</td>
+          <td><span class="work-who"><span class="work-who-ava" style="background:${color}">${esc(a.name.charAt(0).toUpperCase())}</span>${esc(a.name)}</span></td>
+          <td class="mono">—</td>
+          <td class="wam-quiet">Running without a file claim</td>
+          <td>live</td>
+          <td>—</td>
+          <td><span class="work-chip is-warn">Unclaimed</span></td>
+        </tr>
+      `);
+    }
+
+    matEl.innerHTML = `
+      <table class="work-matrix-table">
+        <thead>
+          <tr>
+            <th>Slug</th>
+            <th>Owner</th>
+            <th>Repo</th>
+            <th>Paths</th>
+            <th>Age</th>
+            <th>Work</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml.join("")}</tbody>
+      </table>
+    `;
+
+    matEl.querySelectorAll("[data-wcm-work]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (btn.dataset.wcmWork) selectWorkItem(btn.dataset.wcmWork, { openDrawer: true });
+      });
+    });
+  }
+
+  function renderWorkOverview(snap, force = false) {
+    if (!snap) return;
+    const matched = filteredWorkItems(snap);
+    const nowMs = Date.now();
+    const listMeta = $("work-list-meta");
+    if (listMeta) {
+      const total = Array.isArray(snap.workItems) ? snap.workItems.length : 0;
+      listMeta.textContent = matched.length === total
+        ? `${total} item${total === 1 ? "" : "s"}`
+        : `${matched.length} of ${total} shown`;
+    }
+
+    const projData = resolveProjectsData(snap);
+    const sig = JSON.stringify([
+      state.workView,
+      state.selectedWorkId,
+      state.filterAgent,
+      state.workSearch,
+      state.workStageFilter,
+      projData.active,
+      (snap.claims || []).map((c) => `${c.owner}:${c.slug}:${(c.paths || []).join(",")}:${c.since || ""}`),
+      (snap.needs || []).map((n) => `${n.key}:${n.badge}:${n.severity}`),
+      (snap.openAsks || []).map((o) => `${o.id}:${(o.waiting || []).join(",")}`),
+      (snap.agents || []).map((a) => `${a.letter}:${a.running}:${a.state}:${a.status}:${a.branchStatus ? `${a.branchStatus.branch}:${a.branchStatus.ahead}:${a.branchStatus.behind}:${a.branchStatus.result}` : ""}`),
+      matched.map((it) => `${it.id}:${it.stage}:${it.state}:${it.owner}:${it.pr}:${it.merged}:${it.released}:${(it.waitingOn || []).join(",")}:${(it.reviewPending || []).join(",")}`),
+    ]);
+    if (!force && sig === state.lastWorkOverviewSig) return;
+    state.lastWorkOverviewSig = sig;
+
+    renderWorkClaimsBar(snap, nowMs);
+    renderWorkBranchGraph(snap, matched, nowMs);
+    renderWorkActionMatrix(snap, matched);
+    renderWorkStageMatrix(snap, matched);
+    renderWorkClaimsMatrix(snap, nowMs);
+  }
+
   function renderWorkList(snap, force = false) {
     const listEl = $("work-list");
     const foldWrap = $("work-shipped-fold");
@@ -1851,6 +2894,8 @@
     } else if (!state.selectedWorkId && matched.length) {
       state.selectedWorkId = matched[0].id;
     }
+
+    renderWorkOverview(snap, force);
 
     const sig = JSON.stringify([
       state.selectedWorkId,
@@ -2426,6 +3471,7 @@
       showToast(res.output || (res.ok ? "Sent." : "Failed."), !res.ok);
       if (res.ok && inp) {
         inp.value = "";
+        autoSizeTextarea(inp, 112);
         state.inspComposerPurpose = "";
         state.workDetailCache.delete(item.id);
         syncInspectorComposerState(item);
@@ -2817,13 +3863,20 @@
 
     renderCrewRailFooter(snap);
 
-    const sig = JSON.stringify([state.filterAgent, state.activeWorkTab, state.activeRunAgent, snap.agents.map((a) => [
-      a.letter, a.name, a.state, a.stateLabel, a.running, a.alert, a.alertKind,
-      a.status, a.minsAgo, a.session, a.finishedAt, a.usage, a.branchStatus,
-    ])]);
+    const sig = JSON.stringify([
+      state.filterAgent,
+      state.activeWorkTab,
+      state.activeRunAgent,
+      (snap.claims || []).map((c) => `${c.owner}:${c.slug}:${(c.paths || []).length}`),
+      snap.agents.map((a) => [
+        a.letter, a.name, a.state, a.stateLabel, a.running, a.alert, a.alertKind,
+        a.status, a.minsAgo, a.session, a.finishedAt, a.usage, a.branchStatus,
+      ]),
+    ]);
     if (sig !== state.lastAgentsSig) {
       state.lastAgentsSig = sig;
       const grid = $("agent-grid");
+      const allClaims = Array.isArray(snap.claims) ? snap.claims : [];
       grid.innerHTML = snap.agents.map((a) => {
         const u = a && a.usage;
         const cd = u && u.cooldown;
@@ -2867,10 +3920,15 @@
         const roleShort = isExp ? "exp" : String(a.role || "").split(/\s+/)[0].toLowerCase();
         const liveDotHtml = isLive ? `<span class="crew-live-dot live" title="${a.running ? "Running live now" : "Session attached"}"></span>` : "";
         const roleHtml = roleShort ? `<span class="crew-role-tag br">${esc(roleShort)}</span>` : "";
+        const agentClaims = claimsForAgent(a.letter, a.name, allClaims);
+        const claimLineHtml = agentClaims.length
+          ? `<div class="crew-claim-line" title="${esc(agentClaims.map((c) => `${c.slug}: ${(c.paths || []).join(", ")}`).join("\n"))}"><span class="crew-claim-badge">⚑ ${esc(agentClaims[0].slug)}${agentClaims.length > 1 ? ` +${agentClaims.length - 1}` : ""}</span></div>`
+          : "";
         const hoverTip = [
           `${a.name} (${a.role}) · ${a.stateLabel || a.state}`,
           stateLine,
           a.branchStatus && a.branchStatus.branch ? `Branch: ${a.branchStatus.branch}` : "",
+          agentClaims.length ? `Claims: ${agentClaims.map((c) => `${c.slug} (${(c.paths || []).join(", ")})`).join(" | ")}` : "",
           u && u.status === "ok" && Array.isArray(u.buckets)
             ? u.buckets.map((b) => `${b.name || b.label}: ${b.remainingPct}% left`).join(" · ")
             : "",
@@ -2890,6 +3948,7 @@
               </div>
               <div class="crew-seat-state seat-status s">${esc(stateLine)}</div>
               ${renderCrewBranchLine(a)}
+              ${claimLineHtml}
               ${renderCrewTelemetryMeta(a, stateShowsPrimary)}
             </div>
           </div>
@@ -4664,10 +5723,24 @@
     return { label: "ASK · All", cls: "is-ask", tip: "Broadcast message to the crew" };
   }
 
+  function autoSizeTextarea(el, maxPx = 132) {
+    if (!el || !el.style) return;
+    if (!String(el.value || "")) {
+      el.style.height = "";
+      return;
+    }
+    el.style.height = "auto";
+    const sh = Number(el.scrollHeight) || 0;
+    if (sh > 0) {
+      el.style.height = `${Math.min(sh, maxPx)}px`;
+    }
+  }
+
   function updateComposerMode() {
     const pill = $("composer-mode-pill");
     const inp = $("cmd-input");
     if (!pill || !inp) return;
+    autoSizeTextarea(inp, 132);
     const raw = inp.value;
     const mode = computeComposerMode(raw);
     pill.textContent = mode.label;
@@ -5251,6 +6324,24 @@
     }
 
     // Interactive Topbar Status Pills
+    const statClaims = $("stat-claims");
+    if (statClaims) {
+      statClaims.addEventListener("click", () => {
+        const claimsCount = state.snap && Array.isArray(state.snap.claims) ? state.snap.claims.length : 0;
+        if (state.activeWorkTab !== "work") {
+          switchWorkTab("work");
+        }
+        const bar = $("work-claims-bar");
+        if (claimsCount > 0 && bar && typeof bar.scrollIntoView === "function") {
+          bar.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        } else {
+          if (state.zenFeed) toggleZenFeed(false);
+          setInspectorMode("triage", { openDrawer: true });
+          state.activeSideTab = "lists";
+          syncSideTabs();
+        }
+      });
+    }
     const statAsks = $("stat-asks");
     if (statAsks) {
       statAsks.addEventListener("click", () => {
@@ -5287,6 +6378,21 @@
     if (workTabs) {
       workTabs.querySelectorAll(".work-tab[data-work-tab]").forEach((btn) => {
         btn.addEventListener("click", () => switchWorkTab(btn.dataset.workTab));
+      });
+    }
+    const workViewSwitcher = $("work-view-switcher");
+    if (workViewSwitcher) {
+      workViewSwitcher.querySelectorAll(".work-view-btn[data-work-view-btn]").forEach((btn) => {
+        btn.addEventListener("click", () => applyWorkView(btn.dataset.workViewBtn));
+      });
+    }
+    const btnClaimsTriage = $("btn-work-claims-triage");
+    if (btnClaimsTriage) {
+      btnClaimsTriage.addEventListener("click", () => {
+        if (state.zenFeed) toggleZenFeed(false);
+        setInspectorMode("triage", { openDrawer: true });
+        state.activeSideTab = "lists";
+        syncSideTabs();
       });
     }
     document.querySelectorAll("[data-goto-work-tab]").forEach((btn) => {
@@ -5413,8 +6519,11 @@
     }
     const inspInp = $("insp-composer-input");
     if (inspInp) {
+      inspInp.addEventListener("input", () => {
+        autoSizeTextarea(inspInp, 112);
+      });
       inspInp.addEventListener("keydown", (e) => {
-        if (e.ctrlKey && e.key === "Enter") {
+        if (e.key === "Enter" && (e.ctrlKey || (!e.shiftKey && !e.metaKey && !e.altKey && !e.isComposing))) {
           e.preventDefault();
           submitInspectorComposer();
         }
@@ -5422,7 +6531,10 @@
     }
     window.addEventListener("latchcrew:projects", (ev) => {
       state.projectsData = (ev && ev.detail) || window.__LC_PROJECTS__ || null;
-      if (state.snap) renderWorkInspector(state.snap, true);
+      if (state.snap) {
+        renderWorkOverview(state.snap, true);
+        renderWorkInspector(state.snap, true);
+      }
     });
 
     // Command Palette triggers & keyboard nav
@@ -5759,12 +6871,25 @@
           return;
         }
       }
-      if (e.key === "ArrowUp" && state.cmdHistory.length) {
+      if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.altKey && !e.isComposing) {
+        e.preventDefault();
+        if (state.suggestOpen && state.suggestItems.length && e.ctrlKey) {
+          acceptComposerSuggestion(state.suggestIndex);
+          return;
+        }
+        submitMainComposer();
+        return;
+      }
+      const val = String(cmdInput.value || "");
+      const hasNewline = val.includes("\n");
+      const caretStart = typeof cmdInput.selectionStart === "number" ? cmdInput.selectionStart : 0;
+      const caretEnd = typeof cmdInput.selectionEnd === "number" ? cmdInput.selectionEnd : val.length;
+      if (e.key === "ArrowUp" && state.cmdHistory.length && (!hasNewline || (caretStart === 0 && caretEnd === 0))) {
         e.preventDefault();
         state.cmdHistIdx = Math.min(state.cmdHistory.length - 1, state.cmdHistIdx + 1);
         cmdInput.value = state.cmdHistory[state.cmdHistory.length - 1 - state.cmdHistIdx];
         updateComposerMode();
-      } else if (e.key === "ArrowDown" && state.cmdHistIdx >= 0) {
+      } else if (e.key === "ArrowDown" && state.cmdHistIdx >= 0 && (!hasNewline || (caretStart === val.length && caretEnd === val.length))) {
         e.preventDefault();
         state.cmdHistIdx -= 1;
         cmdInput.value = state.cmdHistIdx < 0 ? "" : state.cmdHistory[state.cmdHistory.length - 1 - state.cmdHistIdx];
@@ -5884,9 +7009,7 @@
       return false;
     }
 
-    $("btn-attach").addEventListener("click", pickAttachments);
-    $("composer-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
+    async function submitMainComposer() {
       closeComposerSuggest();
       const line = cmdInput.value.trim();
       if (!line) return;
@@ -5920,6 +7043,12 @@
       }
       if (res && res.output) showToast(res.output, !res.ok);
       refresh(true);
+    }
+
+    $("btn-attach").addEventListener("click", pickAttachments);
+    $("composer-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await submitMainComposer();
     });
 
     // Reply Picker Modal buttons
@@ -6141,6 +7270,7 @@
     let savedRich = true;
     let savedParticles = false;
     let savedSplit = null;
+    let savedWorkView = "overview";
     try {
       savedDensity = localStorage.getItem("latchcrew.density") || "comfortable";
       const rf = localStorage.getItem("latchcrew.richFormat");
@@ -6149,10 +7279,13 @@
       if (ap === "1") savedParticles = true;
       const sp = localStorage.getItem("latchcrew.splitPct");
       if (sp) savedSplit = Number(sp);
+      const wv = localStorage.getItem("latchcrew.workView");
+      if (wv && WORK_VIEW_MODES.includes(wv)) savedWorkView = wv;
     } catch (_) {}
     applyDensity(savedDensity, false);
     applyRichFormat(savedRich, false);
     applyAmbientParticles(savedParticles, false);
+    applyWorkView(savedWorkView, false);
     if (savedSplit != null && Number.isFinite(savedSplit)) applySplitPct(savedSplit, false);
     updateComposerMode();
   }

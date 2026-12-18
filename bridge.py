@@ -741,11 +741,19 @@ class BusBridge:
 
             claims = []
             for cl in self._bus.claim_list():
+                since_raw = getattr(cl, "since", None)
+                since_iso = (
+                    since_raw.isoformat().replace("+00:00", "Z")
+                    if hasattr(since_raw, "isoformat")
+                    else (self._iso(since_raw) if isinstance(since_raw, str) else "")
+                )
                 claims.append({
                     "slug": cl.slug,
                     "owner": cl.owner,
+                    "ownerLetter": self._letter_of(cl.owner),
                     "repo": getattr(cl, "repo", ""),
                     "paths": list(cl.paths),
+                    "since": since_iso,
                 })
 
             tasks = []
