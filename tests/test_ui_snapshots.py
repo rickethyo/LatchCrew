@@ -477,6 +477,340 @@ class SnapshotHelpersTests(unittest.TestCase):
                     ui_snapshots.capture_all(out_dir=out_dir, themes=["light"], browser=fake_browser)
             self.assertFalse((out_dir / "light.png").exists())
 
+    @staticmethod
+    def _extract_inline_scripts(html: str) -> list[str]:
+        return [
+            m.group(1)
+            for m in re.finditer(r"<script>\s*(.*?)\s*</script>", html, flags=re.DOTALL | re.IGNORECASE)
+        ]
+
+    def _run_injected_probe_in_node(
+        self,
+        rendered_html: str,
+        scenario: dict,
+        runner=None,
+    ) -> dict:
+        scripts = self._extract_inline_scripts(rendered_html)
+        self.assertGreaterEqual(len(scripts), 2, "Expected bootstrap and probe inline scripts")
+        bootstrap_js, probe_js = scripts[0], scripts[-1]
+
+        runner_js = r"""
+const fs = require("fs");
+const vm = require("vm");
+const [bootPath, probePath, scenPath] = process.argv.slice(-3);
+const bootCode = fs.readFileSync(bootPath, "utf8");
+const probeCode = fs.readFileSync(probePath, "utf8");
+const scen = JSON.parse(fs.readFileSync(scenPath, "utf8"));
+
+const listeners = { error: [], load: [], DOMContentLoaded: [], unhandledrejection: [] };
+const sentPayloads = [];
+
+const rootEl = { dataset: { theme: scen.actualTheme } };
+const shellEl = { id: "", className: "app-shell" };
+const ambientEl = { id: "turnhub-ambient-canvas", hidden: Boolean(scen.ambientHidden) };
+const byId = {
+  "project-chip-name": { textContent: "" },
+  "feed-count": { textContent: scen.feedCountText ?? "5 messages" },
+  "bus-path": { textContent: scen.busPathText ?? "/sample/latchcrew" },
+  "disp-label": { textContent: scen.dispText ?? "Dispatcher running" },
+  "agent-grid": { children: [{}, {}, {}] },
+  "message-feed": { children: [{}] },
+  "turnhub-ambient-canvas": ambientEl,
+};
+
+const styleLinks = (scen.styleLinks || []).map((item) => ({
+  tagName: "LINK",
+  href: item.href || "",
+  sheet: item.sheet === undefined ? null : item.sheet,
+  getAttribute(name) {
+    return name === "href" ? (item.href || "") : "";
+  },
+}));
+
+const document = {
+  readyState: "complete",
+  documentElement: rootEl,
+  getElementById(id) {
+    return Object.prototype.hasOwnProperty.call(byId, id) ? byId[id] : null;
+  },
+  querySelector(sel) {
+    if (sel === ".app-shell") return scen.hasShell === false ? null : shellEl;
+    return null;
+  },
+  querySelectorAll(sel) {
+    if (sel === 'link[rel~="stylesheet"]') return styleLinks;
+    return [];
+  },
+};
+
+class FakeXHR {
+  open(method, url) { this._url = url; }
+  setRequestHeader() {}
+  send(body) { sentPayloads.push(JSON.parse(body)); }
+}
+
+const windowObj = {
+  addEventListener(type, fn, capture) {
+    if (!listeners[type]) listeners[type] = [];
+    listeners[type].push({ fn, capture: Boolean(capture) });
+  },
+  getComputedStyle(el) {
+    if (el === rootEl) {
+      return {
+        getPropertyValue(prop) {
+          return prop === "--canvas" ? (scen.canvasVar ?? "") : "";
+        },
+      };
+    }
+    if (el === shellEl) return { display: scen.shellDisplay ?? "block" };
+    if (el === ambientEl) return { position: scen.ambientPosition ?? "static" };
+    return { getPropertyValue() { return ""; } };
+  },
+};
+
+const ctx = {
+  window: windowObj,
+  document,
+  localStorage: { clear() {} },
+  XMLHttpRequest: FakeXHR,
+  Array,
+  String,
+  JSON,
+  Boolean,
+  Object,
+  RegExp,
+  setTimeout(fn) { fn(); return 0; },
+};
+ctx.globalThis = ctx;
+
+vm.runInNewContext(bootCode, ctx, { filename: "bootstrap.js" });
+
+if (scen.resourceError) {
+  const errTarget = {
+    tagName: scen.resourceError.tagName,
+    href: scen.resourceError.href || "",
+    src: scen.resourceError.src || "",
+    getAttribute(name) {
+      if (name === "href") return scen.resourceError.href || "";
+      if (name === "src") return scen.resourceError.src || "";
+      return "";
+    },
+  };
+  for (const entry of listeners.error) {
+    if (entry.capture) {
+      entry.fn({ target: errTarget });
+    }
+  }
+}
+
+vm.runInNewContext(probeCode, ctx, { filename: "probe.js" });
+if (sentPayloads.length !== 1) {
+  throw new Error("Expected exactly 1 probe report, got " + sentPayloads.length);
+}
+process.stdout.write(JSON.stringify(sentPayloads[0]));
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            runner_path = tmp_path / "runner.js"
+            boot_path = tmp_path / "bootstrap.js"
+            probe_path = tmp_path / "probe.js"
+            scen_path = tmp_path / "scenario.json"
+            runner_path.write_text(runner_js, encoding="utf-8")
+            boot_path.write_text(bootstrap_js, encoding="utf-8")
+            probe_path.write_text(probe_js, encoding="utf-8")
+            scen_path.write_text(json.dumps(scenario), encoding="utf-8")
+            run_fn = subprocess.run if runner is None else runner
+            proc = run_fn(
+                ["node", str(runner_path), str(boot_path), str(probe_path), str(scen_path)],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, f"Node probe runner failed: {proc.stderr or proc.stdout}")
+            return json.loads(proc.stdout)
+
+    def test_render_probe_checks_stylesheet_and_computed_styles_in_node_vm(self):
+        if shutil.which("node") is None:
+            self.skipTest("node is not installed")
+
+        html = (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
+        snap = ui_snapshots.build_fixture_snapshot(version="9.2.4")
+        rendered = ui_snapshots.inject_static_snapshot(
+            html,
+            snap,
+            theme="light",
+            project_name="SampleApp",
+            status_url="/__snapshot_status?token=tok-css",
+        )
+
+        healthy = self._run_injected_probe_in_node(
+            rendered,
+            {
+                "actualTheme": "light",
+                "styleLinks": [{"href": "style.css", "sheet": {"cssRules": [{}]}}],
+                "canvasVar": "#F3F3F3",
+                "shellDisplay": "flex",
+                "ambientPosition": "fixed",
+            },
+        )
+        self.assertTrue(healthy["ok"], healthy)
+        self.assertTrue(healthy["mainStylesheetLoaded"])
+        self.assertEqual(healthy["errors"], [])
+
+        missing_sheet = self._run_injected_probe_in_node(
+            rendered,
+            {
+                "actualTheme": "light",
+                "styleLinks": [{"href": "style.css", "sheet": None}],
+                "canvasVar": "",
+                "shellDisplay": "block",
+                "ambientPosition": "static",
+            },
+        )
+        self.assertFalse(missing_sheet["ok"])
+        self.assertFalse(missing_sheet["mainStylesheetLoaded"])
+        self.assertTrue(any("Stylesheet failed to load (style.css)" in e for e in missing_sheet["errors"]))
+        self.assertTrue(any("--canvas" in e for e in missing_sheet["errors"]))
+        self.assertTrue(any(".app-shell" in e for e in missing_sheet["errors"]))
+        self.assertTrue(any("#turnhub-ambient-canvas" in e for e in missing_sheet["errors"]))
+
+        empty_sheet = self._run_injected_probe_in_node(
+            rendered,
+            {
+                "actualTheme": "light",
+                "styleLinks": [{"href": "style.css", "sheet": {"cssRules": []}}],
+                "canvasVar": "",
+                "shellDisplay": "block",
+                "ambientPosition": "static",
+            },
+        )
+        self.assertFalse(empty_sheet["ok"])
+        self.assertTrue(any("Stylesheet failed to load (style.css)" in e for e in empty_sheet["errors"]))
+
+        unapplied_styles = self._run_injected_probe_in_node(
+            rendered,
+            {
+                "actualTheme": "light",
+                "styleLinks": [{"href": "style.css", "sheet": {"cssRules": [{}]}}],
+                "canvasVar": "",
+                "shellDisplay": "block",
+                "ambientPosition": "static",
+            },
+        )
+        self.assertFalse(unapplied_styles["ok"])
+        self.assertTrue(any("--canvas" in e for e in unapplied_styles["errors"]))
+
+        missing_link = self._run_injected_probe_in_node(
+            rendered,
+            {
+                "actualTheme": "light",
+                "styleLinks": [],
+                "canvasVar": "#F3F3F3",
+                "shellDisplay": "flex",
+                "ambientPosition": "fixed",
+            },
+        )
+        self.assertFalse(missing_link["ok"])
+        self.assertTrue(any("Main stylesheet link (style.css) is missing" in e for e in missing_link["errors"]))
+
+        resource_err = self._run_injected_probe_in_node(
+            rendered,
+            {
+                "actualTheme": "light",
+                "styleLinks": [{"href": "style.css", "sheet": {"cssRules": [{}]}}],
+                "canvasVar": "#F3F3F3",
+                "shellDisplay": "flex",
+                "ambientPosition": "fixed",
+                "resourceError": {"tagName": "LINK", "href": "style.css"},
+            },
+        )
+        self.assertFalse(resource_err["ok"])
+        self.assertTrue(any("Failed to load <link> resource (style.css)" in e for e in resource_err["errors"]))
+
+    def test_capture_all_missing_stylesheet_fails_and_cleans_up_png(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            scratch_ui = tmp_path / "ui"
+            shutil.copytree(ROOT / "ui", scratch_ui)
+            (scratch_ui / "style.css").unlink()
+
+            out_dir = tmp_path / "out"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            stale_png = out_dir / "light.png"
+            stale_png.write_bytes(self._sample_png_bytes())
+
+            fake_browser = tmp_path / "msedge.exe"
+            fake_browser.write_bytes(b"")
+            seen_css_status: list[int] = []
+            real_subprocess_run = subprocess.run
+
+            def fake_browser_run(cmd, **kwargs):
+                shot_arg = next(a for a in cmd if a.startswith("--screenshot="))
+                shot_path = Path(shot_arg.split("=", 1)[1])
+                url = cmd[-1]
+                parsed = urllib.parse.urlsplit(url)
+                token = urllib.parse.parse_qs(parsed.query)["token"][0]
+                origin = f"{parsed.scheme}://{parsed.netloc}"
+
+                with urllib.request.urlopen(url, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    rendered_html = resp.read().decode("utf-8")
+                self.assertIn("style\\.css", rendered_html)
+                self.assertIn("--canvas", rendered_html)
+
+                try:
+                    urllib.request.urlopen(f"{origin}/style.css", timeout=5)
+                    seen_css_status.append(200)
+                except urllib.error.HTTPError as exc:
+                    seen_css_status.append(exc.code)
+
+                if shutil.which("node") is not None:
+                    report = self._run_injected_probe_in_node(
+                        rendered_html,
+                        {
+                            "actualTheme": "light",
+                            "styleLinks": [{"href": "style.css", "sheet": None}],
+                            "canvasVar": "",
+                            "shellDisplay": "block",
+                            "ambientPosition": "static",
+                            "resourceError": {"tagName": "LINK", "href": "style.css"},
+                        },
+                        runner=real_subprocess_run,
+                    )
+                else:
+                    report = {
+                        "ok": False,
+                        "theme": "light",
+                        "mainStylesheetLoaded": False,
+                        "errors": ["Stylesheet failed to load (style.css)"],
+                    }
+
+                status_url = f"{origin}/__snapshot_status?token={urllib.parse.quote(token)}"
+                req = urllib.request.Request(
+                    status_url,
+                    data=json.dumps(report).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 204)
+
+                shot_path.write_bytes(self._sample_png_bytes())
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with mock.patch.object(ui_snapshots.subprocess, "run", side_effect=fake_browser_run):
+                with self.assertRaisesRegex(RuntimeError, r"Stylesheet failed to load \(style\.css\)"):
+                    ui_snapshots.capture_all(
+                        out_dir=out_dir,
+                        themes=["light"],
+                        ui_dir=scratch_ui,
+                        browser=fake_browser,
+                    )
+
+            self.assertEqual(seen_css_status, [404])
+            self.assertFalse(stale_png.exists(), "Failed snapshot PNG must be cleaned up")
+
     def test_cli_rejects_empty_and_invalid_fixture(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
