@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""Sync All Repos, built into LatchCrew: fetch every known git checkout and fast-forward the ones that are safe.
+"""Sync All Repos, built into LatchCrew: fetch git checkouts and fast-forward the ones that are safe.
 
 For each checkout it runs `git fetch --all --prune`, then `git pull --ff-only` on the CURRENT branch, but only when
 the tree is clean, the branch has an upstream and it has not diverged. It never switches branches, merges, rebases,
 resets, stashes or forces, and it does not change git configuration.
 
-Which checkouts: every agent's working checkout (agents.json), every project folder (projects.json), and every
-checkout found under the optional roots in sync.json next to this file:
+Which checkouts: by default every agent's working checkout (agents.json) and every project folder (projects.json).
+There is no settings file. Anything else is a parameter of one run, so an agent can work it out live with the owner:
 
-    {"roots": ["C:\\\\Projects", "S:\\\\Shared"], "depth": 4, "protectedPaths": ["data/local-only"]}
+    bus.py sync --root D:\\Work --root T:\\Shared --depth 3 --protect data/local-only --dry-run
 
-A root that can't be reached (a server that is off) is reported and skipped. An update that would delete a file
-under one of protectedPaths is left for a person.
+--root adds a folder to search; --only-roots skips the agent and project checkouts; --depth sets how far below a root
+to look; --protect names files an update must never delete; --dry-run lists what would be synced without touching git.
+A root that can't be reached (a server that is off) is reported and skipped.
 
-Run it with /sync in the LatchCrew console or desktop app, or as `python sync.py` (`--post` also posts the summary)."""
+Run it with /sync in the LatchCrew console or desktop app, or as `bus.py sync ...` (the options live in bus.py)."""
 import json, os, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-CONFIG = os.path.join(ROOT, "sync.json")
 SKIP_DIRS = {"node_modules", "$RECYCLE.BIN", "System Volume Information", "build", "dist", ".pio", ".gradle", ".venv",
              "venv", "__pycache__"}
 OK, UPDATED, SKIPPED, FAILED, NO_REMOTE = "OK", "UPDATED", "SKIPPED", "FAILED", "NO REMOTE"
@@ -28,16 +28,6 @@ def _load(path):
         with open(path, encoding="utf-8-sig") as f: data = json.load(f)
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError): return {}
-
-
-def settings(root=ROOT):
-    """(roots, depth, protected paths) from sync.json; missing or broken values fall back to defaults."""
-    cfg = _load(os.path.join(root, "sync.json"))
-    roots = [r for r in cfg.get("roots") or [] if isinstance(r, str) and r.strip()]
-    try: depth = max(0, min(8, int(cfg.get("depth", 4))))
-    except (TypeError, ValueError): depth = 4
-    protected = [p for p in cfg.get("protectedPaths") or [] if isinstance(p, str) and p.strip()]
-    return roots, depth, protected
 
 
 def _is_checkout(folder):
@@ -69,10 +59,9 @@ def known_checkouts(root=ROOT):
     return [c for c in out if c and _is_checkout(c)]
 
 
-def targets(root=ROOT):
+def targets(root=ROOT, roots=(), depth=4, include_known=True):
     """(checkouts, unreachable roots), each checkout once whatever its spelling."""
-    roots, depth, _ = settings(root)
-    found, missing = known_checkouts(root), []
+    found, missing = (known_checkouts(root) if include_known else []), []
     for r in roots:
         if not os.path.isdir(r): missing.append(r); continue
         found += find_checkouts(r, depth)
@@ -158,16 +147,18 @@ def sync_checkout(repo, protected=()):
     return UPDATED, branch, f"pulled {behind} commit(s), now at {now[0] if now else '?'}"
 
 
-def run(root=ROOT, progress=None):
-    """Sync every target. Returns rows [(repo, status, branch, result)]; progress(row) is called as each finishes."""
-    _, _, protected = settings(root)
-    found, missing = targets(root)
+def run(root=ROOT, progress=None, roots=(), depth=4, protected=(), include_known=True, dry_run=False):
+    """Sync every target. Returns rows [(repo, status, branch, result)]; progress(row) is called as each finishes.
+    dry_run only lists the checkouts (status "OK", result "would sync"); git is not run."""
+    found, missing = targets(root, roots, depth, include_known)
     rows = [(r, SKIPPED, "-", "folder not reachable") for r in missing]
     for r in rows:
         if progress: progress(r)
     for repo in found:
-        try: status, branch, result = sync_checkout(repo, protected)
-        except Exception as e: status, branch, result = FAILED, "?", str(e)   # one bad checkout can't stop the rest
+        if dry_run: status, branch, result = OK, "-", "would sync"
+        else:
+            try: status, branch, result = sync_checkout(repo, protected)
+            except Exception as e: status, branch, result = FAILED, "?", str(e)   # one bad checkout can't stop the rest
         rows.append((repo, status, branch, result))
         if progress: progress(rows[-1])
     return rows
@@ -193,18 +184,3 @@ def notable(rows, limit=12):
     lines = [f"{s}: {os.path.basename(os.path.normpath(repo)) or repo} [{b}] {res}" for repo, s, b, res in picked]
     if len(lines) > limit: lines = lines[:limit - 1] + [f"... {len(lines) - limit + 1} more in Logs/sync.log"]
     return "\n".join(lines)
-
-
-def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    rows = run(progress=lambda r: print(f"{r[1]}: {r[0]} [{r[2]}] {r[3]}", flush=True))
-    print("\n" + summary(rows))
-    if "--post" in argv:
-        sys.path.insert(0, ROOT)
-        import bus
-        bus.record_sync(rows)
-    return 1 if any(r[1] == FAILED for r in rows) else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

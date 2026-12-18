@@ -1089,6 +1089,16 @@ def c_doctor(a=None):
     print("\n".join(lines))
     if not ok: sys.exit(1)
 
+def c_sync(a):
+    """Sync All Repos with exactly these options, waiting for it, then post the summary (a dry run only lists)."""
+    import sync
+    if a.dry_run:
+        rows = sync.run(ROOT, roots=a.root, depth=max(0, min(8, a.depth)), include_known=not a.only_roots, dry_run=True)
+        print(sync.table(rows)); print(sync.summary(rows)); return
+    sync_ok()
+    rows = sync.run(ROOT, roots=a.root, depth=max(0, min(8, a.depth)), protected=a.protect, include_known=not a.only_roots)
+    record_sync(rows); print(sync.table(rows)); print(sync.summary(rows))
+
 def c_bye(a):
     x = identify(L(a.who), a.as_)
     if x in AGENTS: idle_check(x)
@@ -1652,7 +1662,9 @@ HELP = """Type to post as __R__. Chain commands: a ; b runs both, a && b stops a
   /doctor                    check agents, folders, branches and the dispatcher
   /checklist slug A,S title  new checklist (done when every listed agent runs done); /checklists [all]
   /close A8 S9  /ack <warning text> (/ack lists, /unack n)  /open  /claims  /who  /topic X (filter, /topic off)  /mute S  /unmute S
-  /sync                      fetch and fast-forward all repos LatchCrew knows (once a minute at most)
+  /sync                      fetch and fast-forward the agent and project checkouts (once a minute at most)
+  /sync <what to sync>       an agent works out the folders live, e.g. /sync my work folders on D:
+  /sync --root DIR ...       exact options: --root DIR, --only-roots, --depth N, --protect PATH, --dry-run
   /scope [A12 S7] [in X]     give messages to the active project, or to project X (also fixes a wrong tag)
   /full (show bodies)  /show A3  /help  /quit"""
 for _tag, _name in (("__R__", OWNER), ("__S__", NAMES["S"]), ("__s__", NAMES["S"].lower()), ("__a__", NAMES["A"].lower())):
@@ -1753,21 +1765,53 @@ def record_sync(rows):
         f.write(f"\n===== {now()} =====\n{sync.table(rows)}\n{sync.summary(rows)}\n")
     return post("R", "all", "fyi", sync.summary(rows), "sync", body=sync.notable(rows))
 
-def start_sync():
-    """Built-in Sync All Repos (core/sync.py), on its own thread so the console stays usable. The thread isn't a
-    daemon: a one-shot `bus.py` command waits for it, so the summary is always posted."""
+def add_sync_arguments(q):
+    q.add_argument("--root", action="append", default=[], help="extra folder to search for checkouts (repeatable)")
+    q.add_argument("--only-roots", action="store_true", help="skip the agent and project checkouts")
+    q.add_argument("--depth", type=int, default=4, help="levels below each root to search (default 4)")
+    q.add_argument("--protect", action="append", default=[], help="path an update must never delete (repeatable)")
+    q.add_argument("--dry-run", action="store_true", help="list what would be synced; run no git")
+
+def start_sync(params=()):
+    """Built-in Sync All Repos (core/sync.py), on its own thread so the console stays usable. params are the
+    `bus.py sync` options for this run; none means the agent and project checkouts. The thread isn't a daemon: a
+    one-shot `bus.py` command waits for it, so the summary is always posted."""
+    import sync
+    q = argparse.ArgumentParser(prog="/sync", add_help=False, exit_on_error=False); add_sync_arguments(q)
+    try: a = q.parse_args(list(params))
+    except (argparse.ArgumentError, SystemExit): sys.exit("usage: /sync [--root DIR]... [--only-roots] [--depth N] [--protect PATH]... [--dry-run]")
     if not _SYNCING.acquire(blocking=False): sys.exit("Sync All Repos is already running")
-    try: sync_ok()
-    except SystemExit: _SYNCING.release(); raise
+    if not a.dry_run:
+        try: sync_ok()
+        except SystemExit: _SYNCING.release(); raise
     def work():
         try:
-            import sync
-            record_sync(sync.run(ROOT))
+            record_sync(sync.run(ROOT, roots=a.root, depth=max(0, min(8, a.depth)), protected=a.protect,
+                                 include_known=not a.only_roots, dry_run=a.dry_run))
         except (Exception, SystemExit) as e:
             with contextlib.suppress(Exception, SystemExit): post("R", "all", "fyi", f"Sync All Repos failed: {e}", "sync")
         finally: _SYNCING.release()
     threading.Thread(target=work, name="sync-all-repos").start()
     print("Sync All Repos started; the summary is posted when it finishes (detail in Logs/sync.log)")
+
+def ask_sync_agent(request):
+    """/sync with plain words: the owner says what to sync and an agent works out the parameters live, so LatchCrew
+    needs no settings for every possible layout. Starts with a leading @name if given, else the first agent that is on."""
+    m = re.match(r"@([\w-]+)\s+(.*)", request)
+    who, request = (L(m.group(1)), m.group(2)) if m else (None, request)
+    if who is None:
+        try:
+            with open(CFG, encoding="utf-8-sig") as f: agents = json.load(f).get("agents") or {}
+        except (OSError, ValueError): agents = {}
+        who = next((x for x, a in agents.items() if x in NAMES and isinstance(a, dict) and a.get("enabled", True)), None)
+    if not who: sys.exit("no agent is set up to work out the sync; use /sync --root DIR ... yourself")
+    post("R", NAMES[who], "ask", "Work out and run a sync for me: " + request.strip(), "sync",
+         body=("Sync All Repos only moves checkouts that are clean, on a branch with an upstream, and not diverged; it never "
+               "merges or resets. Find the folders the owner means (look around, or ask if it is unclear), then run "
+               f"`python \"{ROOT.replace(chr(92), '/')}/bus.py\" sync --dry-run --root <dir> [--root <dir>...] [--only-roots] "
+               "[--depth N] [--protect <path>...]` to list what would be synced. Without --only-roots the agent and project "
+               "checkouts are included too. Show the owner the list in one short message if it is not obvious, then run the "
+               "same command without --dry-run and report the summary. Close this ask when done."))
 
 def answering(to):
     """Compatibility helper: addressing an agent never closes asks implicitly."""
@@ -1831,7 +1875,10 @@ def console_cmd(line, st):
         for c in claim_list(): print(f"{c.slug}: {c.owner} since {c.since:%H:%M} {c.repo} {', '.join(c.paths)}")
     elif cmd == "/sync":
         # Fetch + fast-forward of clean checkouts only, so it can't overwrite uncommitted work.
-        start_sync()
+        import shlex
+        if not rest: start_sync()
+        elif rest.startswith("--"): start_sync(shlex.split(rest, posix=False))
+        else: ask_sync_agent(rest)
     elif cmd == "/reply":
         ask_id, _, text = rest.partition(" ")
         if not text.strip(): sys.exit("usage: /reply <ask-id> <answer>")
@@ -1933,6 +1980,7 @@ def main():
         q.add_argument("--session-kind", choices=("cli", "remote", "ide"), help="declared host type (or LATCHCREW_SESSION)")
         q.add_argument("--session-id", help="stable UUID for this agent run (or LATCHCREW_RUN_ID)")
         return q
+    q = sp("sync", c_sync, ident=False); add_sync_arguments(q)
     q = sp("take", c_take, "who"); q.add_argument("ids", nargs="+")
     q = sp("whoami", c_whoami)
     sp("join", c_join, "who")
