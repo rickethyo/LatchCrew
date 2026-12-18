@@ -360,8 +360,25 @@ class UsageProbeTests(unittest.TestCase):
                  mock.patch.object(agent_usage.subprocess, "Popen", return_value=proc):
                 self.assertEqual(agent_usage.probe_copilot()["status"], "unavailable")
             proc.terminate.assert_called_once()
-        # A hanging executable must be killed by the deadline without running a model.
         original_popen = subprocess.Popen
+        # An older CLI can exit before reading stdin; cleanup must still close both pipes.
+        exited = []
+
+        def fast_exit(*args, **kw):
+            proc = original_popen([sys.executable, "-c", "raise SystemExit(2)"], **kw)
+            proc.wait(timeout=5)
+            exited.append(proc)
+            return proc
+
+        with mock.patch.object(agent_usage, "_resolve_executable", return_value=sys.executable), \
+             mock.patch.object(agent_usage.subprocess, "Popen", side_effect=fast_exit):
+            obs = agent_usage.probe_copilot()
+        self.assertEqual(obs["status"], "unavailable")
+        self.assertEqual(obs["note"], "Copilot account quota unavailable; check CLI sign-in and version.")
+        self.assertTrue(exited[0].stdin.closed)
+        self.assertTrue(exited[0].stdout.closed)
+
+        # A hanging executable must be killed by the deadline without running a model.
         with mock.patch.object(agent_usage, "_resolve_executable", return_value=sys.executable), \
              mock.patch.object(agent_usage.subprocess, "Popen", wraps=subprocess.Popen) as popen:
             popen.side_effect = lambda *args, **kw: original_popen(

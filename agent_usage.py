@@ -946,8 +946,11 @@ def probe_copilot(cmd=None, timeout: float = PROBE_TIMEOUT_SECONDS) -> dict:
         timer.cancel()
         _terminate_process(proc)
         for stream in (proc.stdin, proc.stdout):
-            if stream:
-                stream.close()
+            try:
+                if stream:
+                    stream.close()
+            except OSError:
+                pass
 
 
 def _resolve_executable(provider: str, cmd=None) -> str | None:
