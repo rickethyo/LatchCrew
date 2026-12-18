@@ -202,6 +202,12 @@ class BusBridge:
                         states[x] = True
                     elif msg.startswith(f"{name} exited"):
                         states[x] = False
+        # Dispatcher restarts can leave a CLI alive without a new start event.
+        for x in AGENTS:
+            session = self._bus.active_session(x)
+            pid = session.get("pid") if session else None
+            if isinstance(pid, int) and pid > 0 and self._dispatch.alive(pid):
+                states[x] = True
         return states
 
     def _serialize_msg(self, m, open_ask_ids: set[str], revoked: set[str]) -> dict:

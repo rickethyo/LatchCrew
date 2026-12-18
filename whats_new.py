@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.1.2", (
+        'Agents that keep working through an update stay marked as running after the dispatcher restarts.',
+    )),
     ("10.1.1", (
         'Sync no longer needs a settings file: type /sync and say in plain words what else to include, and an agent works out the folders and shows you the list first.',
         '/sync also takes exact options: --root, --only-roots, --depth, --protect and --dry-run.',
