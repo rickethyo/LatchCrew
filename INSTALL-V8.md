@@ -14,7 +14,10 @@
    **Continue with this version** skips it. Without an internet connection setup carries on as normal.
 5. Under **Programs on This PC**, install everything under **Required** and **Sign in** to each agent you use. Python, Git
    and the GitHub CLI are required, and so are the agents until one is installed; the other agents then move to
-   **Optional**. Experimental agents are always optional.
+   **Optional**. Experimental agents are always optional. Each agent row shows **✓ Signed in** once it is signed in (checked with the
+   program's own status command, such as `codex login status`, `agy login --status` or `gh auth status`, or by whether
+   its saved sign-in exists), and the button becomes **Re-sign in**. Setup checks again when a sign-in window closes and
+   when you press **Check again**.
    Once one agent program is installed and signed in, **✦ Ask an agent for help** (bottom left) lets that agent explain any step, diagnose a failed install, or check your settings. You pick which one program helps, and only one answers at a time. It runs look-only, outside any Git folder: it can read and run checking commands such as `where`, `--version` or `gh auth status`, but it cannot install or change anything. Fixes it suggests appear as setup's own **Install** / **Sign in** buttons or as commands to copy, and run only when you press or run them. It sees your question, what the setup window shows, which programs are found, your PATH and the end of the latest winget log, and sends them to that agent's service.
 6. Under **GitHub Access (Optional)**, choose how agents work with GitHub pull requests and repositories:
    - **GitHub CLI (`gh`) (Recommended):** the default path on Windows. Setup checks whether `gh` is installed and signed in, lets you **Install** or **Sign in** (`gh auth login`), shows your signed-in account, and offers an optional **read-only** repository access check (`owner/repo`) that reports read access and write permission without pushing, opening a PR, or launching any agent.

@@ -378,12 +378,12 @@
         if (low.startsWith("your name") || low.startsWith("names can't change")) {
           return { field: "owner", letter: "R", message: e };
         }
-        const nm = e.match(/^agent\s+([ASG])'s\s+name\b/i);
+        const nm = e.match(/^agent\s+([A-Z])'s\s+name\b/i);
         if (nm) {
           const letter = nm[1].toUpperCase();
           return { field: `agents.${letter}.name`, letter, message: e };
         }
-        const m = e.match(/^([ASG]):\s*(.*)$/);
+        const m = e.match(/^([A-Z]):\s*(.*)$/);
         const letter = m ? m[1] : "";
         let field = "";
         if (letter) {
@@ -883,21 +883,29 @@
   }
 
   let toolsTimer = null;
-  async function renderTools() {
+  async function renderTools(force = false) {
     if (!api() || !api().get_tools) return;
-    const res = await api().get_tools();
+    const res = await api().get_tools(Boolean(force));
     const tools = Array.isArray(res && res.tools) ? res.tools : [];
-    const prevGhInstalling = Boolean(state.toolsByKey.gh && state.toolsByKey.gh.installing);
+    const prevGhInstalling = Boolean(state.toolsByKey.gh && (state.toolsByKey.gh.installing || state.toolsByKey.gh.signingIn));
     state.toolsByKey = {};
     tools.forEach((t) => { state.toolsByKey[t.key] = t; });
     const list = $("tools-list");
     if (list) {
+      // Signed in, signing in, not signed in, or just Installed when LatchCrew can't tell (signedIn null).
+      const pill = (t) => {
+        if (!t.installed) return `<span class="token-pill warn">${t.installing ? "Installing…" : "Not installed"}</span>`;
+        if (t.canSignIn && t.signingIn) return `<span class="token-pill warn">Signing in…</span>`;
+        if (t.canSignIn && t.signedIn === true) return `<span class="token-pill ok">✓ Signed in</span>`;
+        if (t.canSignIn && t.signedIn === false) return `<span class="token-pill warn">Installed · not signed in</span>`;
+        return `<span class="token-pill ok">✓ Installed</span>`;
+      };
       const row = (t) => `
         <div class="tool-row">
           <span>${esc(t.label)}</span>
-          <span class="token-pill ${t.installed ? "ok" : "warn"}">${t.installed ? "✓ Installed" : t.installing ? "Installing…" : "Not installed"}</span>
+          ${pill(t)}
           <span class="tool-actions">${t.installed
-            ? (t.canSignIn ? `<button type="button" class="btn btn-ghost btn-sm" data-sign-in="${t.key}">Sign in</button>` : "")
+            ? (t.canSignIn && !t.signingIn ? `<button type="button" class="btn btn-ghost btn-sm" data-sign-in="${t.key}"${t.signedIn ? ' title="Sign in again or switch account"' : ""}>${t.signedIn ? "Re-sign in" : "Sign in"}</button>` : "")
             : t.installing ? "" : `<button type="button" class="btn btn-ghost btn-sm" data-install="${t.key}">Install</button>`}</span>
         </div>`;
       // Required: Python, Git, GitHub CLI and the agents until one is installed. Optional: the rest.
@@ -911,22 +919,22 @@
         btn.addEventListener("click", async () => {
           const out = btn.dataset.install ? await api().install_tool(btn.dataset.install) : await api().sign_in_tool(btn.dataset.signIn);
           if (out && out.message) showToast(out.message, !out.ok);
+          await renderTools();   // shows Installing… or Signing in… and keeps checking until the window closes
           if (btn.dataset.install) {
-            await renderTools();
             if (btn.dataset.install === "gh") await refreshGithubAccess();
           }
         });
       });
     }
     tools.filter((t) => t.notice).forEach((t) => showToast(t.notice.message, !t.notice.ok));
-    if (prevGhInstalling && !(state.toolsByKey.gh && state.toolsByKey.gh.installing)) {
+    if (prevGhInstalling && !(state.toolsByKey.gh && (state.toolsByKey.gh.installing || state.toolsByKey.gh.signingIn))) {
       await refreshGithubAccess();
     } else {
       renderGithubAccess();
     }
-    // While an install window is open, check every few seconds so the row turns Installed by itself.
+    // While an install or sign-in window is open, check every few seconds so the row updates by itself.
     clearTimeout(toolsTimer);
-    if (tools.some((t) => t.installing)) toolsTimer = setTimeout(renderTools, 3000);
+    if (tools.some((t) => t.installing || t.signingIn)) toolsTimer = setTimeout(renderTools, 3000);
   }
 
   // ---- GitHub Access (gh default + Advanced unverified connector + non-blocking local-only) ----
@@ -1525,13 +1533,28 @@
         <ul class="val-list">
           ${errs.map((e) => {
             const targetStep = e.field === "busDir" ? 1 : 2;
-            return `<li class="val-err"><span>• ${esc(e.message)}</span><button type="button" class="val-jump" data-jump="${targetStep}">Fix in Step ${targetStep}</button></li>`;
+            const branchFix = e.letter && /not on the configured Git branch/i.test(e.message)
+              ? `<button type="button" class="val-jump" data-worktree="${esc(e.letter)}">Make worktree</button>` : "";
+            return `<li class="val-err"><span>• ${esc(e.message)}</span>${branchFix}<button type="button" class="val-jump" data-jump="${targetStep}">Fix in Step ${targetStep}</button></li>`;
           }).join("")}
           ${warns.map((w) => `<li class="val-warn"><span>⚠ ${esc(w)}</span></li>`).join("")}
         </ul>
       `;
       box.querySelectorAll("[data-jump]").forEach((btn) => {
         btn.addEventListener("click", () => goToStep(Number(btn.dataset.jump)));
+      });
+      // An agent whose branch has no folder: make a worktree on it next to the repository, like the project picker.
+      box.querySelectorAll("[data-worktree]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const letter = btn.dataset.worktree;
+          const cfg = state.config.agents && state.config.agents[letter];
+          if (!cfg || !api() || !api().make_agent_worktree) return;
+          btn.disabled = true;
+          const out = await api().make_agent_worktree(cfg.cwd, cfg.branch, agentDisplayName(letter));
+          if (out && out.ok && out.cwd) { cfg.cwd = out.cwd; state.saved = false; }
+          showToast((out && out.message) || "", !(out && out.ok));
+          await runValidation();
+        });
       });
     }
 
@@ -1741,6 +1764,10 @@
             mergedErrors.unshift(ne);
           }
         }
+        // Agents setup moved to the worktree on their branch: keep that in the form, so saving keeps it too.
+        Object.entries((res && res.placed) || {}).forEach(([letter, cwd]) => {
+          if (state.config.agents && state.config.agents[letter]) { state.config.agents[letter].cwd = cwd; state.saved = false; }
+        });
         state.validation = {
           ...(res || {}),
           ok: Boolean(res && res.ok) && mergedErrors.length === 0,
@@ -1878,7 +1905,7 @@
 
     $("btn-revalidate").addEventListener("click", () => runValidation());
     $("btn-check-tools").addEventListener("click", async () => {
-      await renderTools();
+      await renderTools(true);
       await refreshGithubAccess();
     });
     window.addEventListener("focus", () => {
