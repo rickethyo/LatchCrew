@@ -162,6 +162,39 @@ class WorkItemTests(unittest.TestCase):
         self.assertEqual(item["reviewPending"], [])
         self.assertEqual(item["participants"], ["R", "A", "S"])
 
+    def test_review_all_tracks_latest_round_responders_only(self):
+        h = self.post("R", "Ann", "ask", "Ship multi-round review tracking")
+        r1 = self.post("A", "all", "handoff", "Review PR #22 round 1", re_=h, extra={"purpose": "review", "pr": "22"})
+        item = self.items()[h]
+        self.assertEqual(item["reviewPending"], ["all"])
+        self.assertEqual(item["reviewedBy"], [])
+
+        # Ben responds to round 1
+        self.post("S", "Ann", "fyi", "Round 1 findings", re_=r1, force=True)
+        item = self.items()[h]
+        self.assertEqual(item["reviewPending"], ["all"])
+        self.assertEqual(item["reviewedBy"], ["S"])
+
+        # Ann starts round 2 review-all -> previous round responder Ben must not stay in reviewedBy
+        r2 = self.post("A", "all", "handoff", "Review PR #22 round 2", re_=h, extra={"purpose": "review", "pr": "22"})
+        item = self.items()[h]
+        self.assertEqual(item["reviewPending"], ["all"])
+        self.assertEqual(item["reviewedBy"], [])
+
+        # Review author posting a follow-up note on r2 does not count as an external reviewer
+        self.post("A", "all", "fyi", "Pushed CI re-run", re_=r2, force=True)
+        self.assertEqual(self.items()[h]["reviewedBy"], [])
+
+        # Sam responds to round 2 -> only Sam is in reviewedBy, Ben is still pending
+        self.post("G", "Ann", "fyi", "Round 2 looks good", re_=r2, force=True)
+        item = self.items()[h]
+        self.assertEqual(item["reviewPending"], ["all"])
+        self.assertEqual(item["reviewedBy"], ["G"])
+
+        # Ben responds to round 2 -> both Sam and Ben are in reviewedBy
+        self.post("S", "Ann", "fyi", "Round 2 approved", re_=r2, force=True)
+        self.assertEqual(self.items()[h]["reviewedBy"], ["G", "S"])
+
     def test_snapshot_claims_include_owner_letter_and_since(self):
         self.handoff_cli("claim", "A", "work-ui", "--repo", "SampleRepo", "ui/app.js", "ui/style.css")
         claims = self.bridge.get_snapshot()["claims"]
