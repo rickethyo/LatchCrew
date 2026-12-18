@@ -14,6 +14,7 @@ import time
 import types
 import unittest
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 CORE = Path(__file__).resolve().parents[1] / "core"
 MODULES = ("bus", "dispatch", "doctor", "align", "limits", "receipt_store", "party_names")
@@ -79,13 +80,53 @@ class LearningsBusTests(unittest.TestCase):
         self.assertAlmostEqual(self.bus.pause_of("S")["until"], time.time() + 2700, delta=5)
 
     # rec 7
-    def test_handoff_purpose_and_work_to_all_warning(self):
+    def test_work_handoff_requires_one_recipient_and_review_can_fan_out(self):
         m, err = self.handoff("A", "all", review=True)
         self.assertEqual(m.fields["purpose"], "review"); self.assertNotIn("warning", err)
-        m, err = self.handoff("A", "all")
-        self.assertEqual(m.fields["purpose"], "work"); self.assertIn("work handoff to all", err)
+        self.assertIn(m.id, {msg.id for msg in self.dispatch.pending_for("S", self.bus.load())})
+        self.assertIn(m.id, {msg.id for msg in self.dispatch.pending_for("G", self.bus.load())})
+        for recipients in ("all", "S,G"):
+            with self.assertRaisesRegex(SystemExit, "Name one recipient"):
+                self.handoff("A", recipients)
+        self.assertEqual(len(self.bus.load()), 1)
         m, err = self.handoff("A", "S")
         self.assertEqual(m.fields["purpose"], "work"); self.assertNotIn("warning", err)
+        self.assertIn(m.id, {msg.id for msg in self.dispatch.pending_for("S", self.bus.load())})
+        self.assertNotIn(m.id, {msg.id for msg in self.dispatch.pending_for("G", self.bus.load())})
+
+    def test_cli_group_ask_requires_shared(self):
+        for recipients in ("all", "S,G"):
+            with self.subTest(recipients=recipients):
+                args = ["bus.py", "post", "R", recipients, "--ask", "What did you each observe?"]
+                with patch.object(sys, "argv", args), self.assertRaisesRegex(SystemExit, "Name one recipient"):
+                    self.run_quiet(self.bus.main)
+                with patch.object(sys, "argv", [*args, "--shared"]):
+                    self.run_quiet(self.bus.main)
+        msgs = self.bus.load()
+        self.assertEqual([m.fields.get("purpose") for m in msgs], ["shared", "shared"])
+        self.assertEqual(self.dispatch.pending_for("S", msgs), msgs)
+        self.assertEqual(self.dispatch.pending_for("G", msgs), msgs)
+
+    def test_legacy_group_work_stays_in_history_without_dispatch_or_take(self):
+        owner = self.bus.OWNER
+        sender = self.bus.NAMES["A"]
+        now = self.bus.now()
+        for mid, frm, kind, metadata in (
+            ("R1", owner, "ask", ""),
+            ("R2", owner, "ask", "job: 10\n"),
+            ("A1", sender, "handoff", "purpose: work\n"),
+        ):
+            (self.root / "msgs" / f"{mid}.md").write_text(
+                f"### {mid} | {frm} > all | re: - | - | {kind} | {now}\n"
+                f"Work request\n{metadata}\n", encoding="utf-8")
+        msgs = self.bus.load()
+        self.assertEqual({m.id for m in msgs}, {"R1", "R2", "A1"})
+        self.assertEqual([m.id for m in self.dispatch.pending_for("S", msgs)], ["R2"])
+        self.assertEqual([m.id for m in self.dispatch.pending_for("G", msgs)], ["R2"])
+        for mid in ("R1", "A1"):
+            with self.assertRaisesRegex(ValueError, "Name one recipient"):
+                self.bus.mark_taken("S", [mid])
+        self.assertEqual(self.bus.taken_ids("S"), set())
 
     # rec 9
     def test_handoff_and_mini_take_attachments(self):
@@ -180,7 +221,7 @@ class LearningsBusTests(unittest.TestCase):
 
     def test_review_stats_counts_a_multi_recipient_ask_closed_only_when_all_answer(self):
         self.bus.active_agents = lambda: ["A", "S"]
-        ask = self.run_quiet(self.bus.post, "R", "A,S", "ask", "Both of you: status?")[0]
+        ask = self.run_quiet(self.bus.post, "R", "A,S", "ask", "Both of you: status?", extra={"purpose": "shared"})[0]
         self.run_quiet(self.bus.post, "A", "R", "fyi", "mine is fine", re_=ask, closes=ask)
         s = self.bus.review_stats(self.bus.load())
         self.assertEqual((s["asks"], s["asks_closed"], s["median_close_minutes"]), (1, 0, None))
@@ -189,7 +230,7 @@ class LearningsBusTests(unittest.TestCase):
         s = self.bus.review_stats(self.bus.load())
         self.assertEqual(s["asks_closed"], 1); self.assertFalse(self.bus.open_asks(self.bus.load()))
         # the sender closing it closes it for everyone
-        ask2 = self.run_quiet(self.bus.post, "R", "A,S", "ask", "Second?")[0]
+        ask2 = self.run_quiet(self.bus.post, "R", "A,S", "ask", "Second?", extra={"purpose": "shared"})[0]
         self.run_quiet(self.bus.post, "R", "A,S", "fyi", "never mind", re_=ask2, closes=ask2)
         self.assertEqual(self.bus.review_stats(self.bus.load())["asks_closed"], 2)
 

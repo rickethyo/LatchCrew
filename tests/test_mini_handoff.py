@@ -49,7 +49,7 @@ class MiniHandoffTests(unittest.TestCase):
         self.assertNotIn("mini", self.dispatch.TRIGGER)
 
     def test_mini_goes_to_sender_and_other_recipients_and_wakes_nobody(self):
-        h = self.quiet(self.bus.post, "A", "S,G", "handoff", "Review the picker", "picker")
+        h = self.quiet(self.bus.post, "A", "S,G", "handoff", "Review the picker", "picker", extra={"purpose": "review"})
         m = self.mini("S", h, branch="codex/main", commit="abc1234", tests="153 ok")
         self.assertEqual(m.kind, "mini")
         self.assertEqual(set(m.to), {self.bus.NAMES["A"], self.bus.NAMES["G"]})
@@ -70,7 +70,7 @@ class MiniHandoffTests(unittest.TestCase):
         self.assertEqual(len(self.bus.load()), 2)
 
     def test_handoff_to_all_answered_by_mini(self):
-        h = self.quiet(self.bus.post, "A", "all", "handoff", "Please review PR 9")
+        h = self.quiet(self.bus.post, "A", "all", "handoff", "Please review PR 9", extra={"purpose": "review"})
         m = self.mini("G", h)
         self.assertEqual(set(m.to), {self.bus.NAMES["A"], self.bus.NAMES["S"]})
         self.assertEqual(self.pending("S"), {h}); self.assertEqual(self.pending("G"), set())

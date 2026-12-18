@@ -408,6 +408,19 @@ def addressees(m):
     if "all" in [t.lower() for t in m.to]: return [x for x in active_agents() if NAMES[x] != m.frm]
     return [LETTER[n.lower()] for n in m.to if n.lower() in LETTER]
 
+
+def assignment_problem(kind, recipients, fields):
+    """Group delivery must be intentional before it can start work."""
+    named = {name.casefold() for name in recipients}
+    if len(named) <= 1 and "all" not in named:
+        return None
+    if kind == "ask" and fields.get("purpose") != "shared" and not fields.get("job"):
+        return "Name one recipient for an ask. For a group question, use /ask-all in the console or post --ask with --shared."
+    if kind == "handoff" and fields.get("purpose") != "review":
+        return "Name one recipient for a work handoff. For a group review, use handoff --review."
+    return None
+
+
 def open_asks(msgs):
     """Asks still open, each with m.waiting = letters that haven't closed it. An ask to several agents
     stays open for each one until it closes it; the sender or the owner closing it closes it for everyone."""
@@ -465,6 +478,8 @@ def needs(m, msgs):
     """(who must act, why it is still open, [(button label, command for the input line)]) for an open item."""
     op = {o.id: o for o in open_asks(msgs)}
     if m.id not in op: return "nobody", "closed", []
+    if assignment_problem(m.kind, m.to, m.fields):
+        return OWNER, "This ask needs one recipient before it can start an agent.", [("Close", f"/close {m.id}")]
     w = op[m.id].waiting
     if m.frm == "Dispatcher":
         x = w[0] if w else "A"; n = NAMES[x].lower()
@@ -667,6 +682,8 @@ def mark_taken(letter, ids, session_id=None, session_kind=None):
             raise ValueError(f"{mid} is not an actionable message addressed to {NAMES[letter]}")
         if scope is not None and mid not in scope:
             raise ValueError(f"{mid} is outside this dispatched run. Leave it for a later run.")
+        if problem := assignment_problem(m.kind, m.to, m.fields):
+            raise ValueError(f"{mid}: {problem}")
     _receipt_store().append("taken", [{"id": mid, "letter": letter, "session_id": session_id or RUN_ID,
         "session_kind": session_kind or session(), "time": now(), "how": "take"} for mid in dict.fromkeys(ids)])
 
@@ -794,6 +811,9 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
         if len(targets) != 1 or targets[0].lower() == "all" or L(targets[0]) not in AGENTS:
             sys.exit(f"an approval names exactly one agent: /approve @{NAMES['S'].lower()} install build 12 on my phone")
     extra = {k: v for k, v in (extra or {}).items() if k != "project" or v}
+    recipients = ["all" if t.strip().lower() == "all" else NAMES[L(t)] for t in to.split(",")]
+    if problem := assignment_problem(kind, recipients, extra):
+        sys.exit(problem)
     if not extra.get("project"):
         # Scope the message: an explicit --project (set by the caller) wins; else the poster's pinned run, else the
         # thread it answers, else the active project.
@@ -826,7 +846,7 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
     if kind == "approve" and letter == "R" and not extra.get("action"):
         w = line.split()[0].lower() if line.split() else ""
         if w in ACTIONS: extra["action"] = w
-    to = ", ".join("all" if t.strip().lower() == "all" else NAMES[L(t)] for t in to.split(","))
+    to = ", ".join(dict.fromkeys(recipients))
     label = {"ask": "ASK", "approve": "APPROVE", "done": "DONE", "handoff": "HANDOFF", "mini": "MINI HANDOFF"}.get(kind, "FYI")
     os.makedirs(D["msgs"], exist_ok=True)
     for _ in range(50):
@@ -1181,11 +1201,14 @@ def c_post(a):
     items = [(k, p) for k, v in (a.items or []) for p in pieces(v)]
     if not items: sys.exit("give at least one of --ask, --fyi, --done, --handoff, --mini, --approve")
     if x in AGENTS and any(k == "approve" for k, _ in items): sys.exit(f"only {OWNER} can post approve (an approval from chat: approve-from-chat)")
+    shared = getattr(a, "shared", False)
+    if shared and not any(kind == "ask" for kind, _ in items):
+        sys.exit("--shared requires --ask")
     body, ids, project = body_of(a), [], resolve_project(a.project)
     for n, (kind, text) in enumerate(items):
         mid = post(x, a.to, kind, text, a.topic, a.re, a.closes if n == 0 else None, body if n == 0 else "",
                    {"approved-by": a.approved_by if n == 0 else None, "action": a.action, "target": a.target, "task": a.task,
-                    "project": project}, a.force,
+                    "project": project, "purpose": "shared" if shared and kind == "ask" else None}, a.force,
                    attach=(a.attach or []) if n == 0 else [])
         if mid: ids.append(mid)
     report_unread(x)
@@ -1225,11 +1248,6 @@ def warn_coverage(letter, commit, branch):
     except Exception as e: ok, note = True, None   # a git problem must never block a handoff
     if not ok: print(f"warning: {note}", file=sys.stderr)
 
-def handoff_to_all_warning(to, purpose):
-    if purpose == "work" and any(t.strip().lower() == "all" for t in (to or "").split(",")):
-        return ("warning: a work handoff to all wakes every agent, and one agent taking it doesn't clear it for the "
-                "others. Name the agents, or mark a review with --review.")
-
 def handoff_fields(a):
     fields = {"branch": a.branch, "commit": a.commit, "tests": a.tests, "pr": getattr(a, "pr", None)}
     evidence = getattr(a, "evidence", None)
@@ -1248,8 +1266,6 @@ def handoff_fields(a):
 def c_handoff(a):
     x = identify(L(a.sender), a.as_)
     purpose = "review" if getattr(a, "review", False) else "work"
-    warn = handoff_to_all_warning(a.to, purpose)
-    if warn: print(warn, file=sys.stderr)
     fields = handoff_fields(a)
     warn_coverage(x, a.commit, a.branch)
     post(x, a.to, "handoff", a.summary, a.topic, a.re, None, body_of(a),
@@ -1616,8 +1632,8 @@ LOCAL_STEPS = {"status_report": local_status_report, "sync": local_sync, "close_
 C = {NAMES["A"]: "\033[38;5;208m", NAMES["S"]: "\033[36m", NAMES["G"]: "\033[34m", OWNER: "\033[32m"}
 DIM, B, X, Y = "\033[2m", "\033[1m", "\033[0m", "\033[33m"
 HELP = """Type to post as __R__. Chain commands: a ; b runs both, a && b stops at the first failure.
-  text                       FYI to all          @__s__ text     ASK __S__ (@__a__,__g__ ok; wakes them)
-  !fyi @__s__ text           FYI to __S__         @all text       ASK everyone
+  text                       FYI to all          @__s__ text     ASK __S__
+  !fyi @__s__ text           FYI to __S__         /ask-all text  ASK everyone for their answer
   /approve @__s__ install X  approval for ONE agent, action + target, expires, single-use
   /reply A1 answer           reply to and close only the chosen ask
   Check/read at work boundaries; post progress on decisions, blockers and handoffs.
@@ -1634,8 +1650,7 @@ HELP = """Type to post as __R__. Chain commands: a ; b runs both, a && b stops a
   /sync                      fetch and fast-forward all repos (own window; once a minute at most)
   /scope [A12 S7] [in X]     give messages to the active project, or to project X (also fixes a wrong tag)
   /full (show bodies)  /show A3  /help  /quit"""
-for _tag, _name in (("__R__", OWNER), ("__S__", NAMES["S"]), ("__a__", NAMES["A"].lower()), ("__s__", NAMES["S"].lower()),
-                    ("__g__", NAMES["G"].lower())):
+for _tag, _name in (("__R__", OWNER), ("__S__", NAMES["S"]), ("__s__", NAMES["S"].lower())):
     HELP = HELP.replace(_tag, _name)
 
 def show(m, full):
@@ -1795,6 +1810,8 @@ def console_cmd(line, st):
         slug, _, r2 = rest.partition(" "); who, _, title = r2.partition(" ")
         if not slug or not who: sys.exit("usage: /checklist slug A,S title")
         make_checklist("R", slug, who, title or slug)
+    elif cmd == "/ask-all":
+        post("R", "all", "ask", rest, extra={"purpose": "shared"})
     elif cmd == "/approve":
         if not rest.startswith("@"): sys.exit(f"name one agent: /approve @{NAMES['S'].lower()} install build 12 on my phone")
         to, _, txt = rest[1:].partition(" ")
@@ -1839,7 +1856,7 @@ def console_cmd(line, st):
             line = line.strip()
             if line.startswith("/approve"):     # "@name /approve ..." is an approval to that agent
                 return console_cmd(f"/approve @{to} {line[len('/approve'):].strip()}", st)
-            if not fyi: kind = "ask"   # @all asks every agent, so it wakes them too
+            if not fyi: kind = "ask"
         if line.startswith("/") and line.split()[0] not in ("/",):
             sys.exit(f"unknown command {line.split()[0]}; /help lists them")
         if line.strip():
@@ -1886,6 +1903,7 @@ def main():
     for k in KINDS: q.add_argument(f"--{k}", action=Item, dest=k, default=None)
     for k in ("re", "topic", "closes", "body", "body-file", "approved-by", "target", "task"): q.add_argument(f"--{k}", default="-" if k == "topic" else None)
     q.add_argument("--action", choices=ACTIONS, default="merge")
+    q.add_argument("--shared", action="store_true", help="ask multiple recipients for independent answers")
     q.add_argument("--attach", action="append", metavar="FILE", help="attach a file (repeatable; images, audio, video, documents; 10 MB each, 5 per message)")
     q.add_argument("--force", action="store_true", help="post an FYI the no-content rule would refuse")
     q.add_argument("--project", metavar="NAME", help="the project this is about (name or id; default: the thread's, else the active one)")

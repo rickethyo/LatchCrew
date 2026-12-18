@@ -76,7 +76,7 @@ class ProjectScopingTests(unittest.TestCase):
         self.activate("alpha-id")
         ask = self.post()
         with contextlib.redirect_stderr(io.StringIO()) as err:
-            mid = self.post("S", "all", "handoff", extra={"project": self.bus.resolve_project("beta")})
+            mid = self.post("S", "all", "handoff", extra={"project": self.bus.resolve_project("beta"), "purpose": "review"})
             reply = self.post("S", "R", "fyi", re_=ask, extra={"project": self.bus.resolve_project("Beta")})
         self.assertEqual(self.project(mid), "beta-id")
         self.assertEqual(self.project(reply), "beta-id")   # named project wins over the thread's
@@ -99,7 +99,7 @@ class ProjectScopingTests(unittest.TestCase):
     def test_cli_handoff_takes_project_flag(self):
         self.list_projects("Alpha", "Beta")
         self.activate("alpha-id")
-        argv = ["bus.py", "handoff", "S", "all", "Review the change", "--as", "S", "--project", "Beta"]
+        argv = ["bus.py", "handoff", "S", "all", "Review the change", "--review", "--as", "S", "--project", "Beta"]
         with patch.object(self.bus.sys, "argv", argv), patch.object(self.bus, "identify", lambda x, a=None: x), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.bus.main()
