@@ -59,8 +59,42 @@
         timeout_minutes: 30,
       },
     },
+    // Experimental: not added unless the owner adds them, and they start turned off.
+    P: {
+      defaultName: "Copilot",
+      role: "GitHub Copilot CLI · experimental",
+      icon: "■",
+      color: "#EC4899",
+      experimental: true,
+      preset: {
+        name: "Copilot",
+        enabled: false,
+        cwd: "",
+        branch: "",
+        cmd: ["copilot", "-p", "{prompt}", "--no-ask-user"],
+        max_runs_per_hour: 12,
+        timeout_minutes: 30,
+      },
+    },
+    X: {
+      defaultName: "Grok",
+      role: "Grok Build · experimental",
+      icon: "✚",
+      color: "#64748B",
+      experimental: true,
+      preset: {
+        name: "Grok",
+        enabled: false,
+        cwd: "",
+        branch: "",
+        cmd: ["grok", "-p", "{prompt}", "--output-format", "streaming-messages-json", "--no-auto-update"],
+        max_runs_per_hour: 12,
+        timeout_minutes: 30,
+      },
+    },
   };
-  const AGENT_ORDER = ["A", "S", "G"];
+  const AGENT_ORDER = ["A", "S", "G", "P", "X"];
+  const LETTER_RE = /^[A-Z]$/;
   const NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{1,19}$/;
   const RESERVED_NAMES = new Set(["all", "none", "last", "dispatcher"]);
   const NAME_RULE = "one word of 2 to 20 letters, digits, - or _, starting with a letter";
@@ -82,7 +116,8 @@
     busExists: false,
     hasExistingConfig: false,
     existingConfig: null,
-    names: { A: "Claude", S: "Codex", G: "Gemini", R: "" },
+    names: { A: "Claude", S: "Codex", G: "Gemini", P: "Copilot", X: "Grok", R: "" },
+    letters: { A: "A", S: "S", G: "G", P: "P", X: "X", R: "U" },   // what each party is called on the bus
     namesLocked: false,
     mode: "fresh", // "fresh" | "reuse" | "replace"
     config: clone(DEFAULT_BASE),
@@ -174,12 +209,38 @@
     const hasCustomOrExistingOwner = Boolean(
       rawR && (state.namesLocked || state.hasExistingConfig || rawR !== "Owner")
     );
-    state.names = {
-      A: (typeof inc.A === "string" && inc.A.trim()) || AGENT_META.A.defaultName,
-      S: (typeof inc.S === "string" && inc.S.trim()) || AGENT_META.S.defaultName,
-      G: (typeof inc.G === "string" && inc.G.trim()) || AGENT_META.G.defaultName,
-      R: hasCustomOrExistingOwner ? rawR : (state.namesLocked ? (rawR || "Owner") : ""),
-    };
+    state.names = { R: hasCustomOrExistingOwner ? rawR : (state.namesLocked ? (rawR || "Owner") : "") };
+    for (const l of AGENT_ORDER) {
+      state.names[l] = (typeof inc[l] === "string" && inc[l].trim()) || AGENT_META[l].defaultName;
+    }
+    const letters = (payload && payload.letters && typeof payload.letters === "object") ? payload.letters : {};
+    state.letters = { R: "U" };
+    for (const l of AGENT_ORDER) state.letters[l] = l;
+    for (const k of Object.keys(state.letters)) {
+      if (typeof letters[k] === "string" && LETTER_RE.test(letters[k])) state.letters[k] = letters[k];
+    }
+    state.config.letters = clone(state.letters);
+  }
+
+  function letterOf(party) {
+    const chosen = state.config.letters && state.config.letters[party];
+    return (typeof chosen === "string" && LETTER_RE.test(chosen.trim().toUpperCase())) ? chosen.trim().toUpperCase() : state.letters[party];
+  }
+
+  function letterField(party, disabled) {
+    const v = (state.config.letters && state.config.letters[party]) || "";
+    return `<input type="text" id="letter-${party}" class="form-control mono-input ag-letter" data-party="${party}" value="${esc(v)}"
+      maxlength="1" style="width:4em;text-transform:uppercase" aria-label="Letter" ${disabled ? "disabled" : ""} />`;
+  }
+
+  function bindLetter(el) {
+    el.addEventListener("input", () => {
+      el.value = el.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 1);
+      state.config.letters = state.config.letters || {};
+      state.config.letters[el.dataset.party] = el.value;
+      state.saved = false;
+      renderSummary();
+    });
   }
 
   function agentDisplayName(letter) {
@@ -234,6 +295,7 @@
         out.github = { method: "gh", repo: "" };
       }
     }
+    out.letters = clone(state.letters);   // the bus's current letters; edits in Step 2 go here
     return out;
   }
 
@@ -277,6 +339,17 @@
       errors.push(`your name must be ${NAME_RULE}`);
     } else {
       seen.set(owner.toLowerCase(), "your name");
+    }
+
+    const letterOwners = new Map([["D", "the dispatcher"]]);
+    for (const party of ["R", ...AGENT_ORDER]) {
+      if (party !== "R" && !agents[party]) continue;
+      const raw = String((data && data.letters && data.letters[party]) || "").trim().toUpperCase();
+      if (!raw) continue;
+      const who = party === "R" ? "your letter" : `${(agents[party] && agents[party].name) || AGENT_META[party].defaultName}'s letter`;
+      if (!LETTER_RE.test(raw)) errors.push(`${who} must be one letter from A to Z`);
+      else if (letterOwners.has(raw)) errors.push(`${who} is the same as ${letterOwners.get(raw)}'s`);
+      else letterOwners.set(raw, who.replace(/'s letter$/, "").replace("your letter", "yours"));
     }
 
     for (const letter of AGENT_ORDER) {
@@ -439,6 +512,11 @@
       ownerInput.value = state.config.owner || "";
       ownerInput.disabled = namesReadOnly;
     }
+    const ownerLetter = $("owner-letter-slot");
+    if (ownerLetter) {
+      ownerLetter.innerHTML = letterField("R", namesReadOnly);
+      ownerLetter.querySelectorAll(".ag-letter").forEach((el) => bindLetter(el));
+    }
     if (lockChip) {
       if (state.namesLocked) {
         lockChip.innerHTML = `<span class="lock-pill">🔒 Locked (bus has messages)</span>`;
@@ -451,7 +529,7 @@
     if (ownerHint) {
       ownerHint.innerHTML = state.namesLocked
         ? "Names can't change after the first message because earlier messages are filed under the existing names."
-        : "One word, 2–20 chars (letters, digits, <code>-</code> or <code>_</code>), starting with a letter. Unique across all crew members. Your messages are numbered with a letter from your name (Mia: M1, M2).";
+        : "One word, 2–20 chars (letters, digits, <code>-</code> or <code>_</code>), starting with a letter. Unique across all crew members.";
     }
     if (ownerErr && ownerCard) {
       const msg = errByField.owner || "";
@@ -468,7 +546,8 @@
       addBar.innerHTML = missing.map((l) => {
         const m = AGENT_META[l];
         const label = state.names[l] || m.defaultName;
-        return `<button type="button" class="btn btn-ghost btn-sm ag-add-btn" data-add="${l}"><span style="color:${m.color}">${m.icon}</span> + Add ${esc(label)} (${l})</button>`;
+        const tag = m.experimental ? " · experimental" : "";
+        return `<button type="button" class="btn btn-ghost btn-sm ag-add-btn" data-add="${l}"><span style="color:${m.color}">${m.icon}</span> + Add ${esc(label)} (${esc(letterOf(l))})${tag}</button>`;
       }).join("");
       addBar.querySelectorAll(".ag-add-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -484,7 +563,7 @@
         });
       });
     } else {
-      addBar.innerHTML = `<span class="token-pill ok">✓ All 3 agents in roster</span>`;
+      addBar.innerHTML = `<span class="token-pill ok">✓ All ${AGENT_ORDER.length} agents in roster</span>`;
     }
 
     const container = $("agents-editor-list");
@@ -510,7 +589,7 @@
               <div class="agent-id-group">
                 <span class="agent-badge-dot" style="color:${meta.color}">${meta.icon}</span>
                 <div>
-                  <div class="agent-title-text"><span id="agent-title-${letter}">${esc(dispName)}</span> <span style="color:var(--text-muted);font-family:var(--font-mono);font-size:12px">(${letter})</span></div>
+                  <div class="agent-title-text"><span id="agent-title-${letter}">${esc(dispName)}</span> <span style="color:var(--text-muted);font-family:var(--font-mono);font-size:12px">(${esc(letterOf(letter))})</span></div>
                   <div class="agent-role-sub">${esc(meta.role)}</div>
                 </div>
               </div>
@@ -530,6 +609,11 @@
                   <input type="text" id="name-${letter}" class="form-control mono-input ag-name" data-agent="${letter}" value="${esc(cfg.name || "")}" placeholder="${esc(meta.defaultName)}" ${nameDisabledAttr} />
                   ${state.namesLocked ? `<span class="field-hint">Locked (bus already has messages)</span>` : ""}
                   ${errByField[`agents.${letter}.name`] ? `<span class="field-error-text">${esc(errByField[`agents.${letter}.name`])}</span>` : ""}
+                </div>
+                <div class="field">
+                  <label class="form-label" for="letter-${letter}">Letter</label>
+                  ${letterField(letter, namesReadOnly)}
+                  <span class="field-hint">Numbers its messages (${esc(letterOf(letter))}1) and names it in bus commands. Any letter but D.</span>
                 </div>
                 <div class="field">
                   <label class="form-label" for="branch-${letter}">Git Branch (optional)</label>
@@ -614,6 +698,7 @@
         renderSummary();
       });
     });
+    container.querySelectorAll(".ag-letter").forEach((el) => bindLetter(el));
     container.querySelectorAll(".ag-remove").forEach((el) => {
       el.addEventListener("click", () => {
         const l = el.dataset.agent;
@@ -1536,14 +1621,14 @@
 
     const configured = configuredLetters();
     let enabled = 0;
-    $("sum-agents").innerHTML = AGENT_ORDER.map((letter) => {
+    $("sum-agents").innerHTML = AGENT_ORDER.filter((l) => !AGENT_META[l].experimental || state.config.agents[l]).map((letter) => {
       const meta = AGENT_META[letter];
       const cfg = state.config.agents[letter];
       const dispName = agentDisplayName(letter);
       if (!cfg) {
         return `
           <div class="sum-agent-row" style="opacity:0.55">
-            <span><strong style="color:${meta.color}">${meta.icon}</strong> ${esc(dispName)} <span style="color:var(--text-muted)">(${letter})</span></span>
+            <span><strong style="color:${meta.color}">${meta.icon}</strong> ${esc(dispName)} <span style="color:var(--text-muted)">(${esc(letterOf(letter))})</span></span>
             <span class="sum-agent-status off">Not added</span>
           </div>
         `;
@@ -1551,7 +1636,7 @@
       if (cfg.enabled) enabled += 1;
       return `
         <div class="sum-agent-row">
-          <span><strong style="color:${meta.color}">${meta.icon}</strong> ${esc(dispName)} <span style="color:var(--text-muted)">(${letter})</span></span>
+          <span><strong style="color:${meta.color}">${meta.icon}</strong> ${esc(dispName)} <span style="color:var(--text-muted)">(${esc(letterOf(letter))})</span></span>
           <span class="sum-agent-status ${cfg.enabled ? "on" : "off"}">${cfg.enabled ? esc(cfg.branch || "enabled") : "Disabled"}</span>
         </div>
       `;

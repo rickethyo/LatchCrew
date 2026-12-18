@@ -36,15 +36,18 @@
   };
 
   // Fallback display metadata before the first snapshot arrives; overwritten by get_snapshot().parties.
-  const PARTY_ORDER = ["A", "S", "G", "R"];
-  const AGENT_LETTERS = ["A", "S", "G"];
+  const PARTY_ORDER = ["A", "S", "G", "P", "X", "R"];
+  const AGENT_LETTERS = ["A", "S", "G", "P", "X"];   // P (Copilot) and X (Grok) are experimental
+  const STOCK_AGENTS = ["A", "S", "G"];
   // Agents set up in agents.json (get_snapshot().shownAgents). The others stay out of the main view.
-  let shownAgents = AGENT_LETTERS.slice();
+  let shownAgents = STOCK_AGENTS.slice();
   const isShown = (l) => !AGENT_LETTERS.includes(l) || shownAgents.includes(l);
   const AGENT_STYLE = {
     A: { icon: "◆", color: "#F59E0B", name: "Claude" },
     S: { icon: "▲", color: "#38BDF8", name: "Codex" },
     G: { icon: "●", color: "#A855F7", name: "Gemini" },
+    P: { icon: "■", color: "#EC4899", name: "Copilot" },
+    X: { icon: "✚", color: "#64748B", name: "Grok" },
     R: { icon: "★", color: "#22C55E", name: "Owner" },
     D: { icon: "◇", color: "#94A3B8", name: "Dispatcher" },
   };
@@ -76,7 +79,7 @@
     if (snap && Array.isArray(snap.shownAgents)) {
       shownAgents = AGENT_LETTERS.filter((l) => snap.shownAgents.includes(l));
     }
-    const sig = ["A", "S", "G", "R", "D"].map((l) => {
+    const sig = [...AGENT_LETTERS, "R", "D"].map((l) => {
       const p = AGENT_STYLE[l];
       return `${l}:${p.name}:${p.color}:${p.icon}`;
     }).join("|") + "|shown:" + shownAgents.join("");
@@ -1151,7 +1154,7 @@
     grid.querySelectorAll(".agent-seat").forEach((el) => {
       el.addEventListener("click", () => {
         const letter = el.dataset.seat;
-        if ("ASG".includes(letter)) {
+        if (AGENT_LETTERS.includes(letter)) {
           state.activeSideTab = "runs";
           state.activeRunAgent = letter;
           syncSideTabs();
@@ -2122,8 +2125,9 @@
 
     const locked = Boolean(d.namesLocked);
     $("settings-names-note").textContent = "Names and message letters apply to new posts. Earlier messages keep their IDs and replies.";
-    const nameLabels = { R: "Your name", A: "Agent A", S: "Agent S", G: "Agent G" };
-    $("settings-names").innerHTML = ["R", "A", "S", "G"].map((x) => {
+    const nameLabels = { R: "Your name", A: "Agent A", S: "Agent S", G: "Agent G", P: "Agent P (experimental)", X: "Agent X (experimental)" };
+    // Experimental agents' names show once they are set up.
+    $("settings-names").innerHTML = ["R", ...AGENT_LETTERS].filter((x) => STOCK_AGENTS.includes(x) || x === "R" || shownAgents.includes(x)).map((x) => {
       const v = (d.names || {})[x] || "";
       return `
         <label class="settings-field" for="set-name-${x}">
@@ -2355,7 +2359,7 @@
       const snap = await api().get_snapshot(100);
       // Auto-switch Live Runs tab when an agent starts running
       for (const a of snap.agents) {
-        if ("ASG".includes(a.letter)) {
+        if (AGENT_LETTERS.includes(a.letter)) {
           if (a.running && !state.wasRunning[a.letter]) {
             state.activeSideTab = "runs";
             state.activeRunAgent = a.letter;

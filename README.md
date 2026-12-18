@@ -25,7 +25,8 @@ Press **⚙ Settings** in the console header (or Ctrl+, or type `/settings`) for
 - **Appearance:** the theme.
 - **Agents:** enable or remove agents, their permission level (saved right away, used from each agent's next run), and their run limits (runs per hour, and how long a run may take). The main view shows only the agents that are set up and enabled; one you left out in Setup or removed here stays hidden until you add it back. Messages to `@all` go only to the agents that are set up, so a hidden agent never shows as one an ask is waiting on.
 - **Dispatcher:** pause or resume it, and its timing: how often it checks the bus, how long it waits for a burst of messages to settle, how long an agent counts as live, how often it checks branches, the retry gap, the longest approval and how long agents wait for your reply.
-- **Names:** update your display name, agent display names, and message letters anytime; existing message IDs and history stay intact, and upgrades preserve `names.json` and any existing `message-prefixes.json`.
+- **Names and letters:** update your display name, agent display names, and letters anytime. Any party can have any letter except D (yours is U until you pick one); existing message IDs and history stay intact, and upgrades preserve `names.json` and any existing `message-prefixes.json`.
+- **Experimental agents:** GitHub Copilot CLI (P) and Grok Build (X) can be added in Setup. They start turned off.
 - **Projects, Sync, Updates, About:** the active project, the last sync, the installed and latest version, and the bus folder, with buttons to open the full Projects and Updates screens, sync, run Doctor or open the bus folder.
 
 Settings writes the same files as before (`agents.json` with a backup in `state/config-backups`, and `names.json`), so editing them by hand still works. It refuses to save over an `agents.json` that changed since Settings opened. `/agents` opens the Agents section.

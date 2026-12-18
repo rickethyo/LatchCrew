@@ -47,7 +47,7 @@ class LiveLabelsTests(unittest.TestCase):
         self.assertTrue(self.bus.party_names.save(self.root, {}, {"A": "N"}))
 
     def test_doctor_distinguishes_custom_owner_prefix_from_wrong_sender(self):
-        (self.root / "names.json").write_text(json.dumps({"R": "Morgan"}))
+        (self.root / "names.json").write_text(json.dumps({"R": "Morgan", "prefixes": {"R": "M"}}))
         self.assertEqual(self.bus.post("R", "S", "fyi", "Start on the parser"), "M1")
         self.assertEqual(self.doctor.message_problems(), [])
         msg = self.root / "msgs" / "M1.md"

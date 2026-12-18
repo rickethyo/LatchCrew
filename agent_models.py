@@ -2,8 +2,10 @@
 import agent_permissions
 
 EFFORTS = {"claude": ["low", "medium", "high", "xhigh", "max"], "codex": ["low", "medium", "high", "xhigh"],
-           "agy": ["none", "low", "medium", "high", "xhigh", "max"]}
-MODELS = {"claude": ["opus", "sonnet", "haiku", "fable"], "codex": [], "agy": []}   # suggestions; any name may be typed
+           "agy": ["none", "low", "medium", "high", "xhigh", "max"],
+           "copilot": [],   # no effort switch; Copilot reads effortLevel from its own settings.json
+           "grok": ["none", "minimal", "low", "medium", "high", "xhigh", "max"]}
+MODELS = {"claude": ["opus", "sonnet", "haiku", "fable"], "codex": [], "agy": [], "copilot": [], "grok": []}   # suggestions; any name may be typed
 CODEX_EFFORT = "model_reasoning_effort="
 
 
@@ -14,7 +16,7 @@ def _split(cmd):
     while i < len(cmd):
         name, eq, value = cmd[i].partition("=")
         following = cmd[i + 1] if i + 1 < len(cmd) else ""
-        key = "model" if name == "--model" or name == "-m" and who == "codex" else \
+        key = "model" if name == "--model" or name == "-m" and who in ("codex", "grok") else \
               "effort" if name == "--effort" and who != "codex" else ""
         if key:
             if not eq: value, i = following, i + 1

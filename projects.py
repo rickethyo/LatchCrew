@@ -26,7 +26,7 @@ import party_names
 
 FILE = "projects.json"
 RECENT_LIMIT = 30
-PREFIX = {"claude": "claude", "codex": "codex", "agy": "gemini"}   # branch prefix per agent program
+PREFIX = {"claude": "claude", "codex": "codex", "agy": "gemini", "copilot": "copilot", "grok": "grok"}   # branch prefix per agent program
 
 
 # ---------- git ----------

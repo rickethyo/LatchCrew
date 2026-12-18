@@ -21,7 +21,10 @@ sys.path.append(ROOT)
 import party_names
 NAMES = party_names.load(ROOT)
 OWNER = NAMES["R"]
-TOOLS = {"A": "Claude Code", "S": "Codex", "G": "Antigravity", "R": "the human", "D": "the dispatcher"}
+TOOLS = {"A": "Claude Code", "S": "Codex", "G": "Antigravity", "P": "GitHub Copilot CLI", "X": "Grok Build",
+         "R": "the human", "D": "the dispatcher"}
+AGENTS = party_names.AGENTS   # every agent seat
+STOCK = "".join(x for x in AGENTS if x not in party_names.EXPERIMENTAL)   # agents that count before any setup
 LETTER = party_names.aliases(ROOT, NAMES)
 _loaded_names = dict(NAMES)
 KINDS = ("ask", "fyi", "handoff", "mini", "done", "approve")   # mini: a handoff-style report that answers a handoff; wakes nobody
@@ -93,8 +96,12 @@ def refresh_names():
 
 
 def L(x):
+    """A party from its letter (the one the owner gave it, else its key) or its name, old names included."""
     refresh_names()
     x = x.strip().lstrip("@")
+    if len(x) == 1 and x.isalpha():
+        by_letter = {p: k for k, p in party_names.prefixes(ROOT, D["msgs"]).items()}
+        if x.upper() in by_letter: return by_letter[x.upper()]
     if x.upper() in NAMES: return x.upper()
     if x.lower() in LETTER: return LETTER[x.lower()]
     sys.exit(f"unknown party {x!r}; use {', '.join(NAMES)}")
@@ -176,21 +183,24 @@ def worktrees():
         with open(CFG, encoding="utf-8-sig") as f: cfg = json.load(f)
         return {x: a["cwd"] for x, a in cfg.get("agents", {}).items() if isinstance(a, dict) and a.get("cwd")}
     except (OSError, ValueError, AttributeError): return {}
-_ACTIVE = (None, "ASG")
+_ACTIVE = (None, STOCK)
 def active_agents():
     """Letters of the agents set up and turned on in agents.json, so @all waits only on them.
     All agents when agents.json is missing, unreadable or lists none (nothing is set up to go by)."""
     global _ACTIVE
     try: st = os.stat(CFG); stamp = (st.st_mtime_ns, st.st_size)
-    except OSError: return "ASG"
+    except OSError: return STOCK
     if _ACTIVE[0] == stamp: return _ACTIVE[1]
     try:
         with open(CFG, encoding="utf-8-sig") as f: agents = json.load(f).get("agents", {})
-        found = "".join(x for x in "ASG" if isinstance(agents.get(x), dict) and agents[x].get("enabled", True) is not False)
-        active = found if agents else "ASG"
-    except (OSError, ValueError, AttributeError): active = "ASG"
+        found = "".join(x for x in AGENTS if isinstance(agents.get(x), dict) and agents[x].get("enabled", True) is not False)
+        active = found if agents else STOCK
+    except (OSError, ValueError, AttributeError): active = STOCK
     _ACTIVE = (stamp, active)
     return active
+def seats():
+    """Agents to list: the stock three, plus experimental ones that are set up and on."""
+    return "".join(x for x in AGENTS if x in STOCK or x in active_agents())
 def norm(p): return os.path.normcase(os.path.abspath(p)).rstrip("\\/")
 def folder_letter(path=None):
     p, best = norm(path or os.getcwd()), None
@@ -201,7 +211,7 @@ def folder_letter(path=None):
 def real_letter():
     """(letter, how) of whoever is running this command, or (None, None) outside every agent folder."""
     e = env("AGENT").strip().upper()
-    if e in ("A", "S", "G"): return e, "LATCHCREW_AGENT (headless run)"
+    if e and e in AGENTS: return e, "LATCHCREW_AGENT (headless run)"
     x = folder_letter()
     return (x, f"folder {os.getcwd()}") if x else (None, None)
 def where_from(real, how):
@@ -211,18 +221,18 @@ def identify(x, as_=None):
     """Check that the caller may use letter x. Agents may only use their own letter; R and D only from outside them."""
     global REMOTE
     real, how = real_letter()
-    if x not in "ASG":
-        if real: sys.exit(f"you are {NAMES[real]} ({real}), running in {where_from(real, how)}; "
+    if x not in AGENTS:
+        if real: sys.exit(f"you are {NAMES[real]} ({id_prefix(real)}), running in {where_from(real, how)}; "
                           f"agents can't post as {NAMES[x]}")
         return x
-    if as_ is not None and L(as_) != x: sys.exit(f"--as {L(as_)} doesn't match letter {x}")
+    if as_ is not None and L(as_) != x: sys.exit(f"--as {id_prefix(L(as_))} doesn't match letter {id_prefix(x)}")
     if real and real != x:
-        sys.exit(f"you are running in {where_from(real, how)}, which belongs to {NAMES[real]} ({real}). "
-                 f"Use {real}, not {x}. Check with: bus.py whoami")
+        sys.exit(f"you are running in {where_from(real, how)}, which belongs to {NAMES[real]} ({id_prefix(real)}). "
+                 f"Use {id_prefix(real)}, not {id_prefix(x)}. Check with: bus.py whoami")
     if not real:
         if as_ is None:
             sys.exit(f"{os.getcwd()} belongs to no agent. Run from your own folder, or, if you really are {NAMES[x]} "
-                     f"working from elsewhere (e.g. the Claude project chat), add --as {x}. Check with: bus.py whoami")
+                     f"working from elsewhere (e.g. the Claude project chat), add --as {id_prefix(x)}. Check with: bus.py whoami")
         REMOTE = True
     guard_session(x)
     return x
@@ -271,7 +281,7 @@ def reserve_session(letter, run_id=None, kind=None, pid=None):
 
 
 def guard_session(letter):
-    if letter in "ASG" and active_session(letter): reserve_session(letter)
+    if letter in AGENTS and active_session(letter): reserve_session(letter)
 
 
 def release_session(letter, run_id=None, pid=None):
@@ -470,7 +480,7 @@ def needs(m, msgs):
             [(f"Remind {NAMES[x]}", f"@{NAMES[x].lower()} please answer {m.id}") for x in w] + [("Close", f"/close {m.id}")])
 
 def for_me(m, letter):
-    to_all = "all" in [t.lower() for t in m.to] and (letter not in "ASG" or letter in active_agents())
+    to_all = "all" in [t.lower() for t in m.to] and (letter not in AGENTS or letter in active_agents())
     return m.frm != NAMES[letter] and (NAMES[letter] in m.to or to_all)
 
 # ---------- approvals ----------
@@ -484,7 +494,7 @@ def approval_problem(i, action, msgs, letter=None, target=None):
     if i in revoked_ids(msgs): return f"{i} was revoked by {OWNER}"
     if m.frm != OWNER and action != "install":
         return f"{i} was given in chat, which covers device installs only; {action} needs {OWNER}'s /approve on the bus"
-    if letter and letter in "ASG":
+    if letter and letter in AGENTS:
         named = NAMES[letter] in m.to if m.frm == OWNER else m.fields.get("relayed-by") == NAMES[letter]
         if not named:
             return (f"{i} is addressed to {', '.join(m.to)}, not {NAMES[letter]}; "
@@ -727,7 +737,7 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
     """Write one message; returns its id (None when STOP only marked the agent finished).
     Callers that are agents should then look at blocking_unread(); post itself never refuses for unread messages."""
     if kind not in KINDS: sys.exit(f"kind must be one of {KINDS}")
-    agent = letter in "ASG"
+    agent = letter in AGENTS
     if kind == "approve" and letter != "R" and not (chat and agent):
         sys.exit(f"only {OWNER} can post approve (an approval from chat: approve-from-chat)")
     line, body = split_line(line, body)
@@ -754,7 +764,7 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
     if kind == "mini": mini_problem(letter, re_, msgs)
     if kind == "approve" and letter == "R":
         targets = [t.strip() for t in to.split(",") if t.strip()]
-        if len(targets) != 1 or targets[0].lower() == "all" or L(targets[0]) not in "ASG":
+        if len(targets) != 1 or targets[0].lower() == "all" or L(targets[0]) not in AGENTS:
             sys.exit(f"an approval names exactly one agent: /approve @{NAMES['S'].lower()} install build 12 on my phone")
     if attach is None: attach, _pending.paths = getattr(_pending, "paths", []), []
     staged = stage_attachments(attach) if attach else None
@@ -815,7 +825,7 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
 
 def report_unread(letter):
     """After an agent posts: show what it hasn't read, mark it read, and exit with EXIT_UNREAD."""
-    if letter not in "ASG": return
+    if letter not in AGENTS: return
     new = blocking_unread(letter, load())
     if not new: return
     print(f"\nPosted, but you had {len(new)} unread message(s); here they are (now marked read):\n")
@@ -884,12 +894,12 @@ def c_whoami(a):
         identify(L(a.as_), a.as_); real, how = L(a.as_), "--as (outside every agent folder)"
     if not real:
         print(f"unknown: {os.getcwd()} belongs to no agent. Agents: " +
-              ", ".join(f"{NAMES[x]} ({x}, {TOOLS[x]}) in {c}" for x, c in worktrees().items()) +
+              ", ".join(f"{NAMES[x]} ({id_prefix(x)}, {TOOLS[x]}) in {c}" for x, c in worktrees().items() if x in NAMES) +
               ". From elsewhere pass --as <letter> (tagged session: remote).")
         sys.exit(1)
     cwd = worktrees().get(real, "?")
     ok, br = git_out(cwd, "branch", "--show-current")
-    print(f"You are {NAMES[real]} ({real}), {TOOLS[real]}. Folder: {cwd}. Branch: {br if ok else '?'}. "
+    print(f"You are {NAMES[real]} (letter {id_prefix(real)}), {TOOLS[real]}. Folder: {cwd}. Branch: {br if ok else '?'}. "
           f"Session: {session()}. (From {how}.)")
     p = active_project()
     if p: print(f"Project: {p.get('name', p['id'])} ({p.get('remote') or p.get('path', '')}), id {p['id']}. "
@@ -907,7 +917,7 @@ def c_join(a):
     x = identify(L(a.who), a.as_); reserve_session(x); touch(x)
     print(card())
     c_who(a)
-    print(f"\nYou are {NAMES[x]} ({x}, {TOOLS[x]}), session {session()}. Unread for you: {len(unread(x))}. Next: bus.py inbox {x}")
+    print(f"\nYou are {NAMES[x]} ({id_prefix(x)}, {TOOLS[x]}), session {session()}. Unread for you: {len(unread(x))}. Next: bus.py inbox {id_prefix(x)}")
 
 def c_inbox(a):
     x = identify(L(a.who), a.as_); touch(x); msgs = load(); new = unread(x, msgs)
@@ -944,7 +954,7 @@ def c_check(a):
 def fill(text):
     """Replace the {{...}} placeholders in the shipped rulebook with this bus's folder, names and agent folders."""
     folders = worktrees()
-    rows = [f"| {x} | {NAMES[x]} ({TOOLS[x]}) | `{folders.get(x, 'not configured')}` |" for x in "ASG"]
+    rows = [f"| {id_prefix(x)} | {NAMES[x]} ({TOOLS[x]}) | `{folders.get(x, 'not configured')}` |" for x in seats()]
     for tag, value in (("{{BUS}}", ROOT), ("{{OWNER}}", OWNER), ("{{OWNER_ID}}", id_prefix("R")), ("{{AGENTS}}", "\n".join(rows))):
         text = text.replace(tag, value)
     return text
@@ -971,7 +981,7 @@ def c_show(a):
 
 def c_chat_approval(a):
     x = identify(L(a.who), a.as_)
-    if x not in "ASG": sys.exit("only an agent relays an approval from chat")
+    if x not in AGENTS: sys.exit("only an agent relays an approval from chat")
     flat = lambda t: " ".join((t or "").split())
     if not flat(a.scope) or not flat(a.quote): sys.exit("--scope and --quote can't be empty")
     scope = flat(a.scope)
@@ -983,7 +993,7 @@ def c_chat_approval(a):
 def c_install_check(a):
     """The gate an agent runs right before adb install / flashing. Changes nothing."""
     x = me(a)
-    if x not in "ASG": sys.exit("install-check is for agents")
+    if x not in AGENTS: sys.exit("install-check is for agents")
     msgs = load(); bad = []
     p = approval_problem(a.approved_by, "install", msgs, x, a.target)
     if p: bad.append(p)
@@ -1003,10 +1013,10 @@ def c_doctor(a=None):
 
 def c_bye(a):
     x = identify(L(a.who), a.as_)
-    if x in "ASG": idle_check(x)
+    if x in AGENTS: idle_check(x)
     touch(x)
     wr(os.path.join(D["state"], f"{x}.offline"), now() + "\n")
-    if x in "ASG": finish(x, "bye")
+    if x in AGENTS: finish(x, "bye")
     release_session(x)
     print(f"{NAMES[x]} signed off")
 
@@ -1114,7 +1124,7 @@ def c_post(a):
     x = identify(L(a.sender), a.as_)
     items = [(k, p) for k, v in (a.items or []) for p in pieces(v)]
     if not items: sys.exit("give at least one of --ask, --fyi, --done, --handoff, --mini, --approve")
-    if x in "ASG" and any(k == "approve" for k, _ in items): sys.exit(f"only {OWNER} can post approve (an approval from chat: approve-from-chat)")
+    if x in AGENTS and any(k == "approve" for k, _ in items): sys.exit(f"only {OWNER} can post approve (an approval from chat: approve-from-chat)")
     body, ids, project = body_of(a), [], resolve_project(a.project)
     for n, (kind, text) in enumerate(items):
         mid = post(x, a.to, kind, text, a.topic, a.re, a.closes if n == 0 else None, body if n == 0 else "",
@@ -1148,8 +1158,8 @@ def c_pr(a):
 
 def c_status(a):
     x = identify(L(a.who), a.as_); touch(x)
-    if x in "ASG": working(x)
-    set_status(x, a.text, session() if x in "ASG" else None)
+    if x in AGENTS: working(x)
+    set_status(x, a.text, session() if x in AGENTS else None)
     print("status set")
 
 def make_checklist(by, slug, who, title):
@@ -1229,7 +1239,7 @@ def last_session(x, msgs=None):
 
 def c_who(a=None):
     t = datetime.now(timezone.utc)
-    for x in "ASGR":
+    for x in seats() + "R":
         seen = rd(os.path.join(D["state"], f"{x}.seen")).strip()
         st = rd(os.path.join(D["state"], f"{x}.status")).strip()
         age = f"{int((t - parse_t(seen)).total_seconds() // 60)}m ago" if seen else "never"
@@ -1378,7 +1388,7 @@ def local_close_clear(vals, step):
 def local_solo(vals, step):
     """Task 11: the lead keeps running; the others are paused in the dispatcher until /resume."""
     lead = L(vals["lead"])
-    for x in "ASG":
+    for x in seats():
         if x != lead:
             wr(os.path.join(D["state"], f"{x}.pause"), json.dumps({"kind": "solo", "until": None, "reason": f"solo mode: {NAMES[lead]} leads"}) + "\n")
             set_status(x, f"paused: solo mode ({NAMES[lead]} leads); /resume {NAMES[x].lower()}")
@@ -1478,7 +1488,7 @@ def c_console(a):
                     if m.id not in seen:
                         seen.add(m.id); mark_read("R", [m.id], how="console", visible=sys.stdout.isatty())
                         if vis(m): show(m, st.full)
-                for x in "ASG":
+                for x in seats():
                     s = rd(os.path.join(D["state"], f"{x}.status")).strip()
                     if s and s != last_status.get(x):
                         if x in last_status: print(f"{DIM}  ~ {NAMES[x]}: {s.split('|',1)[-1].strip()}{X}")
@@ -1553,7 +1563,7 @@ def console_cmd(line, st):
         post("R", "all", "fyi", f"Revoked approval {i}", re_=i, extra={"revokes": i})
     elif cmd == "/resume":
         if not rest: sys.exit(f"usage: /resume {NAMES['S'].lower()}  (or /resume all)")
-        for x in ("ASG" if rest.lower() == "all" else L(rest)):
+        for x in (AGENTS if rest.lower() == "all" else L(rest)):
             print(f"{NAMES[x]} resumed" if resume(x) else f"{NAMES[x]} was not paused")
     elif cmd == "/doctor":
         try: c_doctor()

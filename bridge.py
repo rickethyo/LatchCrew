@@ -24,18 +24,22 @@ from core import updater as release_updater
 import agent_permissions
 import agent_setup
 import console_settings
+import party_names
 import projects
 import whats_new
 from lifecycle import DispatcherController
 
-AGENTS = "ASG"
-ALL_PARTIES = "ASGR"
+AGENTS = party_names.AGENTS   # every agent seat; experimental ones show only once set up
+STOCK = "".join(x for x in AGENTS if x not in party_names.EXPERIMENTAL)
+ALL_PARTIES = AGENTS + "R"
 
 # Look per letter; display names come from the bus (names.json).
 LOOKS = {
     "A": {"color": "#F59E0B", "icon": "◆", "role": "Claude Code"},
     "S": {"color": "#38BDF8", "icon": "▲", "role": "Codex"},
     "G": {"color": "#A855F7", "icon": "●", "role": "Antigravity"},
+    "P": {"color": "#EC4899", "icon": "■", "role": "GitHub Copilot CLI (experimental)"},
+    "X": {"color": "#64748B", "icon": "✚", "role": "Grok Build (experimental)"},
     "R": {"color": "#22C55E", "icon": "★", "role": "Owner"},
     "D": {"color": "#94A3B8", "icon": "◇", "role": "System"},
 }
@@ -257,13 +261,13 @@ class BusBridge:
         try:
             configured = agent_setup.read_config(self._bus_dir)["config"].get("agents", {})
         except (OSError, ValueError, AttributeError, TypeError):
-            return AGENTS
+            return STOCK
         if not configured:
-            return AGENTS
+            return STOCK
         return "".join(x for x in AGENTS if running.get(x) or (
             isinstance(configured.get(x), dict) and configured[x].get("enabled", True) is not False))
 
-    def _serialize_agents(self, msgs, now: datetime, running: dict[str, bool], shown: str = AGENTS) -> list[dict]:
+    def _serialize_agents(self, msgs, now: datetime, running: dict[str, bool], shown: str = STOCK) -> list[dict]:
         out = []
         for x in ALL_PARTIES:
             if x != "R" and x not in shown:
