@@ -4352,9 +4352,9 @@
     const sync = d.sync || {};
     const lastSync = sync.lastRun ? formatEtDateTime(sync.lastRun) : "never from this console";
     $("settings-sync").innerHTML = `
-      <div class="settings-kv"><span>Sync script</span><span>${sync.script ? "sync.cmd in the bus folder" : "not installed (add sync.cmd to the bus folder)"}</span></div>
+      <div class="settings-kv"><span>Repos synced</span><span>${sync.script ? (sync.config ? "agent checkouts, project folders and the folders in sync.json" : "agent checkouts and project folders (add folders in sync.json)") : "sync.py missing: reinstall LatchCrew"}</span></div>
       <div class="settings-kv"><span>Last sync</span><span>${esc(lastSync)}</span></div>
-      <p class="settings-help">Sync fetches and fast-forwards every repo, then realigns agent branches. Same as /sync; at most once a minute.</p>`;
+      <p class="settings-help">Sync fetches every repo and fast-forwards clean checkouts that haven't diverged. It never merges, resets or touches uncommitted work, and posts a summary when done. Same as /sync; at most once a minute.</p>`;
     $("btn-settings-sync").disabled = ro || !sync.script;
 
     renderSettingsLive();

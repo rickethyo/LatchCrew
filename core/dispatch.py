@@ -2,7 +2,7 @@
 """LatchCrew dispatcher: starts an agent CLI headless ONLY when work arrives for it and it isn't running.
 An agent that hits its usage limit or is signed out is paused; one whose checkout is unsound isn't started.
 Plain Python, no model calls, so watching costs zero tokens. Config: agents.json next to this file."""
-import json, os, re, shutil, subprocess, sys, time, uuid
+import contextlib, json, os, re, shutil, subprocess, sys, time, uuid
 from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bus, align, doctor, limits
@@ -17,8 +17,7 @@ def log(msg):
 
 def pending_for(letter, msgs):
     """Open asks this agent hasn't closed or replied to (read or not), plus unread handoffs/approvals."""
-    me = bus.NAMES[letter]
-    replied = {i for m in msgs if m.frm == me for i in m.re + m.closes + bus.ids_in(m.fields.get("approved-by"))}
+    replied = {i for m in msgs if bus.sent_by(m, letter) for i in m.re + m.closes + bus.ids_in(m.fields.get("approved-by"))}
     asks = [m for m in bus.open_asks(msgs) if letter in m.waiting and m.id not in replied]
     revoked = bus.revoked_ids(msgs)
     taken = bus.taken_ids(letter)
@@ -55,11 +54,25 @@ def prompt_for(letter, ids, cfg, also=()):
     if p:
         text += (f" Project: {p.get('name', p['id'])} ({p.get('remote') or p.get('path', '')}). "
                  f"Use only these branches: {', '.join(p.get('allowed_branches') or []) or 'the one checked out'}.")
+    text += branch_note(cfg, p)
     roots = list(dict.fromkeys([*([cwd] if cwd else []), *cfg.get("edit_roots", [])]))
     scope = "; ".join(roots)
     return text + (f" Your working checkout is {cwd}." if cwd else "") + (
         f" Authorized code-edit roots for this run: {scope}. Work only within these roots and follow each folder's repository and ownership rules."
         if roots else " No code-edit root is configured; source review only.")
+
+def branch_note(cfg, project):
+    """The three branch settings, named apart so they aren't confused: where the agent commits, where its pull
+    requests go, and (above) which branches it may touch at all."""
+    out, mine = "", cfg.get("branch")
+    base = (project or {}).get("base_branch")
+    if project and not base:   # applied before the PR base was copied into agents.json: read the project list
+        base = next((q.get("baseBranch") for q in bus.known_projects() if q.get("id") == project.get("id")), None)
+    if mine: out += f" Commit on your checkout branch {mine}."
+    if base:
+        head = f" --head {mine}" if mine else ""
+        out += f" Open pull requests against {base} (`gh pr create --base {base}{head}`), never into another branch."
+    return out
 
 def wake_reason(letter, minutes, ended=None):
     """Why the agent counts as not live: logged with every start, so a wrong wake can be explained."""
@@ -72,6 +85,34 @@ def wake_reason(letter, minutes, ended=None):
 
 class Switched(Exception):
     """agents.json changed between planning a run and reserving it; the next poll plans again."""
+
+def registry_path():
+    """PATH folders Windows has saved for the machine and the user, with %VARS% expanded. Empty elsewhere."""
+    if os.name != "nt": return []
+    import winreg
+    out = []
+    for hive, key in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                      (winreg.HKEY_CURRENT_USER, "Environment")):
+        try:
+            with winreg.OpenKey(hive, key) as k: value, _ = winreg.QueryValueEx(k, "Path")
+        except OSError: continue
+        out += [os.path.expandvars(p.strip()) for p in str(value).split(os.pathsep) if p.strip()]
+    return out
+
+def refresh_path():
+    """Add PATH folders saved since the dispatcher started, so a tool installed while it runs (gh, a CLI) is found
+    by the next agent run without restarting LatchCrew. Folders already on PATH keep their order."""
+    current = os.environ.get("PATH", "").split(os.pathsep)
+    have = {os.path.normcase(p.rstrip("\\/")) for p in current if p}
+    new = [p for p in registry_path() if os.path.normcase(p.rstrip("\\/")) not in have]
+    if os.name == "nt" and not shutil.which("gh"):
+        gh = os.path.join(os.environ.get("ProgramFiles", ""), "GitHub CLI")
+        if os.path.isfile(os.path.join(gh, "gh.exe")): new.append(gh)
+    new = list(dict.fromkeys(new))
+    if new:
+        os.environ["PATH"] = os.pathsep.join([*[p for p in current if p], *new])
+        log("PATH refreshed; added " + "; ".join(new))
+    return new
 
 def run_env(letter, run_id, project="", ids=()):
     """Environment for a headless run. The AGENTBUS_* copies keep pre-rename agent scripts working."""
@@ -100,6 +141,7 @@ def launch(letter, ids, acfg, also=(), why="", project=""):
     else:
         prompt += " For GitHub operations, use the signed-in GitHub CLI (gh). Report access failures before switching tools."
     cmd = [c.replace("{prompt}", prompt) for c in acfg["cmd"]]
+    refresh_path()
     exe = shutil.which(cmd[0]) or cmd[0]
     path = bus.log_file(f"{letter}.run.log")
     start = os.path.getsize(path) if os.path.exists(path) else 0
@@ -277,13 +319,47 @@ def alive(pid):
     k.GetExitCodeProcess(h, ctypes.byref(code)); k.CloseHandle(h)
     return code.value == 259   # STILL_ACTIVE
 
+def started(pid):
+    """When the process with this id started (an opaque number), or None if that can't be read. A lock records it
+    with the id, because Windows reuses process ids: after a crash or reboot an unrelated program can hold the id."""
+    if os.name != "nt":
+        try:
+            with open(f"/proc/{pid}/stat", encoding="utf-8") as f: return int(f.read().rsplit(")", 1)[1].split()[19])
+        except (OSError, ValueError, IndexError): return None
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.windll.kernel32
+    h = k.OpenProcess(0x1000, False, pid)
+    if not h: return None
+    try:
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not k.GetProcessTimes(h, *(ctypes.byref(t) for t in times)): return None
+        return (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+    finally: k.CloseHandle(h)
+
+def lock_pid(path=None):
+    """The running dispatcher's process id from dispatch.lock, or None when no live dispatcher holds it. A lock
+    written before start times were recorded (just the id) is judged by the id alone."""
+    parts = bus.rd(path or LOCK).split()
+    if not parts or not parts[0].isdigit(): return None
+    pid = int(parts[0])
+    if not alive(pid): return None
+    if len(parts) > 1 and parts[1].isdigit():
+        now = started(pid)
+        if now is not None and now != int(parts[1]): return None   # the id was reused by another program
+    return pid
+
+def own_lock():
+    """True when this process wrote dispatch.lock."""
+    return bus.rd(LOCK).split()[:1] == [str(os.getpid())]
+
 def take_lock():
+    me = os.getpid()
     for _ in range(2):
-        try: bus.wr(LOCK, str(os.getpid()), exclusive=True); return
+        try: bus.wr(LOCK, f"{me} {started(me) or ''}".strip(), exclusive=True); return
         except FileExistsError:
-            pid = bus.rd(LOCK).strip()
-            if pid.isdigit() and alive(int(pid)): sys.exit("dispatcher already running")
-            os.remove(LOCK)   # left over from a run that was closed
+            if lock_pid(): sys.exit("dispatcher already running")
+            with contextlib.suppress(FileNotFoundError): os.remove(LOCK)   # left over from a run that was closed
     sys.exit("could not take dispatch.lock")
 
 RUNNING = {}
@@ -362,9 +438,10 @@ def main():
                     starts[f"{letter}-warned"] = recent[-1]
                 continue
             if time.time() < next_check.get(letter, 0): continue
+            refresh_path()   # a CLI installed since the last check counts now
             if blocked(letter, doctor.launch_problems(acfg)): next_check[letter] = time.time() + 60; continue
             align.safe(letters=[letter], notify=False, cfg=cfg)   # start from current master
-            also = [m.id for m in bus.unread(letter, msgs) if m.frm == bus.OWNER and m.id not in ids]   # always read the owner's
+            also = [m.id for m in bus.unread(letter, msgs) if bus.sent_by(m, "R") and m.id not in ids]   # always read the owner's
             why = wake_reason(letter, live_min, ended.get(letter))
             planned = (cfg.get("project") or {}).get("id", "") if isinstance(cfg.get("project"), dict) else ""
             try: p, out, start = launch(letter, ids, acfg, also, why, planned)
@@ -387,4 +464,4 @@ if __name__ == "__main__":
     finally:
         for p, *_ in RUNNING.values():
             if p.poll() is None: kill_tree(p)
-        if bus.rd(LOCK).strip() == str(os.getpid()): os.remove(LOCK)
+        if own_lock(): os.remove(LOCK)

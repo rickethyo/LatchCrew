@@ -184,11 +184,11 @@ def relocate(bus_dir, pid, path):
 
 
 def update(bus_dir, pid, changes):
-    """Change a project's settings: pinned, layout, branches, allowedBranches, folders."""
+    """Change a project's settings: pinned, layout, branches, allowedBranches, baseBranch (the PR base), folders."""
     data = load(bus_dir)
     project = _find(data, pid)
     if project is None: raise ValueError("No such project.")
-    for key in ("pinned", "layout", "branches", "allowedBranches", "folders", "editRoots"):
+    for key in ("pinned", "layout", "branches", "allowedBranches", "baseBranch", "folders", "editRoots"):
         if key in changes: project[key] = changes[key]
     problems = settings_problems(project)
     if problems: raise ValueError("; ".join(problems))
@@ -203,6 +203,9 @@ def settings_problems(project):
     out = []
     if project.get("layout") not in ("worktrees", "shared"): out.append("layout must be worktrees or shared")
     allowed = project.get("allowedBranches") or []
+    base = project.get("baseBranch")
+    if base not in (None, "") and not (isinstance(base, str) and _BRANCH.match(base)):
+        out.append("the pull request base must be a valid Git branch name")
     if not isinstance(allowed, list) or not all(isinstance(b, str) and _BRANCH.match(b) for b in allowed):
         out.append("allowed branches must be valid Git branch names")
     for letter, branch in (project.get("branches") or {}).items():
@@ -340,7 +343,8 @@ def _write(bus_dir, project, placed, busy):
             if roots[letter]: agents[letter]["edit_roots"] = roots[letter]
             else: agents[letter].pop("edit_roots", None)
     config["project"] = {"id": project["id"], "name": project["name"], "path": project["path"],
-                         "remote": project.get("remote", ""), "allowed_branches": project.get("allowedBranches", [])}
+                         "remote": project.get("remote", ""), "allowed_branches": project.get("allowedBranches", []),
+                         "base_branch": project.get("baseBranch", "")}
     result = agent_setup.save_config(bus_dir, config, True, state["sha256"])
     if not result["ok"]:
         return {"ok": False, "message": "agents.json was not saved.", "problems": result["problems"], "placed": placed}

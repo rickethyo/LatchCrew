@@ -71,7 +71,7 @@ def read(bus_dir):
         "namesLocked": False,
         "prefixes": party_names.prefixes(root),
         "nameRule": party_names.RULE,
-        "sync": {"script": (root / "sync.cmd").is_file()},
+        "sync": {"script": (root / "sync.py").is_file(), "builtin": True, "config": (root / "sync.json").is_file()},
     }
 
 

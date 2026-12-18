@@ -83,3 +83,14 @@ GitHub Releases in this repository will host Windows installers and their checks
 
 All rights reserved. You may install and use the official releases, unmodified, free of charge; see [LICENSE](LICENSE).
 Bundled components keep their own licenses: [third-party notices](THIRD-PARTY-NOTICES.md). See [security](SECURITY.md) before granting agents full access.
+
+
+## Sync All Repos (built in)
+
+`/sync` in the console (or **Sync now** in Settings) fetches every checkout LatchCrew knows about, meaning each agent's working folder, each project folder, and any folders listed in an optional `sync.json` next to `bus.py`, and fast-forwards the ones that are clean, have an upstream and haven't diverged. It never switches branches, merges, rebases, resets, stashes or forces. A summary is posted to the bus and the full result goes to `Logs/sync.log`. It runs at most once a minute.
+
+```json
+{"roots": ["C:\\Projects"], "depth": 4, "protectedPaths": ["data/local-only"]}
+```
+
+`roots` are extra folders to search, `depth` how far below them, and `protectedPaths` files an update must never delete (such an update is skipped for a person to do). Everything in `sync.json` is optional.

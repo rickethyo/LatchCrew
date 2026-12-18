@@ -346,8 +346,7 @@ class BusUI(App):
         return state
 
     def dispatcher_on(self):
-        pid = bus.rd(os.path.join(bus.D["state"], "dispatch.lock")).strip()
-        return pid.isdigit() and dispatch.alive(int(pid))   # the lock file stays behind if its window is closed
+        return bool(dispatch.lock_pid())   # the lock file stays behind if its window is closed
 
     # ---- side panels ----
     def refresh_side(self):
