@@ -6,6 +6,11 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.2.0", (
+        "LatchCrew checks for an update about once an hour while it's open and lets you know when one is ready.",
+        'Your theme and look settings are kept across updates and reinstalls.',
+        'Review status follows actual review replies, Reply actions open the right Work thread, and claims link only to work in the same repository.',
+    )),
     ("10.1.2", (
         'Agents that keep working through an update stay marked as running after the dispatcher restarts.',
     )),
