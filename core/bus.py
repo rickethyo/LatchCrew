@@ -1633,7 +1633,8 @@ C = {NAMES["A"]: "\033[38;5;208m", NAMES["S"]: "\033[36m", NAMES["G"]: "\033[34m
 DIM, B, X, Y = "\033[2m", "\033[1m", "\033[0m", "\033[33m"
 HELP = """Type to post as __R__. Chain commands: a ; b runs both, a && b stops at the first failure.
   text                       FYI to all          @__s__ text     ASK __S__
-  !fyi @__s__ text           FYI to __S__         /ask-all text  ASK everyone for their answer
+  !fyi @__s__ text           FYI to __S__         @all text       ASK everyone for their answer (same as /ask-all)
+  @__s__ @__a__ text           ASK both (also @__s__,__a__ or @__a__:__s__; any number of agents, each answers)
   /approve @__s__ install X  approval for ONE agent, action + target, expires, single-use
   /reply A1 answer           reply to and close only the chosen ask
   Check/read at work boundaries; post progress on decisions, blockers and handoffs.
@@ -1650,7 +1651,7 @@ HELP = """Type to post as __R__. Chain commands: a ; b runs both, a && b stops a
   /sync                      fetch and fast-forward all repos (own window; once a minute at most)
   /scope [A12 S7] [in X]     give messages to the active project, or to project X (also fixes a wrong tag)
   /full (show bodies)  /show A3  /help  /quit"""
-for _tag, _name in (("__R__", OWNER), ("__S__", NAMES["S"]), ("__s__", NAMES["S"].lower())):
+for _tag, _name in (("__R__", OWNER), ("__S__", NAMES["S"]), ("__s__", NAMES["S"].lower()), ("__a__", NAMES["A"].lower())):
     HELP = HELP.replace(_tag, _name)
 
 def show(m, full):
@@ -1748,6 +1749,34 @@ def reply_to(ask_id, text, kind="fyi"):
     ask = next((m for m in open_asks(msgs) if m.id == ask_id and "R" in m.waiting), None)
     if ask is None: sys.exit(f"{ask_id} is not an open ask to {OWNER}")
     return post("R", ask.frm, kind, text, re_=ask_id, closes=ask_id)
+
+
+def _is_party(name):
+    if name.lower() == "all": return True
+    try: L(name); return True
+    except SystemExit: return False
+
+_FIRST_MENTION = re.compile(r"@([\w-]+)")
+_MORE_MENTION = re.compile(r"(\s+@|\s*,\s*@|[,:+]@?)([\w-]+)")   # a bare name joins only right after , : or +
+
+def parse_mentions(line):
+    """Leading @mentions of one or more agents, and the text after them. Any number of agents can be chained:
+    '@sam @ben text', '@sam,ben text', '@sam, @ben text', '@ben:sam text', '@ben+sam text'. A name with its own @
+    always counts. A bare name counts only right after , : or + (no space) and only if it is a known party, so
+    '@ben: sam is out' and '@ben, sam is out' ask Ben alone. @all anywhere means everyone.
+    Returns (names without duplicates, text)."""
+    m = _FIRST_MENTION.match(line)
+    if not m: return [], line
+    names, rest = [m.group(1)], line[m.end():]
+    while (m := _MORE_MENTION.match(rest)) and ("@" in m.group(1) or _is_party(m.group(2))):
+        names.append(m.group(2)); rest = rest[m.end():]
+    rest = re.sub(r"^\s*[,:]?\s*", "", rest)
+    if any(n.lower() == "all" for n in names): return ["all"], rest
+    seen, out = set(), []
+    for n in names:
+        key = L(n) if _is_party(n) else n.lower()
+        if key not in seen: seen.add(key); out.append(n)
+    return out, rest
 
 
 def console_cmd(line, st):
@@ -1852,8 +1881,8 @@ def console_cmd(line, st):
         elif line.startswith("?"): kind, line = "ask", line[1:].strip()
         to = "all"
         if line.startswith("@"):
-            to, _, line = line[1:].partition(" ")
-            line = line.strip()
+            names, line = parse_mentions(line)
+            to = ",".join(names)
             if line.startswith("/approve"):     # "@name /approve ..." is an approval to that agent
                 return console_cmd(f"/approve @{to} {line[len('/approve'):].strip()}", st)
             if not fyi: kind = "ask"
@@ -1861,7 +1890,9 @@ def console_cmd(line, st):
             sys.exit(f"unknown command {line.split()[0]}; /help lists them")
         if line.strip():
             ans = answering(to)
-            post("R", to, kind, line, re_=ans, closes=ans)
+            # The owner naming several agents (or @all) is an intentional group question: each one answers.
+            group = kind == "ask" and (len(to.split(",")) > 1 or to.lower() == "all")
+            post("R", to, kind, line, re_=ans, closes=ans, extra={"purpose": "shared"} if group else None)
             if ans: print(f"(answers and closes {ans})")
 
 def main():

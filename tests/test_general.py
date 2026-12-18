@@ -175,6 +175,54 @@ class StartServicesTests(unittest.TestCase):
 CORE = Path(__file__).resolve().parents[1] / "core"
 
 
+class MentionChainTests(unittest.TestCase):
+    def setUp(self):
+        import shutil
+        self._tmp = tempfile.TemporaryDirectory(); folder = self._tmp.name
+        for name in ("bus.py", "party_names.py", "receipt_store.py"):
+            shutil.copy2(CORE / name, Path(folder) / name)
+        sys.modules.pop("bus", None); sys.path.insert(0, folder)
+        import bus
+        self.bus, self.folder = bus, folder
+        self.a, self.s, self.g = (bus.NAMES[x].lower() for x in "ASG")
+
+    def tearDown(self):
+        sys.path.remove(self.folder); sys.modules.pop("bus", None); self._tmp.cleanup()
+
+    def test_any_number_of_agents_can_be_chained(self):
+        a, s, g, pm = self.a, self.s, self.g, self.bus.parse_mentions
+        for line in (f"@{s} @{a} hi", f"@{s},{a} hi", f"@{s}, @{a} hi", f"@{s}:{a} hi", f"@{s}+{a} hi"):
+            self.assertEqual(pm(line), ([s, a], "hi"), line)
+        self.assertEqual(pm(f"@{a}:{s}:{g} hi"), ([a, s, g], "hi"))
+        self.assertEqual(pm(f"@{a} @{a} hi"), ([a], "hi"))
+        self.assertEqual(pm(f"@{s} @all hi"), (["all"], "hi"))
+
+    def test_ordinary_text_after_one_mention_stays_text(self):
+        a, s, pm = self.a, self.s, self.bus.parse_mentions
+        self.assertEqual(pm(f"@{a}: {s} is out today"), ([a], f"{s} is out today"))
+        self.assertEqual(pm(f"@{a}, {s} is out today"), ([a], f"{s} is out today"))
+        self.assertEqual(pm(f"@{a},please look"), ([a], "please look"))
+        self.assertEqual(pm(f"@{a} hello"), ([a], "hello"))
+
+    def test_console_chain_posts_one_group_question_each_agent_answers(self):
+        import types
+        bus, a, s, g = self.bus, self.a, self.s, self.g
+        state = types.SimpleNamespace(topic=None, mute=set(), full=False)
+        out = []
+        for line in (f"@{s} @{a} check this", f"@{a}:{s}:{g} and this", f"!fyi @{s},{a} note", f"@{a} solo"):
+            self.assertTrue(bus.run_line(line, state, out=out.append), out)
+        msgs = bus.load()
+        self.assertEqual([(m.kind, m.fields.get("purpose")) for m in msgs],
+                         [("ask", "shared"), ("ask", "shared"), ("fyi", None), ("ask", None)])
+        waiting = {m.id: m.waiting for m in bus.open_asks(msgs)}
+        self.assertEqual(waiting[msgs[0].id], ["S", "A"])
+        self.assertEqual(waiting[msgs[1].id], ["A", "S", "G"])
+        self.assertIsNone(bus.assignment_problem(msgs[0].kind, msgs[0].to, msgs[0].fields))
+        # An approval still names exactly one agent
+        self.assertFalse(bus.run_line(f"@{s} @{a} /approve merge PR 1", state, out=out.append))
+        self.assertIn("exactly one agent", out[-1])
+
+
 class AtAllTests(unittest.TestCase):
     def test_explicit_group_question_asks_every_agent_and_the_quiet_forms_stay_quiet(self):
         import shutil, types
@@ -187,13 +235,12 @@ class AtAllTests(unittest.TestCase):
                 import bus
                 state = types.SimpleNamespace(topic=None, mute=set(), full=False)
                 out = []
-                self.assertFalse(bus.run_line("@all say hello", state, out=out.append))
-                self.assertIn("Name one recipient", "\n".join(out))
-                self.assertEqual(bus.load(), [])
-                for line in ("/ask-all say hello", "!fyi @all a note", "just a note"):
+                for line in ("/ask-all say hello", "!fyi @all a note", "just a note", "@all say hello"):
                     self.assertTrue(bus.run_line(line, state, out=out.append))
                 msgs = bus.load()
-                self.assertEqual([m.kind for m in msgs], ["ask", "fyi", "fyi"])
+                self.assertEqual([m.kind for m in msgs], ["ask", "fyi", "fyi", "ask"])
+                self.assertEqual(msgs[3].fields.get("purpose"), "shared")   # @all is the same group question as /ask-all
+                self.assertEqual(bus.open_asks(msgs)[1].waiting, ["A", "S", "G"])
                 self.assertEqual(bus.open_asks(msgs)[0].waiting, ["A", "S", "G"])
                 # Only agents set up and turned on in agents.json are waited on (Ann removed, Gemini left out)
                 (Path(folder) / "agents.json").write_text(json.dumps({"agents": {
