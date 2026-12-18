@@ -493,7 +493,8 @@ class BusBridge:
                     "text": f"{', '.join(m.to)}: {re.sub(r'^ASK:\s*', '', m.first, flags=re.I)}",
                     "hint": f"/close {m.id}",
                 })
-        for x in AGENTS:
+        # Only agents set up and turned on: a removed agent's old pause or block file isn't the owner's to clear.
+        for x in self._bus.active_agents():
             name = self._bus.NAMES[x]
             meta = self._meta(name)
             p = self._bus.pause_of(x)

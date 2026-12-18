@@ -1,4 +1,5 @@
-# Builds a LatchCrew release on your own Windows machine and creates a DRAFT GitHub release.
+# Fallback: builds a LatchCrew release on your own Windows machine and creates a DRAFT GitHub release.
+# Normally releases run on GitHub with the Release workflow (.github/workflows/release.yml).
 #
 # It builds a fresh clone of origin/main, so nothing uncommitted in your checkout can reach the installer.
 # Needs: git, Python 3.12, Inno Setup 6.6 or later, and the GitHub CLI signed in (gh auth login).

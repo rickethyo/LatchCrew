@@ -53,6 +53,27 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _split_used(used) -> tuple[int, int]:
+    """Return whole (remainingPct, usedPct) from a used percentage; the pair always sums to 100.
+
+    Ordinary rounding, except a window that has been touched never reads 100% left and one
+    with anything left never reads 0% left, so the meter can't hide recent use or a last sliver.
+    """
+    u = float(used)
+    if not math.isfinite(u):
+        raise ValueError("usage percentage is not a number")
+    u = max(0.0, min(100.0, u))
+    whole = int(round(u))
+    if 0 < u < 100:
+        whole = max(1, min(99, whole))
+    return 100 - whole, whole
+
+
+def _split_remaining(remaining) -> tuple[int, int]:
+    """Same as _split_used, for providers that report the remaining share."""
+    return _split_used(100.0 - float(remaining))
+
+
 def _sanitize_note(text: str, limit: int = 160) -> str:
     """Keep error/status text single-line, short, and free of local machine paths."""
     cleaned = " ".join(str(text or "").split())
@@ -135,14 +156,18 @@ def _window_meta(window_raw: str = "", duration_mins=None) -> tuple[str, str, in
 
 
 def _pick_primary_bucket(buckets: list[dict]) -> dict | None:
-    """Tightest remaining percentage first; on ties prefer the shorter window."""
+    """Shortest window first (the 5-hour slice when there is one); on ties the tightest.
+
+    The card leads with the window that moves fastest; the console shows the tightest
+    other window beside it, so a nearly spent weekly limit stays visible.
+    """
     if not buckets:
         return None
     return min(
         buckets,
         key=lambda b: (
-            b.get("remainingPct", 100),
             b.get("_sortMins", _WINDOW_ORDER.get(b.get("window", ""), 99999)),
+            b.get("remainingPct", 100),
         ),
     )
 
@@ -266,7 +291,7 @@ def parse_agy_usage(raw_text: str, model: str = "", observed_at: str = "") -> di
                 f = max(0.0, min(1.0, float(frac)))
             except (TypeError, ValueError):
                 continue
-            rem = int(round(f * 100))
+            rem, used_pct = _split_remaining(f * 100)
             window, label, sort_mins = _window_meta(str(b.get("window") or ""))
             parsed_buckets.append({
                 "id": str(b.get("id") or f"{window}"),
@@ -274,7 +299,7 @@ def parse_agy_usage(raw_text: str, model: str = "", observed_at: str = "") -> di
                 "name": str(b.get("name") or f"{label} Limit Remaining"),
                 "window": window,
                 "remainingPct": rem,
-                "usedPct": 100 - rem,
+                "usedPct": used_pct,
                 "resetsAt": _normalize_iso(b.get("reset_time") or b.get("resets_at")),
                 "description": _sanitize_note(b.get("description") or "", 200),
                 "_sortMins": sort_mins,
@@ -357,7 +382,7 @@ def _parse_codex_limit_entry(entry: dict, fallback_id: str = "codex") -> dict | 
         if used_raw is None or isinstance(used_raw, bool):
             continue
         try:
-            used_pct = max(0, min(100, int(round(float(used_raw)))))
+            rem_pct, used_pct = _split_used(used_raw)
         except (TypeError, ValueError):
             continue
         window, label, sort_mins = _window_meta("", win.get("windowDurationMins"))
@@ -367,10 +392,10 @@ def _parse_codex_limit_entry(entry: dict, fallback_id: str = "codex") -> dict | 
             "label": label,
             "name": win_title,
             "window": window,
-            "remainingPct": 100 - used_pct,
+            "remainingPct": rem_pct,
             "usedPct": used_pct,
             "resetsAt": _epoch_to_iso(win.get("resetsAt")),
-            "description": f"{100 - used_pct}% remaining ({used_pct}% used)",
+            "description": f"{rem_pct}% remaining ({used_pct}% used)",
             "_sortMins": sort_mins,
         })
     if not buckets:
@@ -528,7 +553,7 @@ def _extract_json_objects(raw_text: str) -> list[dict]:
 
 
 def _pick_claude_primary(buckets: list[dict], model: str = "") -> dict | None:
-    """Pick the tightest applicable Claude bucket (all-model windows + matching model-specific windows)."""
+    """Pick the primary applicable Claude bucket (all-model windows + matching model-specific windows)."""
     if not buckets:
         return None
     low_model = str(model or "").strip().lower()
@@ -585,8 +610,7 @@ def _parse_claude_text_buckets(text: str) -> list[dict]:
             continue
         m_sess = re.match(r"^Current\s+session\s*:\s*(\d+(?:\.\d+)?)\s*%\s*used\b(.*)$", line, re.IGNORECASE)
         if m_sess:
-            used = max(0, min(100, int(round(float(m_sess.group(1))))))
-            rem = 100 - used
+            rem, used = _split_used(m_sess.group(1))
             tail = m_sess.group(2)
             m_reset = re.search(r"resets\s+(.+)$", tail, re.IGNORECASE)
             desc = f"Resets {_sanitize_note(m_reset.group(1), 80)}" if m_reset else f"{rem}% remaining ({used}% used)"
@@ -611,8 +635,7 @@ def _parse_claude_text_buckets(text: str) -> list[dict]:
         )
         if m_week:
             sub = (m_week.group(1) or "").strip()
-            used = max(0, min(100, int(round(float(m_week.group(2))))))
-            rem = 100 - used
+            rem, used = _split_used(m_week.group(2))
             tail = m_week.group(3)
             is_all = not sub or sub.lower() in ("all", "all models")
             scope = "" if is_all else sub.lower()
@@ -681,10 +704,9 @@ def parse_claude_usage(raw_text: str, model: str = "", observed_at: str = "") ->
                 if pct_raw is None or isinstance(pct_raw, bool):
                     continue
                 try:
-                    used_pct = max(0, min(100, int(round(float(pct_raw)))))
+                    rem_pct, used_pct = _split_used(pct_raw)
                 except (TypeError, ValueError):
                     continue
-                rem_pct = 100 - used_pct
                 bid, window, label, name, scope_tag, sort_mins = _claude_limit_meta(
                     str(item.get("kind") or ""),
                     str(item.get("group") or ""),
@@ -853,7 +875,7 @@ def parse_copilot_quota(payload: dict, observed_at: str = "") -> dict:
             continue
         if isinstance(entitlement, bool) or not isinstance(entitlement, (int, float)) or not math.isfinite(entitlement) or entitlement <= 0:
             continue
-        rem = round(max(0, min(100, remaining)))
+        rem, used_pct = _split_remaining(remaining)
         unit = "AI credits" if key == "chat" and raw.get("tokenBasedBilling") is True else "requests"
         used = raw.get("usedRequests")
         description = f"{rem}% remaining"
@@ -863,7 +885,7 @@ def parse_copilot_quota(payload: dict, observed_at: str = "") -> dict:
             description += "; additional usage allowed"
         bucket = {
             "id": f"copilot-{key}", "label": "plan", "name": f"{title} plan quota",
-            "window": "plan", "remainingPct": rem, "usedPct": 100 - rem,
+            "window": "plan", "remainingPct": rem, "usedPct": used_pct,
             "resetsAt": _normalize_iso(raw.get("resetDate")), "description": description,
         }
         group = {"name": title, "description": "Account-wide entitlement", "buckets": [bucket]}

@@ -6,6 +6,10 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("9.2.3", (
+        'Usage meters say how much is left, lead with the 5-hour window, and show the lowest other window beside it in amber or red as it runs low.',
+        'Doctor and Needs you no longer show agents you removed or turned off.',
+    )),
     ("9.2.2", (
         'GitHub Copilot agent cards now show account usage quota (Chat or Premium requests, plus Completions and reset times in the Usage view) from the local CLI.',
     )),

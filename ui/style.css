@@ -4951,6 +4951,8 @@ html[data-theme="xp"] .settings-agent-limits { background: #FFFFFF; border-color
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.06);
 }
+.usage-sec.is-warn { color: var(--warn-amber); }
+.usage-sec.is-low  { color: var(--err-red); font-weight: 700; }
 .usage-reset {
   font-family: var(--font-mono);
   font-size: 10px;
