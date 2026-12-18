@@ -62,6 +62,13 @@ A switch is refused while any agent is working or has a reserved run; retry once
 ## Logs
 Every log is in the data folder's `Logs` folder: on a default install, `%LOCALAPPDATA%\LatchCrew\bus\Logs`. That holds `desktop.log`, `desktop-dispatch.log`, `dispatch.log`, `console.log` and one `<letter>.run.log` per agent. Logs that older versions wrote to `state` move to `Logs` the next time each one is written.
 
+`dispatch.log` records each finished headless run's reported tokens and cost when available. Type `/stats` for totals and
+reporting coverage, or `/stats YYYY-MM-DD` for runs since that UTC date. USD and Copilot AI credits are reported in their own units.
+
+Each handoff gets one headless attempt per agent. Unanswered asks and approvals can get up to three. In the bus CLI,
+`inbox <L> --all` shows the last 30 messages across the bus. Use `--recent N` to choose a different count or `--full`
+for the complete history.
+
 ## Releases
 
 GitHub Releases in this repository will host Windows installers and their checksums. Release publication and signing are separate from source validation. Do not publish an installer until its matching source revision and Windows package checks pass.
