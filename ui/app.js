@@ -1164,12 +1164,15 @@
       const p = u.primary;
       const pct = Math.max(0, Math.min(100, Number(p.remainingPct) || 0));
       const tone = quotaTone(pct);
+      // Beside the primary (shortest) window, show the tightest other window.
       const other = Array.isArray(u.buckets)
-        ? u.buckets.find((b) => b && b.id !== p.id)
+        ? u.buckets
+          .filter((b) => b && b.id !== p.id)
+          .sort((x, y) => (Number(x.remainingPct) || 0) - (Number(y.remainingPct) || 0))[0] || null
         : null;
       const resetTxt = p.resetsAt ? formatResetShort(p.resetsAt) : "";
       const secHtml = other
-        ? `<span class="usage-sec" title="${esc(`${other.name}: ${other.remainingPct}% left${other.usedPct != null ? ` (${other.usedPct}% used)` : ""}`)}">${esc(other.label)} ${esc(other.remainingPct)}% left</span>`
+        ? `<span class="usage-sec is-${quotaTone(other.remainingPct)}" title="${esc(`${other.name}: ${other.remainingPct}% left${other.usedPct != null ? ` (${other.usedPct}% used)` : ""}`)}">${esc(other.label)} ${esc(other.remainingPct)}% left</span>`
         : "";
       const staleHtml = u.stale ? `<span class="usage-stale-tag" title="${esc(u.note || "Cached quota may be stale")}">stale</span>` : "";
       const resetHtml = resetTxt ? `<span class="usage-reset" title="Resets ${esc(formatEastern(p.resetsAt, { date: true }))}">↻ ${esc(resetTxt)}</span>` : "";

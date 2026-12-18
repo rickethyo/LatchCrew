@@ -193,9 +193,9 @@ class UsageParserTests(unittest.TestCase):
         obs = agent_usage.parse_codex_rate_limits(CODEX_RPC_SAMPLE, observed_at="2026-12-18T02:00:00Z")
         self.assertEqual(obs["status"], "ok")
         self.assertEqual(obs["plan"], "Plus")
-        self.assertEqual(obs["primary"]["label"], "7d")
-        self.assertEqual(obs["primary"]["remainingPct"], 0)
-        self.assertEqual(obs["primary"]["usedPct"], 100)
+        self.assertEqual(obs["primary"]["label"], "5h")
+        self.assertEqual(obs["primary"]["remainingPct"], 20)
+        self.assertEqual(obs["primary"]["usedPct"], 80)
         self.assertEqual([b["remainingPct"] for b in obs["buckets"]], [20, 0])
         self.assertTrue(obs["primary"]["resetsAt"].endswith("Z"))
         self.assertNotIn("acct-should-not-leak", json.dumps(obs))
@@ -218,7 +218,7 @@ class UsageParserTests(unittest.TestCase):
         by_label = {b["label"]: b for b in obs["buckets"]}
         self.assertEqual(by_label["5h"]["remainingPct"], 99)
         self.assertEqual(by_label["7d"]["remainingPct"], 51)
-        self.assertEqual(obs["primary"]["label"], "7d")
+        self.assertEqual(obs["primary"]["label"], "5h")
 
     def test_parse_codex_unlimited_credits_and_rpc_error(self):
         unlimited = {
@@ -239,21 +239,21 @@ class UsageParserTests(unittest.TestCase):
         self.assertEqual(obs["provider"], "claude")
         self.assertEqual(obs["source"], "claude -p /usage")
         self.assertEqual([b["id"] for b in obs["buckets"]], ["claude-session", "claude-weekly-all", "claude-weekly-sonnet"])
-        self.assertEqual(obs["primary"]["id"], "claude-weekly-sonnet")
-        self.assertEqual(obs["primary"]["remainingPct"], 5)
+        # The card leads with the shortest window (5h), even when a weekly one is tighter.
+        self.assertEqual(obs["primary"]["id"], "claude-session")
+        self.assertEqual(obs["primary"]["remainingPct"], 15)
         self.assertEqual(obs["buckets"][0]["remainingPct"], 15)
         self.assertEqual(obs["buckets"][0]["resetsAt"], "2026-12-18T05:30:00Z")
         self.assertEqual(obs["credits"], {"hasCredits": True, "unlimited": False, "balance": "Extra usage: 24% used"})
         self.assertNotIn("private-mcp-should-not-leak", json.dumps(obs))
 
-        # When --model opus is configured, Sonnet-only weekly limit does not override Opus's primary bucket.
         obs_opus = agent_usage.parse_claude_usage(CLAUDE_STREAM_SAMPLE, model="opus", observed_at="2026-12-18T03:50:00Z")
         self.assertEqual(obs_opus["primary"]["id"], "claude-session")
         self.assertEqual(obs_opus["primary"]["remainingPct"], 15)
 
         obs_sonnet = agent_usage.parse_claude_usage(CLAUDE_STREAM_SAMPLE, model="claude-sonnet-4", observed_at="2026-12-18T03:50:00Z")
-        self.assertEqual(obs_sonnet["primary"]["id"], "claude-weekly-sonnet")
-        self.assertEqual(obs_sonnet["primary"]["remainingPct"], 5)
+        self.assertEqual(obs_sonnet["primary"]["id"], "claude-session")
+        self.assertEqual(obs_sonnet["primary"]["remainingPct"], 15)
 
     def test_parse_claude_usage_text_fallback_summary_and_errors(self):
         json_text_only = json.dumps({
@@ -455,7 +455,7 @@ class UsageProbeTests(unittest.TestCase):
              mock.patch.object(agent_usage.subprocess, "Popen", return_value=proc) as popen:
             obs = agent_usage.probe_codex()
         self.assertEqual(obs["status"], "ok")
-        self.assertEqual(obs["primary"]["remainingPct"], 0)
+        self.assertEqual(obs["primary"]["remainingPct"], 20)
         self.assertEqual(popen.call_args.args[0], ["codex.exe", "app-server", "--stdio"])
         self.assertTrue(proc.terminated)
         methods = [json.loads(line)["method"] for line in "".join(written).splitlines() if line.strip()]
@@ -647,7 +647,8 @@ class BridgeUsageIntegrationTests(unittest.TestCase):
         # Codex: 0% remaining quota is advisory only — no state/S.pause file created!
         ben = by_letter["S"]["usage"]
         self.assertEqual(ben["status"], "ok")
-        self.assertEqual(ben["primary"]["remainingPct"], 0)
+        self.assertEqual(ben["primary"]["remainingPct"], 20)
+        self.assertEqual(min(b["remainingPct"] for b in ben["buckets"]), 0)
         self.assertEqual(ben["runCap"], {"used": 2, "limit": 6, "timeoutMinutes": 20, "reached": False})
         self.assertFalse(ben["cooldown"]["active"])
         self.assertFalse((self.tmp / "state" / "S.pause").exists())
@@ -920,6 +921,7 @@ class UsageUiTests(unittest.TestCase):
         self.assertIn("80% left", grid)
         self.assertIn("15% left", grid)
         self.assertIn("7d 60% left", grid)
+        self.assertIn("usage-sec is-low", grid)
         self.assertIn("89%", grid)
         self.assertIn("stale", grid)
         self.assertIn("6/6h", grid)

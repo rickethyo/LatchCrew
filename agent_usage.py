@@ -156,14 +156,18 @@ def _window_meta(window_raw: str = "", duration_mins=None) -> tuple[str, str, in
 
 
 def _pick_primary_bucket(buckets: list[dict]) -> dict | None:
-    """Tightest remaining percentage first; on ties prefer the shorter window."""
+    """Shortest window first (the 5-hour slice when there is one); on ties the tightest.
+
+    The card leads with the window that moves fastest; the console shows the tightest
+    other window beside it, so a nearly spent weekly limit stays visible.
+    """
     if not buckets:
         return None
     return min(
         buckets,
         key=lambda b: (
-            b.get("remainingPct", 100),
             b.get("_sortMins", _WINDOW_ORDER.get(b.get("window", ""), 99999)),
+            b.get("remainingPct", 100),
         ),
     )
 
@@ -549,7 +553,7 @@ def _extract_json_objects(raw_text: str) -> list[dict]:
 
 
 def _pick_claude_primary(buckets: list[dict], model: str = "") -> dict | None:
-    """Pick the tightest applicable Claude bucket (all-model windows + matching model-specific windows)."""
+    """Pick the primary applicable Claude bucket (all-model windows + matching model-specific windows)."""
     if not buckets:
         return None
     low_model = str(model or "").strip().lower()
