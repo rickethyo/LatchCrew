@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("9.2.1", (
+        'Claude agent cards now show live usage quota (5-hour session, weekly limits, and reset times) in the card meter and Usage view.',
+    )),
     ("9.2.0", (
         'Codex and Antigravity agent cards show how much usage quota is left and when it resets. See details with ◔ Usage or /usage.',
         'Hourly run caps and cooldowns now show on each agent card, separate from quota.',
