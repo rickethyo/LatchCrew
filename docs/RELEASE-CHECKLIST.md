@@ -21,7 +21,11 @@ Tick `dry_run` to build without a release.
 
 If GitHub Actions is down, `tools/release.ps1` does the same on your own Windows machine.
 
-## 3. Fresh-PC walkthrough (before publishing)
+## 3. Fresh-PC walkthrough (installation testing)
+
+This walkthrough tests installing and upgrading, not features; the owner tests features on their own PC. The owner
+decides whether a release needs it, and publishes when they ask. It matters most for changes to the installer, setup,
+the updater or first-run behaviour. When it was not run, say so in the release notes or on the bus.
 
 Use a clean Windows VM checkpoint, and the exact installer from the draft. Check its SHA-256 first:
 
@@ -38,7 +42,7 @@ Get-FileHash .\LatchCrew-v8-Setup.exe -Algorithm SHA256
 - [ ] Update check: an older installed version is offered this one.
 - [ ] Upgrade on a used bus keeps custom names, message letters and existing messages.
 
-Publish the draft only when every box is ticked. If a box fails, fix it on `main`, and build a new candidate with a
+If a box fails, fix it on `main`, and build a new candidate with a
 new version: never replace the installer on a draft you already tested.
 
 ## 4. After publishing
