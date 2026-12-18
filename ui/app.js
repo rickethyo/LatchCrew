@@ -27,6 +27,9 @@
     attachments: [],
     threadReplyDraft: { rootId: "", letter: "S", kind: "fyi", text: "", closeIds: [] },
     lastFeedSig: "",
+    lastAgentsSig: "",
+    lastUsageModalSig: "",
+    usageFocusAgent: "",
     lastPartiesSig: "",
     ackedVisibleIds: new Set(),
     pendingVisibleIds: new Set(),
@@ -1120,48 +1123,373 @@
     }
   }
 
-  function renderAgents(snap) {
-    const grid = $("agent-grid");
-    grid.innerHTML = snap.agents.map((a) => {
-      const cls = [
-        "agent-seat",
-        a.running ? "is-running" : "",
-        a.alertKind === "error" ? "is-error" : "",
-      ].filter(Boolean).join(" ");
-      const status = a.alert || a.status || (a.minsAgo != null ? `Seen ${a.minsAgo}m ago` : a.role);
-      const sess = a.session ? `<span class="sess-tag ${a.session === "remote" ? "remote" : ""}">${esc(a.session)}</span>` : "";
-      let stateLabel = a.stateLabel;
-      if (a.state === "finished" && (a.finishedAtUtc || a.finishedAt)) {
-        stateLabel = `DONE ${formatEastern(a.finishedAtUtc || a.finishedAt)}`;
-      }
-      return `
-        <div class="${cls}" style="--seat-color:${a.color}" data-seat="${a.letter}" title="${esc(status)}">
-          <div class="seat-top">
-            <span class="seat-name" style="color:${a.color}">
-              <span>${a.icon}</span><span>${esc(a.name)}</span>
-            </span>
-            <span class="state-pill ${a.state}">${esc(stateLabel)}</span>
-          </div>
-          <div class="seat-status">${esc(status)}</div>
-          <div class="seat-foot">
-            <span>${esc(a.role)}</span>
-            <span>${sess}</span>
-          </div>
-        </div>
-      `;
-    }).join("");
+  const ET_SHORT_TIME = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const ET_SHORT_DATE = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const ET_YMD = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
 
-    grid.querySelectorAll(".agent-seat").forEach((el) => {
-      el.addEventListener("click", () => {
-        const letter = el.dataset.seat;
-        if (AGENT_LETTERS.includes(letter)) {
-          state.activeSideTab = "runs";
-          state.activeRunAgent = letter;
-          syncSideTabs();
-          renderRuns(state.snap);
+  function formatResetShort(raw) {
+    const d = parseUtcDate(raw);
+    if (!d) return "";
+    const sameDay = ET_YMD.format(d) === ET_YMD.format(new Date());
+    return sameDay ? ET_SHORT_TIME.format(d) : ET_SHORT_DATE.format(d);
+  }
+
+  function quotaTone(pct) {
+    const n = Number(pct);
+    if (!Number.isFinite(n)) return "unknown";
+    if (n <= 15) return "low";
+    if (n <= 40) return "warn";
+    return "ok";
+  }
+
+  function renderSeatUsage(a) {
+    const u = a && a.usage;
+    if (!u || typeof u !== "object") return "";
+    if (u.status === "ok" && u.primary) {
+      const p = u.primary;
+      const pct = Math.max(0, Math.min(100, Number(p.remainingPct) || 0));
+      const tone = quotaTone(pct);
+      const other = Array.isArray(u.buckets)
+        ? u.buckets.find((b) => b && b.id !== p.id)
+        : null;
+      const resetTxt = p.resetsAt ? formatResetShort(p.resetsAt) : "";
+      const secHtml = other
+        ? `<span class="usage-sec" title="${esc(`${other.name}: ${other.remainingPct}% remaining`)}">${esc(other.label)} ${esc(other.remainingPct)}%</span>`
+        : "";
+      const staleHtml = u.stale ? `<span class="usage-stale-tag" title="${esc(u.note || "Cached quota may be stale")}">stale</span>` : "";
+      const resetHtml = resetTxt ? `<span class="usage-reset" title="Resets ${esc(formatEastern(p.resetsAt, { date: true }))}">↻ ${esc(resetTxt)}</span>` : "";
+      const tip = [
+        `${u.selectedGroup || a.role}: ${p.name} ${pct}% left`,
+        other ? `${other.name}: ${other.remainingPct}% left` : "",
+        p.resetsAt ? `Resets ${formatEastern(p.resetsAt, { date: true })}` : "",
+        u.observedAt ? `Observed ${formatEastern(u.observedAt)}` : "",
+        u.note || "",
+      ].filter(Boolean).join(" · ");
+      return `
+        <button type="button" class="seat-usage is-${tone}${u.stale ? " is-stale" : ""}" data-usage-agent="${esc(a.letter)}" title="${esc(tip)}">
+          <div class="seat-usage-top">
+            <span class="seat-usage-main">
+              <span class="usage-pct is-${tone}">${pct}%</span>
+              <span class="usage-win">${esc(p.label || p.window || "quota")}</span>
+              ${secHtml}
+              ${staleHtml}
+            </span>
+            ${resetHtml}
+          </div>
+          <div class="usage-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${esc(a.name)} quota remaining">
+            <div class="usage-fill is-${tone}" style="width:${pct}%"></div>
+          </div>
+        </button>
+      `;
+    }
+    if (u.status === "summary") {
+      return `
+        <button type="button" class="seat-usage is-summary" data-usage-agent="${esc(a.letter)}" title="${esc(u.summary || "Plan usage summary")}">
+          <div class="seat-usage-top">
+            <span class="usage-label-muted">Plan quota</span>
+            <span class="usage-reset">Details ▸</span>
+          </div>
+        </button>
+      `;
+    }
+    if (u.status === "loading" || u.refreshing) {
+      return `
+        <button type="button" class="seat-usage is-loading" data-usage-agent="${esc(a.letter)}" title="Checking live CLI quota…">
+          <div class="seat-usage-top">
+            <span class="usage-label-muted">Checking quota…</span>
+          </div>
+          <div class="usage-track"><div class="usage-fill is-loading"></div></div>
+        </button>
+      `;
+    }
+    const isUnsupported = u.status === "unsupported";
+    const label = isUnsupported ? "Quota: N/A" : "Quota: Unavailable";
+    const tip = [u.summary, u.note].filter(Boolean).join(" — ") || label;
+    return `
+      <button type="button" class="seat-usage is-muted" data-usage-agent="${esc(a.letter)}" title="${esc(tip)}">
+        <div class="seat-usage-top">
+          <span class="usage-label-muted">${esc(label)}</span>
+          <span class="usage-reset">Details ▸</span>
+        </div>
+      </button>
+    `;
+  }
+
+  function renderAgents(snap) {
+    const refreshBtn = $("btn-usage-refresh");
+    const modalRefreshBtn = $("btn-usage-modal-refresh");
+    const isRefreshing = Boolean(snap && snap.usageMeta && snap.usageMeta.refreshing);
+    if (refreshBtn) {
+      refreshBtn.classList.toggle("is-spinning", isRefreshing);
+      refreshBtn.title = isRefreshing ? "Refreshing live CLI quota…" : "Refresh live CLI quota";
+    }
+    if (modalRefreshBtn) {
+      modalRefreshBtn.disabled = isRefreshing;
+      modalRefreshBtn.textContent = isRefreshing ? "↻ Refreshing…" : "↻ Refresh Usage";
+    }
+
+    const sig = JSON.stringify(snap.agents.map((a) => [
+      a.letter, a.name, a.state, a.stateLabel, a.running, a.alert, a.alertKind,
+      a.status, a.minsAgo, a.session, a.finishedAt, a.usage,
+    ]));
+    if (sig !== state.lastAgentsSig) {
+      state.lastAgentsSig = sig;
+      const grid = $("agent-grid");
+      grid.innerHTML = snap.agents.map((a) => {
+        const cls = [
+          "agent-seat",
+          a.running ? "is-running" : "",
+          a.alertKind === "error" ? "is-error" : "",
+        ].filter(Boolean).join(" ");
+        const status = a.alert || a.status || (a.minsAgo != null ? `Seen ${a.minsAgo}m ago` : a.role);
+        const sess = a.session ? `<span class="sess-tag ${a.session === "remote" ? "remote" : ""}">${esc(a.session)}</span>` : "";
+        const rc = a.usage && a.usage.runCap ? a.usage.runCap : null;
+        const runCapHtml = rc
+          ? `<span class="runcap-pill${rc.reached ? " is-reached" : ""}" title="${esc(`LatchCrew run cap (separate from provider quota): ${rc.used} of ${rc.limit} runs in the last hour · timeout ${rc.timeoutMinutes}m`)}">${rc.used}/${rc.limit}h</span>`
+          : "";
+        let stateLabel = a.stateLabel;
+        if (a.state === "finished" && (a.finishedAtUtc || a.finishedAt)) {
+          stateLabel = `DONE ${formatEastern(a.finishedAtUtc || a.finishedAt)}`;
         }
+        return `
+          <div class="${cls}" style="--seat-color:${a.color}" data-seat="${a.letter}" tabindex="0" role="button" aria-label="${esc(`${a.name}: ${stateLabel}`)}" title="${esc(status)}">
+            <div class="seat-top">
+              <span class="seat-name" style="color:${a.color}">
+                <span>${a.icon}</span><span>${esc(a.name)}</span>
+              </span>
+              <span class="state-pill ${a.state}">${esc(stateLabel)}</span>
+            </div>
+            <div class="seat-status">${esc(status)}</div>
+            ${renderSeatUsage(a)}
+            <div class="seat-foot">
+              <span class="seat-role">${esc(a.role)}</span>
+              <span class="seat-foot-right">${runCapHtml}${sess}</span>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      grid.querySelectorAll(".seat-usage[data-usage-agent]").forEach((btn) => {
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          openUsageModal(btn.dataset.usageAgent || "");
+        });
+      });
+
+      grid.querySelectorAll(".agent-seat").forEach((el) => {
+        const selectRun = () => {
+          const letter = el.dataset.seat;
+          if (AGENT_LETTERS.includes(letter)) {
+            state.activeSideTab = "runs";
+            state.activeRunAgent = letter;
+            syncSideTabs();
+            renderRuns(state.snap);
+          }
+        };
+        el.addEventListener("click", selectRun);
+        el.addEventListener("keydown", (ev) => {
+          if ((ev.key === "Enter" || ev.key === " ") && ev.target === el) {
+            ev.preventDefault();
+            selectRun();
+          }
+        });
+      });
+    }
+
+    const usageModal = $("usage-modal");
+    if (usageModal && !usageModal.hidden) {
+      renderUsageModal(snap);
+    }
+  }
+
+  function renderUsageBucketRow(b) {
+    const pct = Math.max(0, Math.min(100, Number(b.remainingPct) || 0));
+    const used = Math.max(0, Math.min(100, Number(b.usedPct != null ? b.usedPct : (100 - pct)) || 0));
+    const tone = quotaTone(pct);
+    const resetCopy = b.resetsAt ? `Resets ${formatEastern(b.resetsAt, { date: true })}` : "No reset scheduled";
+    return `
+      <div class="usage-bucket">
+        <div class="usage-bucket-head">
+          <span class="usage-bucket-name">
+            <span class="usage-win-badge">${esc(b.label || b.window || "quota")}</span>
+            <span>${esc(b.name || b.label || "Limit")}</span>
+          </span>
+          <span class="usage-bar-meta">
+            <strong class="usage-pct is-${tone}">${pct}% left</strong>
+            <span class="usage-used-dim">(${used}% used)</span>
+          </span>
+        </div>
+        <div class="usage-track usage-track-md" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
+          <div class="usage-fill is-${tone}" style="width:${pct}%"></div>
+        </div>
+        <div class="usage-bucket-foot">
+          <span>${esc(resetCopy)}</span>
+          ${b.description && b.description !== `${pct}% remaining (${used}% used)` ? `<span class="usage-bucket-desc">${esc(b.description)}</span>` : ""}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderUsageModal(snap) {
+    const body = $("usage-modal-body");
+    if (!body || !snap) return;
+    const agents = (snap.agents || []).filter((a) => AGENT_LETTERS.includes(a.letter));
+    const sig = JSON.stringify([state.usageFocusAgent, snap.readonly, agents.map((a) => [a.letter, a.name, a.state, a.stateLabel, a.usage])]);
+    if (sig === state.lastUsageModalSig) return;
+    state.lastUsageModalSig = sig;
+
+    if (!agents.length) {
+      body.innerHTML = `<div class="empty-state">No agents configured yet.</div>`;
+      return;
+    }
+
+    body.innerHTML = `<div class="usage-grid">${agents.map((a) => {
+      const u = a.usage || {};
+      const rc = u.runCap || { used: 0, limit: 12, timeoutMinutes: 30, reached: false };
+      const cd = u.cooldown || { active: false, kind: "", until: "", untilLocal: "", reason: "" };
+      const focused = state.usageFocusAgent && state.usageFocusAgent === a.letter;
+
+      let providerHtml = "";
+      if (u.status === "ok" && Array.isArray(u.groups) && u.groups.length) {
+        providerHtml = u.groups.map((g) => {
+          const isSelected = u.groups.length > 1 && g.name && g.name === u.selectedGroup;
+          return `
+            <div class="usage-group${isSelected ? " is-active-group" : ""}">
+              <div class="usage-group-head">
+                <span class="usage-group-name">${esc(g.name || "Quota")}</span>
+                ${isSelected ? `<span class="usage-active-pill">Active model group</span>` : ""}
+              </div>
+              ${(g.buckets || []).map(renderUsageBucketRow).join("")}
+            </div>
+          `;
+        }).join("");
+      } else if (u.status === "ok" && Array.isArray(u.buckets) && u.buckets.length) {
+        providerHtml = u.buckets.map(renderUsageBucketRow).join("");
+      } else if (u.status === "summary") {
+        providerHtml = `<div class="usage-note-box">${esc(u.summary || "Plan usage summary available.")}</div>`;
+      } else if (u.status === "loading" || u.refreshing) {
+        providerHtml = `<div class="usage-note-box">Checking live CLI quota…</div>`;
+      } else if (u.status === "unsupported") {
+        providerHtml = `<div class="usage-note-box is-muted">${esc(u.summary || "Live quota is not exposed by this CLI.")}</div>`;
+      } else {
+        providerHtml = `<div class="usage-note-box is-warn">${esc(u.note || "Live quota unavailable.")}</div>`;
+      }
+
+      const creditsHtml = (u.credits && (u.credits.unlimited || u.credits.hasCredits))
+        ? `<div class="usage-kv-row"><span>Credits</span><span>${u.credits.unlimited ? "Unlimited" : esc(u.credits.balance || "Available")}</span></div>`
+        : "";
+
+      const metaParts = [];
+      if (u.source) metaParts.push(`Source: ${u.source}`);
+      if (u.observedAt) metaParts.push(`Observed ${formatEastern(u.observedAt, { date: true })}`);
+      const metaHtml = metaParts.length ? `<div class="usage-source-meta">${esc(metaParts.join(" · "))}</div>` : "";
+      const warnNoteHtml = (u.note && (u.status === "ok" || u.status === "summary"))
+        ? `<div class="usage-inline-warn">${esc(u.note)}</div>`
+        : "";
+
+      const runPct = rc.limit > 0 ? Math.min(100, Math.round((rc.used / rc.limit) * 100)) : 0;
+      const cooldownHtml = cd.active
+        ? `
+          <div class="usage-cooldown-box is-${cd.kind === "auth" ? "error" : "warn"}">
+            <div class="usage-cooldown-copy">
+              <strong>${cd.kind === "limit" ? `Limited until ${esc(cd.untilLocal || formatResetShort(cd.until) || "?")}` : (cd.kind === "solo" ? "Paused (solo mode)" : "Signed out")}</strong>
+              ${cd.reason ? `<div class="usage-cooldown-reason">${esc(cd.reason)}</div>` : ""}
+            </div>
+            ${!snap.readonly ? `<button type="button" class="btn btn-ghost btn-xs" data-resume-agent="${esc(a.name.toLowerCase())}">Resume</button>` : ""}
+          </div>
+        `
+        : `<div class="usage-cooldown-clear">✓ Clear — no active dispatcher pause</div>`;
+
+      return `
+        <article class="usage-card${focused ? " is-focused" : ""}" style="--seat-color:${a.color}">
+          <div class="usage-card-head">
+            <div class="usage-card-id">
+              <span class="seat-name" style="color:${a.color}"><span>${a.icon}</span><span>${esc(a.name)}</span></span>
+              <span class="usage-role">${esc(a.role)}</span>
+            </div>
+            <div class="usage-card-badges">
+              ${u.plan ? `<span class="usage-plan-pill">${esc(u.plan)}</span>` : ""}
+              ${u.model ? `<span class="usage-model-pill" title="Configured --model">${esc(u.model)}</span>` : ""}
+              ${u.stale ? `<span class="usage-stale-tag">stale</span>` : ""}
+              <span class="state-pill ${a.state}">${esc(a.stateLabel)}</span>
+            </div>
+          </div>
+
+          <div class="usage-section">
+            <div class="usage-section-label">Provider Quota</div>
+            ${providerHtml}
+            ${creditsHtml}
+            ${warnNoteHtml}
+            ${metaHtml}
+          </div>
+
+          <div class="usage-split-footer">
+            <div class="usage-section usage-section-compact">
+              <div class="usage-section-label">LatchCrew Run Cap</div>
+              <div class="usage-runcap-row">
+                <span class="runcap-pill${rc.reached ? " is-reached" : ""}">${rc.used} / ${rc.limit} runs · 1h</span>
+                <span class="usage-timeout-meta">Timeout ${rc.timeoutMinutes}m</span>
+              </div>
+              <div class="usage-track usage-track-sm">
+                <div class="usage-fill is-${rc.reached ? "low" : (runPct >= 75 ? "warn" : "ok")}" style="width:${runPct}%"></div>
+              </div>
+            </div>
+            <div class="usage-section usage-section-compact">
+              <div class="usage-section-label">Dispatcher Cooldown</div>
+              ${cooldownHtml}
+            </div>
+          </div>
+        </article>
+      `;
+    }).join("")}</div>`;
+
+    body.querySelectorAll("[data-resume-agent]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!api() || !api().run_command) return;
+        const res = await api().run_command(`/resume ${btn.dataset.resumeAgent}`);
+        showToast((res && res.output) || "Resumed.", !(res && res.ok));
+        refresh(false);
       });
     });
+  }
+
+  function openUsageModal(focusLetter = "") {
+    state.usageFocusAgent = focusLetter || "";
+    state.lastUsageModalSig = "";
+    if (state.snap) renderUsageModal(state.snap);
+    $("usage-modal").hidden = false;
+  }
+
+  async function triggerUsageRefresh(force = true) {
+    const b = api();
+    if (!b || typeof b.refresh_usage !== "function") {
+      showToast("Usage refresh is unavailable in preview mode.", false);
+      return;
+    }
+    try {
+      const res = await b.refresh_usage(null, force);
+      if (res && res.output) showToast(res.output, !res.ok);
+      refresh(false);
+      setTimeout(() => refresh(false), 1200);
+      setTimeout(() => refresh(false), 3000);
+    } catch (err) {
+      showToast(String(err && err.message ? err.message : err) || "Usage refresh failed.", true);
+    }
   }
 
   function renderNeeds(snap) {
@@ -2533,6 +2861,23 @@
     const btnUpdConfirmYes = $("btn-upd-confirm-yes");
     if (btnUpdConfirmYes) btnUpdConfirmYes.addEventListener("click", () => confirmAndInstallUpdate());
 
+    const btnUsageOpen = $("btn-usage-open");
+    if (btnUsageOpen) btnUsageOpen.addEventListener("click", () => openUsageModal(""));
+
+    const btnUsageRefresh = $("btn-usage-refresh");
+    if (btnUsageRefresh) btnUsageRefresh.addEventListener("click", () => triggerUsageRefresh(true));
+
+    const btnUsageModalRefresh = $("btn-usage-modal-refresh");
+    if (btnUsageModalRefresh) btnUsageModalRefresh.addEventListener("click", () => triggerUsageRefresh(true));
+
+    const btnUsageOpenLimits = $("btn-usage-open-limits");
+    if (btnUsageOpenLimits) {
+      btnUsageOpenLimits.addEventListener("click", () => {
+        $("usage-modal").hidden = true;
+        openSettings("agents");
+      });
+    }
+
     wireSettings();
 
     $("btn-perm-confirm-cancel").addEventListener("click", () => {
@@ -2608,6 +2953,11 @@
       }
       if (low === "/update" || low === "/updates") {
         openUpdateModal(false);
+        return true;
+      }
+      if (low === "/usage" || low === "/quota") {
+        openUsageModal("");
+        triggerUsageRefresh(true);
         return true;
       }
       if (low.startsWith("/thread ")) {

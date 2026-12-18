@@ -23,6 +23,8 @@ from core import updater as release_updater
 
 import agent_permissions
 import agent_setup
+import agent_tools
+import agent_usage
 import console_settings
 import diagnostics
 import party_names
@@ -82,6 +84,8 @@ class BusBridge:
         self._doctor_ran = False
         self._agy_text: dict[tuple, str] = {}
         self._st = types.SimpleNamespace(topic=None, mute=set(), full=False)
+        self._usage = agent_usage.UsageTracker()
+        self._prev_running: dict[str, bool] = {}
 
         # Import live bus modules from bus_dir
         bstr = str(self._bus_dir)
@@ -256,19 +260,103 @@ class BusBridge:
             "expires": m.fields.get("expires", ""),
         }
 
+    def _configured_agents_map(self) -> dict[str, dict]:
+        try:
+            configured = agent_setup.read_config(self._bus_dir)["config"].get("agents", {})
+            return configured if isinstance(configured, dict) else {}
+        except (OSError, ValueError, AttributeError, TypeError):
+            return {}
+
+    def _runs_last_hour(self, now: datetime) -> dict[str, int]:
+        """Count dispatcher-started headless runs per agent in the last 60 minutes from dispatch.log."""
+        counts = {x: 0 for x in AGENTS}
+        log_path = self._log("dispatch.log")
+        if not os.path.exists(log_path):
+            return counts
+        aliases = party_names.aliases(self._bus_dir)
+        for x in AGENTS:
+            aliases[self._bus.NAMES[x].casefold()] = x
+        cutoff = now.timestamp() - 3600
+        for line in self._bus.rd(log_path).splitlines()[-400:]:
+            if len(line) < 29 or line[20:29] != " started ":
+                continue
+            try:
+                ts = self._bus.parse_t(line[:20]).timestamp()
+            except Exception:
+                continue
+            if ts < cutoff:
+                continue
+            rest = line[29:].split(" ", 1)[0].strip().casefold()
+            letter = aliases.get(rest)
+            if letter in counts:
+                counts[letter] += 1
+        return counts
+
+    def _usage_targets(self, letter: str | None = None) -> dict[str, list[str] | None]:
+        """Provider -> command map for configured/shown agents (or one specific agent)."""
+        cfg_agents = self._configured_agents_map()
+        if letter:
+            letters = [letter] if letter in AGENTS else []
+        else:
+            letters = list(self._shown_agents(self._running_map()))
+        targets: dict[str, list[str] | None] = {}
+        for x in letters:
+            acfg = cfg_agents.get(x) if isinstance(cfg_agents.get(x), dict) else {}
+            cmd = acfg.get("cmd") if isinstance(acfg.get("cmd"), list) else None
+            provider = agent_permissions.provider(cmd) or agent_tools.AGENT_TOOL.get(x, "")
+            if provider in agent_usage.SUPPORTED_PROVIDERS and provider not in targets:
+                targets[provider] = cmd
+        return targets
+
+    def start_usage(self) -> dict:
+        """Enable background TTL usage refresh and warm the cache without blocking startup."""
+        self._usage.enable_auto(True)
+        started = self._usage.refresh(self._usage_targets(), force=False)
+        return {"ok": True, "refreshing": bool(started or self._usage.is_refreshing()), "started": started}
+
+    def refresh_usage(self, letter: str | None = None, force: bool = True) -> dict:
+        """Trigger a non-blocking read-only quota refresh for one agent or all active agents."""
+        self._usage.enable_auto(True)
+        targets = self._usage_targets(letter)
+        if not targets:
+            return {"ok": True, "refreshing": False, "started": [], "output": "No agents with a supported live quota CLI."}
+        started = self._usage.refresh(targets, force=bool(force))
+        if started:
+            labels = ", ".join(agent_usage.PROVIDER_LABELS.get(p, p) for p in started)
+            msg = f"Refreshing usage for {labels}…"
+        elif self._usage.is_refreshing():
+            msg = "Usage refresh already in progress…"
+        else:
+            msg = "Usage is up to date."
+        return {"ok": True, "refreshing": bool(started or self._usage.is_refreshing()), "started": started, "output": msg}
+
     def _shown_agents(self, running: dict[str, bool]) -> str:
         """Agents the main view shows: the ones set up and turned on in agents.json, plus any still running.
         With no readable agents.json, or none in it yet, all agents show (nothing is set up to go by)."""
-        try:
-            configured = agent_setup.read_config(self._bus_dir)["config"].get("agents", {})
-        except (OSError, ValueError, AttributeError, TypeError):
-            return STOCK
+        configured = self._configured_agents_map()
         if not configured:
             return STOCK
         return "".join(x for x in AGENTS if running.get(x) or (
             isinstance(configured.get(x), dict) and configured[x].get("enabled", True) is not False))
 
     def _serialize_agents(self, msgs, now: datetime, running: dict[str, bool], shown: str = STOCK) -> list[dict]:
+        cfg_agents = self._configured_agents_map()
+        runs_in_hour = self._runs_last_hour(now)
+
+        # Refresh provider quota automatically right after a headless run exits (when auto-refresh is active).
+        if self._usage.is_auto_enabled():
+            finished_targets: dict[str, list[str] | None] = {}
+            for x in AGENTS:
+                if self._prev_running.get(x) and not running.get(x):
+                    acfg = cfg_agents.get(x) if isinstance(cfg_agents.get(x), dict) else {}
+                    cmd = acfg.get("cmd") if isinstance(acfg.get("cmd"), list) else None
+                    provider = agent_permissions.provider(cmd) or agent_tools.AGENT_TOOL.get(x, "")
+                    if provider in agent_usage.SUPPORTED_PROVIDERS:
+                        finished_targets[provider] = cmd
+            if finished_targets:
+                self._usage.refresh(finished_targets, force=True)
+        self._prev_running = {x: bool(running.get(x)) for x in AGENTS}
+
         out = []
         for x in ALL_PARTIES:
             if x != "R" and x not in shown:
@@ -325,6 +413,34 @@ class BusBridge:
             if "|" in st_raw and not pause:
                 status_text = re.sub(r"^\[\w+\]\s*", "", st_raw.split("|", 1)[1].strip())
 
+            usage = None
+            if x != "R":
+                acfg = cfg_agents.get(x) if isinstance(cfg_agents.get(x), dict) else {}
+                cmd = acfg.get("cmd") if isinstance(acfg.get("cmd"), list) else None
+                try:
+                    max_runs = max(1, int(acfg.get("max_runs_per_hour", 12)))
+                except (TypeError, ValueError):
+                    max_runs = 12
+                try:
+                    timeout_mins = max(1, int(acfg.get("timeout_minutes", 30)))
+                except (TypeError, ValueError):
+                    timeout_mins = 30
+                used_runs = runs_in_hour.get(x, 0)
+                run_cap = {
+                    "used": used_runs,
+                    "limit": max_runs,
+                    "timeoutMinutes": timeout_mins,
+                    "reached": used_runs >= max_runs,
+                }
+                cooldown = {
+                    "active": bool(pause),
+                    "kind": str((pause or {}).get("kind") or ""),
+                    "until": agent_usage._epoch_to_iso((pause or {}).get("until")) if pause and pause.get("until") else "",
+                    "untilLocal": self._limits.local(pause.get("until")) if pause and pause.get("kind") == "limit" else "",
+                    "reason": agent_usage._sanitize_note((pause or {}).get("reason") or "", 160) if pause else "",
+                }
+                usage = self._usage.snapshot_for_agent(x, cmd, run_cap=run_cap, cooldown=cooldown)
+
             out.append({
                 "letter": x,
                 "name": name,
@@ -340,6 +456,7 @@ class BusBridge:
                 "alert": alert,
                 "alertKind": alert_kind,
                 "minsAgo": mins,
+                "usage": usage,
             })
         return out
 
@@ -638,6 +755,11 @@ class BusBridge:
                     "warn": disp_warn,
                 },
                 "agents": agents,
+                "usageMeta": {
+                    "refreshing": self._usage.is_refreshing(),
+                    "auto": self._usage.is_auto_enabled(),
+                    "supportedProviders": list(agent_usage.SUPPORTED_PROVIDERS),
+                },
                 "shownAgents": list(shown),
                 "parties": self._parties(),
                 "needs": needs,

@@ -33,6 +33,12 @@ Press **⚙ Settings** in the console header (or Ctrl+, or type `/settings`) for
 
 Settings writes the same files as before (`agents.json` with a backup in `state/config-backups`, and `names.json`), so editing them by hand still works. It refuses to save over an `agents.json` that changed since Settings opened. `/agents` opens the Agents section.
 
+## Usage & Limits
+
+Each agent card shows read-only **provider quota** where the signed-in local CLI supports it (`agy usage --json` for Antigravity and `codex app-server` `account/rateLimits/read` over stdio for Codex) alongside **LatchCrew's hourly run cap** (`used/limit` per hour) and **dispatcher cooldowns** as separate values. CLIs without a live quota endpoint (Claude Code, GitHub Copilot CLI, Grok Build) display `Quota: N/A` explicitly while still tracking run caps and reactive rate-limit pauses.
+
+Click any agent's quota strip, press **◔ Usage** in the Agents header, or type `/usage` to inspect all quota windows, reset times, cached freshness (`stale` if a refresh fails), hourly run caps, and cooldown state. Usage polling is advisory, uses local CLI sign-in with zero token spend, caches results per provider, and refreshes automatically after a headless run finishes or when you press **↻**; actual dispatcher pauses remain driven by `core/limits.py`.
+
 ## User replies and feed history
 
 Agents stay available after asking the owner a question. Set **Wait for your reply for** in Settings > Dispatcher, or `owner_reply_wait_seconds` in the bus's `agents.json`, to choose the window (default 180 seconds, maximum 1800). Sign-off waits for the remaining window or returns when a new message needs handling. Timeout leaves the question open and never grants approval.
