@@ -43,5 +43,60 @@ class ConversationTests(unittest.TestCase):
         self.assertFalse(self.bridge.reply_in_thread(root, "S", "fyi", "A reply")["ok"])
         self.assertEqual(len(self.bus.load()), before)
 
+    def test_thread_handoff_and_broadcast_routing(self):
+        root = self.bus.load()[0].id
+
+        # Single-agent work handoff links to root and records kind=handoff, purpose=work
+        handoff = self.bridge.reply_in_thread(root, "S", "handoff", "Take over the inspector fix")
+        self.assertTrue(handoff["ok"], handoff)
+        msgs = {m.id: m for m in self.bus.load()}
+        hm = msgs[handoff["id"]]
+        self.assertEqual(hm.kind, "handoff")
+        self.assertEqual(hm.to, [self.bus.NAMES["S"]])
+        self.assertEqual(hm.re, [root])
+        self.assertEqual(hm.fields.get("purpose"), "work")
+        self.assertEqual(hm.first, "HANDOFF: Take over the inspector fix")
+
+        # Broadcast FYI links to root cleanly without literal (re ...) text
+        fyi_all = self.bridge.reply_in_thread(root, "all", "fyi", "Holding merge until CI passes")
+        self.assertTrue(fyi_all["ok"], fyi_all)
+        fm = {m.id: m for m in self.bus.load()}[fyi_all["id"]]
+        self.assertEqual(fm.kind, "fyi")
+        self.assertEqual(fm.to, ["all"])
+        self.assertEqual(fm.re, [root])
+        self.assertEqual(fm.first, "FYI: Holding merge until CI passes")
+
+        # Unscoped broadcast ask and broadcast work handoff are refused; explicit shared/review succeed
+        before = len(self.bus.load())
+        self.assertFalse(self.bridge.reply_in_thread(root, "all", "ask", "Everyone fix this")["ok"])
+        self.assertFalse(self.bridge.reply_in_thread(root, "all", "handoff", "Everyone take this")["ok"])
+        self.assertFalse(self.bridge.reply_in_thread(root, "all", "handoff", "Everyone take this", [], "work")["ok"])
+        self.assertFalse(self.bridge.reply_in_thread(root, "S", "handoff", "Close ask", [root])["ok"])
+        self.assertFalse(self.bridge.reply_in_thread(root, "S", "fyi", "Bad purpose", [], "shared")["ok"])
+        self.assertEqual(len(self.bus.load()), before)
+
+        ask_all = self.bridge.reply_in_thread(root, "all", "ask", "What did each of you observe?", [], "shared")
+        self.assertTrue(ask_all["ok"], ask_all)
+        am = {m.id: m for m in self.bus.load()}[ask_all["id"]]
+        self.assertEqual(am.kind, "ask")
+        self.assertEqual(am.to, ["all"])
+        self.assertEqual(am.re, [root])
+        self.assertEqual(am.fields.get("purpose"), "shared")
+
+        rev_all = self.bridge.reply_in_thread(root, "all", "handoff", "Please review PR #14", [], "review")
+        self.assertTrue(rev_all["ok"], rev_all)
+        rm = {m.id: m for m in self.bus.load()}[rev_all["id"]]
+        self.assertEqual(rm.kind, "handoff")
+        self.assertEqual(rm.to, ["all"])
+        self.assertEqual(rm.re, [root])
+        self.assertEqual(rm.fields.get("purpose"), "review")
+
+        # All four threaded posts belong to the root conversation
+        snapshot = self.bridge.get_snapshot()
+        thread = next(t for t in snapshot["threads"] if t["id"] == root)
+        self.assertEqual(thread["reply_count"], 4)
+        self.assertTrue({handoff["id"], fyi_all["id"], ask_all["id"], rev_all["id"]}.issubset(
+            {m["id"] for m in thread["messages"]}))
+
 
 if __name__ == "__main__": unittest.main(verbosity=2)

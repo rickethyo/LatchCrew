@@ -19,6 +19,7 @@
     inspComposerKind: "ask",
     inspComposerTo: "",
     inspComposerItemId: "",
+    inspComposerPurpose: "",
     visibleWorkIds: [],
     workDetailCache: new Map(),
     workDetailPending: new Set(),
@@ -2034,10 +2035,17 @@
     }).join("");
     const fyiBtn = prefix === "main"
       ? `<button type="button" class="broadcast-pick-btn" data-main-switch-fyi="1">Switch to !fyi</button><button type="button" class="broadcast-pick-btn" data-main-use-askall="1">Group question (/ask-all)</button>`
-      : `<button type="button" class="broadcast-pick-btn" data-insp-switch-fyi="1">Switch to FYI</button>`;
+      : (targetKind === "handoff"
+        ? `<button type="button" class="broadcast-pick-btn" data-insp-switch-fyi="1">Switch to FYI</button><button type="button" class="broadcast-pick-btn" data-insp-set-purpose="review">Review handoff (all)</button>`
+        : `<button type="button" class="broadcast-pick-btn" data-insp-switch-fyi="1">Switch to FYI</button><button type="button" class="broadcast-pick-btn" data-insp-set-purpose="shared">Group question (all)</button>`);
     const kindWord = targetKind === "handoff" ? "Broadcast handoff" : "Broadcast ask";
+    const groupHint = targetKind === "handoff"
+      ? "or choose Review handoff for a group review."
+      : (prefix === "main"
+        ? "or use <code>/ask-all</code> for an intentional group question."
+        : "or choose Group question for an intentional group question.");
     return `
-      <div><strong>⚠ ${esc(kindWord)} has no single owner.</strong> Sending implementation work to everyone wakes all agents and risks overlapping PRs. Pick one owner, switch to FYI, or use <code>/ask-all</code> for an intentional group question.</div>
+      <div><strong>⚠ ${esc(kindWord)} has no single owner.</strong> Sending implementation work to everyone wakes all agents and risks overlapping PRs. Pick one owner, switch to FYI, ${groupHint}</div>
       <div class="broadcast-warn-actions">${ownerBtns}${fyiBtn}</div>
     `;
   }
@@ -2053,6 +2061,7 @@
     if (item && state.inspComposerItemId !== item.id) {
       state.inspComposerItemId = item.id;
       state.inspComposerTo = item.owner && AGENT_LETTERS.includes(item.owner) ? item.owner : "all";
+      state.inspComposerPurpose = "";
     }
 
     kindsWrap.querySelectorAll(".insp-seg-btn[data-insp-kind]").forEach((btn) => {
@@ -2073,8 +2082,13 @@
     toSel.innerHTML = opts.join("");
     toSel.value = state.inspComposerTo || "all";
 
+    const hasExplicitBroadcastPurpose = toSel.value === "all" && (
+      (state.inspComposerKind === "ask" && state.inspComposerPurpose === "shared")
+      || (state.inspComposerKind === "handoff" && state.inspComposerPurpose === "review")
+    );
     const isBroadcastWork = (toSel.value === "all" || !toSel.value)
-      && (state.inspComposerKind === "ask" || state.inspComposerKind === "handoff");
+      && (state.inspComposerKind === "ask" || state.inspComposerKind === "handoff")
+      && !hasExplicitBroadcastPurpose;
     if (warnEl) {
       if (isBroadcastWork) {
         warnEl.hidden = false;
@@ -2082,6 +2096,7 @@
         warnEl.querySelectorAll("[data-insp-pick-owner]").forEach((btn) => {
           btn.addEventListener("click", () => {
             state.inspComposerTo = btn.dataset.inspPickOwner;
+            state.inspComposerPurpose = "";
             syncInspectorComposerState(item);
             if (inp) inp.focus();
           });
@@ -2090,6 +2105,15 @@
         if (fyiBtn) {
           fyiBtn.addEventListener("click", () => {
             state.inspComposerKind = "fyi";
+            state.inspComposerPurpose = "";
+            syncInspectorComposerState(item);
+            if (inp) inp.focus();
+          });
+        }
+        const purposeBtn = warnEl.querySelector("[data-insp-set-purpose]");
+        if (purposeBtn) {
+          purposeBtn.addEventListener("click", () => {
+            state.inspComposerPurpose = purposeBtn.dataset.inspSetPurpose || "";
             syncInspectorComposerState(item);
             if (inp) inp.focus();
           });
@@ -2105,17 +2129,27 @@
       if (state.inspComposerKind === "approve") {
         inp.placeholder = `Optional note or press Send to approve ${item && item.pr ? `PR ${item.pr}` : "this item"}…`;
       } else if (state.inspComposerKind === "handoff") {
-        inp.placeholder = `Hand off next step to ${targetName}…`;
+        inp.placeholder = hasExplicitBroadcastPurpose
+          ? `Review handoff to everyone for ${item ? item.id : "this item"}…`
+          : `Hand off next step to ${targetName}…`;
       } else if (state.inspComposerKind === "fyi") {
         inp.placeholder = `FYI to ${targetName} (wakes nobody)…`;
       } else {
-        inp.placeholder = `Ask ${targetName} about ${item ? item.id : "this item"}…`;
+        inp.placeholder = hasExplicitBroadcastPurpose
+          ? `Group question to everyone about ${item ? item.id : "this item"}…`
+          : `Ask ${targetName} about ${item ? item.id : "this item"}…`;
       }
     }
     if (sendBtn) {
-      sendBtn.innerHTML = state.inspComposerKind === "approve"
-        ? `Approve…`
-        : `Send <kbd class="kbd-inline">Ctrl↵</kbd>`;
+      if (state.inspComposerKind === "approve") {
+        sendBtn.innerHTML = `Approve…`;
+      } else if (hasExplicitBroadcastPurpose && state.inspComposerKind === "ask") {
+        sendBtn.innerHTML = `Ask all <kbd class="kbd-inline">Ctrl↵</kbd>`;
+      } else if (hasExplicitBroadcastPurpose && state.inspComposerKind === "handoff") {
+        sendBtn.innerHTML = `Review all <kbd class="kbd-inline">Ctrl↵</kbd>`;
+      } else {
+        sendBtn.innerHTML = `Send <kbd class="kbd-inline">Ctrl↵</kbd>`;
+      }
     }
   }
 
@@ -2156,7 +2190,7 @@
       item.id, item.title, item.stage, item.state, item.owner, item.pr, item.commit, item.branch,
       item.merged, item.released, item.stageVerification, item.evidence,
       branches, overlap, msgs.map((m) => m.id),
-      state.inspComposerKind, state.inspComposerTo, state.inspComposerItemId,
+      state.inspComposerKind, state.inspComposerTo, state.inspComposerItemId, state.inspComposerPurpose,
     ]);
     if (!force && sig === state.lastInspectorSig) return;
     state.lastInspectorSig = sig;
@@ -2364,28 +2398,37 @@
       return;
     }
 
+    if (!item) {
+      showToast("Select a work item first.", true);
+      return;
+    }
+
     if (!text) {
       if (inp) inp.focus();
       return;
     }
 
-    let res = null;
-    if ((kind === "ask" || kind === "fyi") && item && AGENT_LETTERS.includes(target) && api() && typeof api().reply_in_thread === "function") {
-      res = await api().reply_in_thread(item.id, target, kind, text, []);
-    } else if (api() && typeof api().run_command === "function") {
-      const who = AGENT_LETTERS.includes(target) ? `@${partyInfo(target).name.toLowerCase()}` : "@all";
-      const rePrefix = item ? `(re ${item.id}) ` : "";
-      const cmd = kind === "fyi"
-        ? `!fyi ${who} ${rePrefix}${text}`
-        : (kind === "handoff" ? `${who} [handoff re ${item ? item.id : ""}] ${text}` : `${who} ${rePrefix}${text}`);
-      res = await api().run_command(cmd);
+    if (!api() || typeof api().reply_in_thread !== "function") {
+      showToast("Thread reply API unavailable.", true);
+      return;
     }
+
+    const recipient = AGENT_LETTERS.includes(target) ? target : "all";
+    const purpose = kind === "handoff"
+      ? (recipient === "all" ? (state.inspComposerPurpose === "review" ? "review" : "work") : "work")
+      : (kind === "ask" && recipient === "all" && state.inspComposerPurpose === "shared" ? "shared" : null);
+
+    const res = purpose
+      ? await api().reply_in_thread(item.id, recipient, kind, text, [], purpose)
+      : await api().reply_in_thread(item.id, recipient, kind, text, []);
 
     if (res) {
       showToast(res.output || (res.ok ? "Sent." : "Failed."), !res.ok);
       if (res.ok && inp) {
         inp.value = "";
-        if (item) state.workDetailCache.delete(item.id);
+        state.inspComposerPurpose = "";
+        state.workDetailCache.delete(item.id);
+        syncInspectorComposerState(item);
         refresh(true);
       }
     }
@@ -5336,6 +5379,7 @@
       inspKinds.querySelectorAll(".insp-seg-btn[data-insp-kind]").forEach((btn) => {
         btn.addEventListener("click", () => {
           state.inspComposerKind = btn.dataset.inspKind || "ask";
+          state.inspComposerPurpose = "";
           const item = state.snap && (state.snap.workItems || []).find((w) => w.id === state.selectedWorkId);
           syncInspectorComposerState(item || null);
         });
@@ -5345,6 +5389,7 @@
     if (inspToSel) {
       inspToSel.addEventListener("change", (e) => {
         state.inspComposerTo = e.target.value;
+        state.inspComposerPurpose = "";
         const item = state.snap && (state.snap.workItems || []).find((w) => w.id === state.selectedWorkId);
         syncInspectorComposerState(item || null);
       });

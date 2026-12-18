@@ -140,6 +140,25 @@ const inspKindBtns = ["ask", "fyi", "approve", "handoff"].map((kind) => {
 });
 elements.get("insp-composer-kinds").querySelectorAll = (sel) => (sel.includes("insp-seg-btn") ? inspKindBtns : []);
 
+let inspPurposeBtn = null;
+const inspWarnEl = elements.get("insp-broadcast-warn");
+const origInspWarnDesc = Object.getOwnPropertyDescriptor(inspWarnEl, "innerHTML");
+let inspWarnHtml = "";
+Object.defineProperty(inspWarnEl, "innerHTML", {
+  get() { return inspWarnHtml; },
+  set(v) {
+    inspWarnHtml = String(v);
+    const pm = /data-insp-set-purpose="([^"]+)"/.exec(inspWarnHtml);
+    if (pm) {
+      inspPurposeBtn = makeEl("insp-purpose-btn", "button");
+      inspPurposeBtn.dataset.inspSetPurpose = pm[1];
+    } else {
+      inspPurposeBtn = null;
+    }
+  },
+});
+inspWarnEl.querySelector = (sel) => (sel === "[data-insp-set-purpose]" ? inspPurposeBtn : null);
+
 const sideTabBtns = ["asks", "lists", "tasks"].map((tab) => {
   const btn = makeEl(`side-tab-${tab}`, "button", tab === "asks" ? "seg-tab active" : "seg-tab");
   btn.dataset.tab = tab;
@@ -351,8 +370,8 @@ const windowObj = {
   __STATIC_SNAPSHOT__: snap,
   pywebview: {
     api: {
-      async reply_in_thread(rootId, letter, kind, text, closeIds) {
-        replyCalls.push({ rootId, letter, kind, text, closeIds });
+      async reply_in_thread(rootId, letter, kind, text, closeIds, purpose) {
+        replyCalls.push({ rootId, letter, kind, text, closeIds, purpose });
         return { ok: true, id: "R99", output: "Reply sent." };
       },
       async run_command(cmd) {
@@ -485,7 +504,59 @@ Promise.resolve().then(async () => {
   assert(replyCalls.length === 1 && replyCalls[0].rootId === "R1" && replyCalls[0].letter === "S" && replyCalls[0].kind === "ask",
     "Scoped composer Ask to Ben should call reply_in_thread linked to R1: " + JSON.stringify(replyCalls));
 
+  // Single-agent Handoff routes through reply_in_thread with kind=handoff, purpose=work (never run_command)
+  inspKindBtns[3].click(); // Hand off
+  elements.get("insp-composer-to").value = "S";
+  elements.get("insp-composer-to").dispatch("change", { target: elements.get("insp-composer-to") });
+  elements.get("insp-composer-input").value = "Take over inspector routing";
+  elements.get("insp-composer-form").dispatch("submit");
+  await new Promise((r) => setImmediate(r));
+  assert(replyCalls.length === 2 && replyCalls[1].rootId === "R1" && replyCalls[1].letter === "S"
+    && replyCalls[1].kind === "handoff" && replyCalls[1].purpose === "work" && replyCalls[1].text === "Take over inspector routing",
+    "Scoped composer Handoff to Ben must call reply_in_thread with handoff/work: " + JSON.stringify(replyCalls));
+
+  // Broadcast FYI routes through reply_in_thread linked to R1 without literal (re R1) text
+  inspKindBtns[1].click(); // FYI
+  elements.get("insp-composer-to").value = "all";
+  elements.get("insp-composer-to").dispatch("change", { target: elements.get("insp-composer-to") });
+  elements.get("insp-composer-input").value = "Holding merge until CI is green";
+  elements.get("insp-composer-form").dispatch("submit");
+  await new Promise((r) => setImmediate(r));
+  assert(replyCalls.length === 3 && replyCalls[2].rootId === "R1" && replyCalls[2].letter === "all"
+    && replyCalls[2].kind === "fyi" && replyCalls[2].text === "Holding merge until CI is green",
+    "Scoped composer broadcast FYI must call reply_in_thread linked to R1: " + JSON.stringify(replyCalls));
+
+  // Broadcast Ask: choosing Group question (all) clears warning and sends purpose=shared
+  inspKindBtns[0].click(); // Ask (target stays all)
+  assert(elements.get("insp-broadcast-warn").hidden === false && inspPurposeBtn && inspPurposeBtn.dataset.inspSetPurpose === "shared",
+    "Broadcast Ask warning must offer Group question (all) button");
+  inspPurposeBtn.click();
+  assert(elements.get("insp-broadcast-warn").hidden === true, "Choosing Group question (all) should clear broadcast warning");
+  elements.get("insp-composer-input").value = "What did each of you observe?";
+  elements.get("insp-composer-form").dispatch("submit");
+  await new Promise((r) => setImmediate(r));
+  assert(replyCalls.length === 4 && replyCalls[3].rootId === "R1" && replyCalls[3].letter === "all"
+    && replyCalls[3].kind === "ask" && replyCalls[3].purpose === "shared",
+    "Scoped composer Group question must call reply_in_thread with purpose=shared: " + JSON.stringify(replyCalls));
+
+  // Broadcast Handoff: choosing Review handoff (all) clears warning and sends purpose=review
+  inspKindBtns[3].click(); // Hand off (target stays all)
+  assert(elements.get("insp-broadcast-warn").hidden === false && inspPurposeBtn && inspPurposeBtn.dataset.inspSetPurpose === "review",
+    "Broadcast Handoff warning must offer Review handoff (all) button");
+  inspPurposeBtn.click();
+  assert(elements.get("insp-broadcast-warn").hidden === true, "Choosing Review handoff (all) should clear broadcast warning");
+  elements.get("insp-composer-input").value = "Please review PR #14";
+  elements.get("insp-composer-form").dispatch("submit");
+  await new Promise((r) => setImmediate(r));
+  assert(replyCalls.length === 5 && replyCalls[4].rootId === "R1" && replyCalls[4].letter === "all"
+    && replyCalls[4].kind === "handoff" && replyCalls[4].purpose === "review",
+    "Scoped composer Review handoff must call reply_in_thread with purpose=review: " + JSON.stringify(replyCalls));
+
+  assert(cmdCalls.length === 0, "Inspector composer must never fall back to run_command pseudo-syntax: " + JSON.stringify(cmdCalls));
+
   // Approve kind opens approval modal pre-filled with PR 14
+  elements.get("insp-composer-to").value = "S";
+  elements.get("insp-composer-to").dispatch("change", { target: elements.get("insp-composer-to") });
   inspKindBtns[2].click(); // Approve
   elements.get("insp-composer-form").dispatch("submit");
   await new Promise((r) => setImmediate(r));
