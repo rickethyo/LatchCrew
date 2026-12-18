@@ -30,6 +30,7 @@ import diagnostics
 import party_names
 import projects
 import whats_new
+import work_items
 from lifecycle import DispatcherController
 
 AGENTS = party_names.AGENTS   # every agent seat; experimental ones show only once set up
@@ -461,8 +462,15 @@ class BusBridge:
                 "alertKind": alert_kind,
                 "minsAgo": mins,
                 "usage": usage,
+                "branchStatus": work_items.branch_status(
+                    self._bus.rd(os.path.join(self._bus.D["state"], f"{x}.align"))) if x != "R" else None,
             })
         return out
+
+    def _letter_of(self, name: str) -> str:
+        """A sender or recipient name as its letter: "D" for the dispatcher, "" for 'all' or anyone unknown."""
+        if name == "Dispatcher": return "D"
+        return self._bus.LETTER.get(str(name).casefold(), "")
 
     def _serialize_needs(self, msgs) -> list[dict]:
         out = []
@@ -695,6 +703,8 @@ class BusBridge:
             shown = self._shown_agents(running)
             agents = self._serialize_agents(msgs, now, running, shown)
             needs = self._serialize_needs(msgs)
+            workitems = work_items.build_work_items(
+                msgs, self._bus.links, open_asks, running, self._letter_of, iso=self._iso)
 
             other_asks = []
             for m in open_asks:
@@ -775,6 +785,7 @@ class BusBridge:
                 "topics": topics,
                 "messages": serialized_msgs,
                 "threads": threads,
+                "workItems": workitems,
                 "totalMessages": len(msgs),
                 "runs": {x: self._parse_run_lines(x) for x in AGENTS},
                 "doctor": {
