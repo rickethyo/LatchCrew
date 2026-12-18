@@ -237,7 +237,7 @@ class AgentWorktreeTests(unittest.TestCase):
     def test_make_worktree_creates_one_for_a_new_branch_and_reuses_an_existing_one(self):
         out = self.bridge.make_agent_worktree(str(self.repo), "grok/main", "Grok")
         self.assertTrue(out["ok"], out)
-        self.assertEqual(Path(out["cwd"]), self.tmp / "app-Grok")
+        self.assertEqual(Path(out["cwd"]).resolve(), (self.tmp / "app-Grok").resolve())
         current = subprocess.run(["git", "-C", out["cwd"], "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
         self.assertEqual(current, "grok/main")
         again = self.bridge.make_agent_worktree(str(self.repo), "copilot/main", "Copilot")
