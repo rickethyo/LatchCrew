@@ -192,6 +192,46 @@ Object.defineProperty(ribbonEl, "innerHTML", {
 });
 ribbonEl.querySelectorAll = (sel) => (sel.includes("data-ribbon-stage") ? ribbonBtns : []);
 
+let wamWorkBtns = [];
+const wamEl = elements.get("work-action-matrix");
+let wamHtml = "";
+Object.defineProperty(wamEl, "innerHTML", {
+  get() { return wamHtml; },
+  set(v) {
+    wamHtml = String(v);
+    wamWorkBtns = [];
+    const re = /<button[^>]*data-wam-work="([^"]+)"[^>]*>([^<]*)<\/button>/g;
+    let bm;
+    while ((bm = re.exec(wamHtml)) !== null) {
+      const btn = makeEl(`wam-${bm[1]}-${wamWorkBtns.length}`, "button", "wam-pill");
+      btn.dataset.wamWork = bm[1];
+      btn.textContent = bm[2];
+      wamWorkBtns.push(btn);
+    }
+  },
+});
+wamEl.querySelectorAll = (sel) => (sel === "[data-wam-work]" ? wamWorkBtns : []);
+
+let claimCardBtns = [];
+const claimCardsEl = elements.get("work-claims-cards");
+let claimCardsHtmlStr = "";
+Object.defineProperty(claimCardsEl, "innerHTML", {
+  get() { return claimCardsHtmlStr; },
+  set(v) {
+    claimCardsHtmlStr = String(v);
+    claimCardBtns = [];
+    const re = /<button[^>]*class="work-claim-card"[^>]*data-claim-owner="([^"]*)"[^>]*data-claim-work="([^"]*)"[^>]*>/g;
+    let cm;
+    while ((cm = re.exec(claimCardsHtmlStr)) !== null) {
+      const btn = makeEl(`claim-card-${claimCardBtns.length}`, "button", "work-claim-card");
+      btn.dataset.claimOwner = cm[1];
+      btn.dataset.claimWork = cm[2];
+      claimCardBtns.push(btn);
+    }
+  },
+});
+claimCardsEl.querySelectorAll = (sel) => (sel === ".work-claim-card" ? claimCardBtns : []);
+
 const docListeners = {};
 const document = {
   hidden: false,
@@ -723,6 +763,59 @@ Promise.resolve().then(async () => {
     "Both Ann and Sam must see Review PR #14 when a new review-all round clears reviewedBy");
   r1Item.reviewPending = origPending;
   r1Item.reviewedBy = origReviewed;
+
+  // 10d. Open ask inside a thread resolves Reply action to its Work thread root without duplicating older originAsk (S248)
+  const g1Item = {
+    id: "G1", title: "Follow-up thread work item", owner: "G", originAsk: "R10",
+    stage: "working", state: "waiting", pr: null, prReported: "",
+    branch: "gemini/main", commit: "", project: "proj-1",
+    merged: "unknown", released: "unknown",
+    stageVerification: { merged: "unknown", released: "unknown", checkedAt: "", source: "cache", release: null },
+    evidence: {},
+    messageIds: ["G1", "R10", "R998"], openAsks: ["R998"],
+    waitingOn: ["A"], participants: ["R", "G", "A"],
+    reviewPending: [], reviewedBy: [], handoffs: [],
+    startedAt: isoAgo(1500_000), updatedAt: isoAgo(300_000),
+  };
+  snap.workItems.push(g1Item);
+  snap.openAsks.push({
+    key: "msg:R998", id: "R998", frm: "Owner", icon: "★", color: "#22C55E",
+    waiting: ["Ann"], text: "Follow-up question inside G1", when: isoAgo(200_000),
+  });
+  elements.get("work-stage-pill").click();
+  const wamWithFollowup = elements.get("work-action-matrix").innerHTML;
+  const annSection = wamWithFollowup.slice(wamWithFollowup.indexOf("Ann"), wamWithFollowup.indexOf("Ben"));
+  assert(annSection.includes("Reply R998"), "Ann row must show Reply R998 for follow-up ask inside G1");
+  assert(!annSection.includes("Reply R10"), "Ann row must not emit a duplicate action labeled with older originAsk R10");
+  const replyR998Btn = wamWorkBtns.find((b) => b.textContent.trim() === "Reply R998");
+  assert(replyR998Btn && replyR998Btn.dataset.wamWork === "G1",
+    "Reply R998 button must target Work thread root G1, got: " + (replyR998Btn ? replyR998Btn.dataset.wamWork : "missing"));
+  replyR998Btn.click();
+  assert(elements.get("insp-title").textContent === "Follow-up thread work item",
+    "Clicking Reply R998 must open G1, not unrelated R1; got: " + elements.get("insp-title").textContent);
+  snap.workItems.pop();
+  snap.openAsks.pop();
+
+  // 10e. Claims only link to verified work items in the same repo; cross-repo claims fall back to owner filter (S249)
+  snap.claims.push({
+    slug: "release-scripts", owner: "Ben", ownerLetter: "S", repo: "SampleTools",
+    paths: ["scripts/release.py"], since: isoAgo(300_000),
+  });
+  elements.get("work-stage-pill").click();
+  const uiQaCard = claimCardBtns[0];
+  const otherRepoCard = claimCardBtns[claimCardBtns.length - 1];
+  assert(uiQaCard && uiQaCard.dataset.claimWork === "R1",
+    "Verified same-repo ui-qa claim should link to R1, got: " + (uiQaCard ? uiQaCard.dataset.claimWork : "missing"));
+  assert(otherRepoCard && otherRepoCard.dataset.claimWork === "",
+    "Cross-repo release-scripts claim in SampleTools must NOT link to SampleApp item R1, got: " + (otherRepoCard ? otherRepoCard.dataset.claimWork : "missing"));
+  assert(elements.get("work-claims-matrix").innerHTML.includes("release-scripts"),
+    "Claims matrix should render cross-repo claim row");
+  otherRepoCard.click();
+  assert(elements.get("work-agent-pill").hidden === false && elements.get("work-agent-pill").innerHTML.includes("Ben"),
+    "Clicking an unlinked cross-repo claim card should fall back to filtering by owner Ben");
+  otherRepoCard.click(); // toggle owner filter back off
+  assert(elements.get("work-agent-pill").hidden === true, "Toggling owner filter off should hide work-agent-pill");
+  snap.claims.pop();
 
   // 11. Composer wrapping textarea: Shift+Enter does not submit; Enter submits (R147)
   assert(elements.get("cmd-input").tagName === "TEXTAREA", "Main composer #cmd-input must be a wrapping <textarea>");

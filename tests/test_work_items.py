@@ -155,28 +155,42 @@ class WorkItemTests(unittest.TestCase):
         self.assertEqual((item["handoffs"][0]["id"], item["handoffs"][0]["from"], item["handoffs"][0]["to"], item["handoffs"][0]["purpose"]),
                          (r, "A", ["S"], "review"))
 
-        # Ben posts a review reply -> reviewedBy includes S and reviewPending clears
-        self.post("S", "Ann", "fyi", "Reviewed PR #18, looks solid", re_=r, force=True)
+        # Ben posts a progress FYI -> must NOT clear reviewPending or mark Ben as reviewed
+        self.post("S", "Ann", "fyi", "Will review PR #18 after my build finishes", re_=r, force=True)
+        item = self.items()[h]
+        self.assertEqual(item["reviewedBy"], [])
+        self.assertEqual(item["reviewPending"], ["S"])
+
+        # Ben posts an actual review mini -> reviewedBy includes S and reviewPending clears
+        self.post("S", "Ann", "mini", "Reviewed PR #18, looks solid", re_=r, force=True)
         item = self.items()[h]
         self.assertEqual(item["reviewedBy"], ["S"])
         self.assertEqual(item["reviewPending"], [])
         self.assertEqual(item["participants"], ["R", "A", "S"])
 
     def test_review_all_tracks_latest_round_responders_only(self):
+        c1, c2 = "1" * 40, "2" * 40
         h = self.post("R", "Ann", "ask", "Ship multi-round review tracking")
-        r1 = self.post("A", "all", "handoff", "Review PR #22 round 1", re_=h, extra={"purpose": "review", "pr": "22"})
+        r1 = self.post("A", "all", "handoff", "Review PR #22 round 1", re_=h,
+                       extra={"purpose": "review", "pr": "22", "commit": c1})
         item = self.items()[h]
         self.assertEqual(item["reviewPending"], ["all"])
         self.assertEqual(item["reviewedBy"], [])
 
-        # Ben responds to round 1
-        self.post("S", "Ann", "fyi", "Round 1 findings", re_=r1, force=True)
+        # Progress FYI from Ben does not count as completing the review
+        self.post("S", "Ann", "fyi", "Taking a look shortly", re_=r1, force=True)
+        self.assertEqual(self.items()[h]["reviewedBy"], [])
+
+        # Ben responds to round 1 with findings handoff -> counts as actual review response
+        self.post("S", "Ann", "handoff", "Round 1 findings", re_=r1,
+                  extra={"purpose": "work", "commit": c1}, force=True)
         item = self.items()[h]
         self.assertEqual(item["reviewPending"], ["all"])
         self.assertEqual(item["reviewedBy"], ["S"])
 
-        # Ann starts round 2 review-all -> previous round responder Ben must not stay in reviewedBy
-        r2 = self.post("A", "all", "handoff", "Review PR #22 round 2", re_=h, extra={"purpose": "review", "pr": "22"})
+        # Ann starts round 2 review-all on a new commit -> Ben must not stay in reviewedBy
+        r2 = self.post("A", "all", "handoff", "Review PR #22 round 2", re_=h,
+                       extra={"purpose": "review", "pr": "22", "commit": c2})
         item = self.items()[h]
         self.assertEqual(item["reviewPending"], ["all"])
         self.assertEqual(item["reviewedBy"], [])
@@ -185,14 +199,14 @@ class WorkItemTests(unittest.TestCase):
         self.post("A", "all", "fyi", "Pushed CI re-run", re_=r2, force=True)
         self.assertEqual(self.items()[h]["reviewedBy"], [])
 
-        # Sam responds to round 2 -> only Sam is in reviewedBy, Ben is still pending
-        self.post("G", "Ann", "fyi", "Round 2 looks good", re_=r2, force=True)
+        # Sam responds to round 2 with a mini -> only Sam is in reviewedBy, Ben is still pending
+        self.post("G", "Ann", "mini", "Round 2 looks good", re_=r2, extra={"commit": c2}, force=True)
         item = self.items()[h]
         self.assertEqual(item["reviewPending"], ["all"])
         self.assertEqual(item["reviewedBy"], ["G"])
 
-        # Ben responds to round 2 -> both Sam and Ben are in reviewedBy
-        self.post("S", "Ann", "fyi", "Round 2 approved", re_=r2, force=True)
+        # Ben responds to round 2 with a review ask -> both Sam and Ben are in reviewedBy
+        self.post("S", "Ann", "ask", "Can round 2 also guard empty input?", re_=r2, force=True)
         self.assertEqual(self.items()[h]["reviewedBy"], ["G", "S"])
 
     def test_snapshot_claims_include_owner_letter_and_since(self):
