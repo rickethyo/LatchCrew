@@ -38,6 +38,7 @@
     toastTimer: null,
     density: "comfortable",
     richFormat: true,
+    ambientParticles: false,
     zenFeed: false,
     splitPct: null,
     runFilterText: "",
@@ -62,15 +63,39 @@
   // Agents set up in agents.json (get_snapshot().shownAgents). The others stay out of the main view.
   let shownAgents = STOCK_AGENTS.slice();
   const isShown = (l) => !AGENT_LETTERS.includes(l) || shownAgents.includes(l);
-  const AGENT_STYLE = {
-    A: { icon: "◆", color: "#F59E0B", name: "Claude" },
-    S: { icon: "▲", color: "#38BDF8", name: "Codex" },
-    G: { icon: "●", color: "#A855F7", name: "Gemini" },
-    P: { icon: "■", color: "#EC4899", name: "Copilot" },
-    X: { icon: "✚", color: "#64748B", name: "Grok" },
-    R: { icon: "★", color: "#22C55E", name: "Owner" },
-    D: { icon: "◇", color: "#94A3B8", name: "Dispatcher" },
+  const PARTY_COLOR_TOKEN = {
+    A: "var(--id-alder)",
+    S: "var(--id-sable)",
+    G: "var(--id-leo)",
+    P: "var(--id-copilot)",
+    X: "var(--id-grok)",
+    R: "var(--id-owner)",
+    D: "var(--id-system)",
   };
+  const AGENT_STYLE = {
+    A: { icon: "◆", color: PARTY_COLOR_TOKEN.A, name: "Claude" },
+    S: { icon: "▲", color: PARTY_COLOR_TOKEN.S, name: "Codex" },
+    G: { icon: "●", color: PARTY_COLOR_TOKEN.G, name: "Gemini" },
+    P: { icon: "■", color: PARTY_COLOR_TOKEN.P, name: "Copilot" },
+    X: { icon: "✚", color: PARTY_COLOR_TOKEN.X, name: "Grok" },
+    R: { icon: "★", color: PARTY_COLOR_TOKEN.R, name: "Owner" },
+    D: { icon: "◇", color: PARTY_COLOR_TOKEN.D, name: "Dispatcher" },
+  };
+
+  function identityColor(letterOrName, fallback) {
+    const raw = String(letterOrName || "").trim();
+    const upper = raw.toUpperCase();
+    if (PARTY_COLOR_TOKEN[upper]) return PARTY_COLOR_TOKEN[upper];
+    if (raw) {
+      const low = raw.toLowerCase();
+      for (const [letter, meta] of Object.entries(AGENT_STYLE)) {
+        if (meta && meta.name && meta.name.toLowerCase() === low && PARTY_COLOR_TOKEN[letter]) {
+          return PARTY_COLOR_TOKEN[letter];
+        }
+      }
+    }
+    return fallback || "var(--id-system)";
+  }
 
   function syncPartiesFromSnapshot(snap) {
     const src = (snap && snap.parties && typeof snap.parties === "object") ? snap.parties : null;
@@ -80,7 +105,7 @@
         if (p && typeof p === "object") {
           AGENT_STYLE[letter] = {
             icon: p.icon || AGENT_STYLE[letter].icon,
-            color: p.color || AGENT_STYLE[letter].color,
+            color: PARTY_COLOR_TOKEN[letter] || p.color || AGENT_STYLE[letter].color,
             name: p.name || AGENT_STYLE[letter].name,
           };
         }
@@ -90,7 +115,7 @@
         if (a && a.letter && AGENT_STYLE[a.letter]) {
           AGENT_STYLE[a.letter] = {
             icon: a.icon || AGENT_STYLE[a.letter].icon,
-            color: a.color || AGENT_STYLE[a.letter].color,
+            color: PARTY_COLOR_TOKEN[a.letter] || a.color || AGENT_STYLE[a.letter].color,
             name: a.name || AGENT_STYLE[a.letter].name,
           };
         }
@@ -1496,10 +1521,11 @@
         if (a.state === "finished" && (a.finishedAtUtc || a.finishedAt)) {
           stateLabel = `DONE ${formatEastern(a.finishedAtUtc || a.finishedAt)}`;
         }
+        const seatColor = identityColor(a.letter || a.name, a.color);
         return `
-          <div class="${cls}" style="--seat-color:${a.color}" data-seat="${a.letter}" tabindex="0" role="button" aria-label="${esc(`${a.name}: ${stateLabel}`)}" title="${esc(status)}">
+          <div class="${cls}" style="--seat-color:${seatColor}" data-seat="${a.letter}" tabindex="0" role="button" aria-label="${esc(`${a.name}: ${stateLabel}`)}" title="${esc(status)}">
             <div class="seat-top">
-              <span class="seat-name" style="color:${a.color}">
+              <span class="seat-name" style="color:${seatColor}">
                 <span>${a.icon}</span><span>${esc(a.name)}</span>
               </span>
               <span class="state-pill ${a.state}">${esc(stateLabel)}</span>
@@ -1673,11 +1699,12 @@
         `
         : `<div class="usage-cooldown-clear">✓ Clear — no active dispatcher pause</div>`;
 
+      const seatColor = identityColor(a.letter || a.name, a.color);
       return `
-        <article class="usage-card${focused ? " is-focused" : ""}" style="--seat-color:${a.color}">
+        <article class="usage-card${focused ? " is-focused" : ""}" style="--seat-color:${seatColor}">
           <div class="usage-card-head">
             <div class="usage-card-id">
-              <span class="seat-name" style="color:${a.color}"><span>${a.icon}</span><span>${esc(a.name)}</span></span>
+              <span class="seat-name" style="color:${seatColor}"><span>${a.icon}</span><span>${esc(a.name)}</span></span>
               <span class="usage-role">${esc(a.role)}</span>
             </div>
             <div class="usage-card-badges">
@@ -1764,18 +1791,21 @@
       return;
     }
 
-    list.innerHTML = snap.needs.map((n) => `
+    list.innerHTML = snap.needs.map((n) => {
+      const nColor = identityColor(n.letter || n.frm || n.id, n.color);
+      return `
       <div class="needs-item" data-key="${esc(n.key)}">
         <span class="needs-badge ${n.severity}">${esc(n.badge)}</span>
         <div class="needs-copy">
           <div class="needs-text">
-            <span style="color:${n.color};font-weight:700">${n.icon} ${esc(n.frm)}</span>
+            <span style="color:${nColor};font-weight:600">${n.icon} ${esc(n.frm)}</span>
             <span style="color:var(--text-muted);font-family:var(--font-mono);font-size:11px"> ${esc(n.id)}</span> · ${esc(n.text)}
           </div>
           <div class="needs-hint">${esc(n.hint)}</div>
         </div>
       </div>
-    `).join("");
+    `;
+    }).join("");
 
     list.querySelectorAll(".needs-item").forEach((el) => {
       el.addEventListener("click", () => openDetail(el.dataset.key));
@@ -1965,12 +1995,13 @@
     const timeEt = formatEastern(m.when || m.timeShort, { seconds: true });
     const timeTitle = formatEastern(m.when || m.timeShort, { date: true });
 
+    const msgColor = identityColor(m.letter || m.frm, m.color);
     return `
-      <article class="${cls}" style="--card-accent:${m.color}" data-msg-id="${esc(m.id)}">
+      <article class="${cls}" style="--card-accent:${msgColor}" data-msg-id="${esc(m.id)}">
         <div class="msg-head">
           <button type="button" class="msg-id msg-id-btn" data-copy-raw="${esc(m.id)}" data-copy-label="Copied ${esc(m.id)}" title="Click to copy ID ${esc(m.id)}">${esc(m.id)}</button>
           ${isNew ? `<span class="new-badge">NEW</span>` : ""}
-          <span class="msg-sender" style="color:${m.color}">${m.icon} ${esc(m.frm)}</span>
+          <span class="msg-sender" style="color:${msgColor}">${m.icon} ${esc(m.frm)}</span>
           ${sess}
           <span class="msg-arrow">→</span>
           <span class="msg-to">${esc((m.to || []).join(", "))}</span>
@@ -2425,7 +2456,7 @@
       const st = AGENT_STYLE[x] || { icon: "", color: "#94A3B8", name: x };
       const runningDot = ag && ag.running ? " ●" : "";
       btn.classList.toggle("active", x === state.activeRunAgent);
-      btn.innerHTML = `<span style="color:${esc((ag && ag.color) || st.color)}">${esc((ag && ag.icon) || st.icon)}</span> ${esc((ag && ag.name) || st.name)}${runningDot}`;
+      btn.innerHTML = `<span style="color:${esc(identityColor(x, (ag && ag.color) || st.color))}">${esc((ag && ag.icon) || st.icon)}</span> ${esc((ag && ag.name) || st.name)}${runningDot}`;
     });
 
     const log = $("run-log");
@@ -2486,15 +2517,18 @@
     if (!snap.openAsks.length) {
       asksEl.innerHTML = `<div class="empty-state">No open inter-agent asks.</div>`;
     } else {
-      asksEl.innerHTML = snap.openAsks.map((a) => `
+      asksEl.innerHTML = snap.openAsks.map((a) => {
+        const aColor = identityColor(a.letter || a.frm, a.color);
+        return `
         <div class="list-row" data-key="${esc(a.key)}">
           <div style="display:flex;justify-content:space-between;margin-bottom:3px">
-            <span style="color:${a.color};font-weight:700">${a.icon} ${esc(a.id)} ${esc(a.frm)} → ${esc(a.waiting.join(", "))}</span>
+            <span style="color:${aColor};font-weight:600">${a.icon} ${esc(a.id)} ${esc(a.frm)} → ${esc(a.waiting.join(", "))}</span>
             <span style="color:var(--text-muted);font-family:var(--font-mono);font-size:11px">${esc(formatEastern(a.whenIso || a.when))}</span>
           </div>
           <div style="color:var(--text-body);font-size:12.5px">${esc(a.text)}</div>
         </div>
-      `).join("");
+      `;
+      }).join("");
       asksEl.querySelectorAll(".list-row").forEach((el) => {
         el.addEventListener("click", () => openDetail(el.dataset.key));
       });
@@ -2564,11 +2598,13 @@
     const histEl = $("detail-history");
     if (d.history && d.history.length) {
       const knownIds = knownMessageIdSet();
-      histEl.innerHTML = d.history.map((m) => `
-        <div class="msg-card" style="--card-accent:${m.color};cursor:default">
+      histEl.innerHTML = d.history.map((m) => {
+        const mColor = identityColor(m.letter || m.frm, m.color);
+        return `
+        <div class="msg-card" style="--card-accent:${mColor};cursor:default">
           <div class="msg-head">
             <button type="button" class="msg-id msg-id-btn" data-copy-raw="${esc(m.id)}" data-copy-label="Copied ${esc(m.id)}" title="Click to copy ID ${esc(m.id)}">${esc(m.id)}</button>
-            <span class="msg-sender" style="color:${m.color}">${m.icon} ${esc(m.frm)}</span>
+            <span class="msg-sender" style="color:${mColor}">${m.icon} ${esc(m.frm)}</span>
             <span class="msg-arrow">→</span>
             <span class="msg-to">${esc(m.to.join(", "))}</span>
             <div class="msg-head-right">${kindPillHtml(m)}<span class="msg-time">${esc(formatEastern(m.when || m.dateShort, { date: true }))}</span></div>
@@ -2578,7 +2614,8 @@
           ${m.body ? `<div class="msg-body ${state.richFormat ? "is-rich" : ""}">${formatMessageBody(m.body)}</div>` : ""}
           ${renderReceiptDetail(m)}
         </div>
-      `).join("");
+      `;
+      }).join("");
       wireRichTextActions(histEl);
     } else if (d.rawText) {
       histEl.innerHTML = `<div class="reply-quote">${esc(d.rawText)}</div>`;
@@ -3316,6 +3353,7 @@
       { group: "View & Layout", icon: "▾", title: state.threadsAllCollapsed ? "Expand All Threads" : "Collapse All Threads", sub: "Toggle replies across all conversations", run: () => toggleAllThreads() },
       { group: "View & Layout", icon: "▥", title: state.density === "compact" ? "Switch to Comfortable Density" : "Switch to Compact Density", sub: "Adjust vertical rhythm and card padding", run: () => applyDensity(state.density === "compact" ? "comfortable" : "compact", true) },
       { group: "View & Layout", icon: "</>", title: state.richFormat ? "Disable Rich Developer Formatting" : "Enable Rich Developer Formatting", sub: "Toggle markdown, code blocks, PR badges, and ID links", run: () => applyRichFormat(!state.richFormat, true) },
+      { group: "View & Layout", icon: "✦", title: state.ambientParticles ? "Disable Ambient Particles" : "Enable Ambient Particles (Confetti & Snow)", sub: "Toggle festive Mardi Gras confetti and Christmas snowfall", run: () => applyAmbientParticles(!state.ambientParticles, true) },
       { group: "View & Layout", icon: "⇄", title: "Reset Workspace Split Width", sub: "Snap feed and sidebar back to default proportion", run: () => { applySplitPct(null, true); showToast("Workspace split reset.", false); } },
     );
 
@@ -3589,6 +3627,17 @@
     try { localStorage.setItem("latchcrew.richFormat", state.richFormat ? "1" : "0"); } catch (_) {}
     if (state.snap) renderFeed(state.snap, true);
     if (notify) showToast(`Rich developer formatting: ${state.richFormat ? "ON" : "OFF"}`, false);
+  }
+
+  function applyAmbientParticles(enabled, notify = false) {
+    state.ambientParticles = Boolean(enabled);
+    const chk = $("ambient-particles-toggle");
+    if (chk) chk.checked = state.ambientParticles;
+    try { localStorage.setItem("latchcrew.ambientParticles", state.ambientParticles ? "1" : "0"); } catch (_) {}
+    if (window.TurnHubAmbient && typeof window.TurnHubAmbient.setParticles === "function") {
+      window.TurnHubAmbient.setParticles(state.ambientParticles);
+    }
+    if (notify) showToast(`Ambient particles: ${state.ambientParticles ? "ON" : "OFF"}`, false);
   }
 
   function applyKindFilter(kind) {
@@ -4331,6 +4380,12 @@
         applyRichFormat(richToggle.checked, true);
       });
     }
+    const particlesToggle = $("ambient-particles-toggle");
+    if (particlesToggle) {
+      particlesToggle.addEventListener("change", () => {
+        applyAmbientParticles(particlesToggle.checked, true);
+      });
+    }
     // Refresh & acknowledge visible reads when window becomes visible again (never mark read while minimized)
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden && !window.__STATIC_SNAPSHOT__) {
@@ -4350,11 +4405,11 @@
     xp: "Windows XP Luna",
   };
   const THEME_CATALOG = [
-    { id: "mardi_gras", glyph: "⚜", label: "Mardi Gras", desc: "Royal violet, brass gold & carnival emerald", sw: ["#0F0A1B", "#1D1530", "#F6BB4A", "#3DDBB1"] },
-    { id: "christmas", glyph: "❄", label: "Christmas", desc: "Pine night, warm gold & festive crimson", sw: ["#0A1410", "#16241E", "#F6BB4A", "#E25555"] },
-    { id: "obsidian", glyph: "☾", label: "Graphite Dark", desc: "Precision dark slate with brass & mint", sw: ["#0B0D13", "#151821", "#F6BB4A", "#3DDBB1"] },
-    { id: "light", glyph: "☀", label: "Mica Light", desc: "Clean Windows 11 daylight surfaces", sw: ["#F3F3F3", "#FFFFFF", "#0067C0", "#0F7B0F"] },
-    { id: "xp", glyph: "⊞", label: "XP Luna", desc: "Classic blue titlebar & tactile chrome", sw: ["#ECE9D8", "#FFFFFF", "#316AC5", "#3C9E28"] },
+    { id: "mardi_gras", glyph: "⚜", label: "Mardi Gras", desc: "Calm dark surfaces with gold, violet & emerald frame", sw: ["#110D18", "#18131F", "#F2B84B", "#7B3FBF"] },
+    { id: "christmas", glyph: "❄", label: "Christmas", desc: "Calm dark surfaces with evergreen pine & gold frame", sw: ["#0E1714", "#18131F", "#F6BB4A", "#1F6B46"] },
+    { id: "obsidian", glyph: "☾", label: "Graphite Dark", desc: "Plain dark workspace with crisp blue accent", sw: ["#111318", "#18131F", "#8CBBFF", "#4CD68C"] },
+    { id: "light", glyph: "☀", label: "Mica Light", desc: "Calm light surfaces with Windows Mica violet frame", sw: ["#F4F2F7", "#FFFFFF", "#6A3FB5", "#0F6E3C"] },
+    { id: "xp", glyph: "⊞", label: "XP Luna", desc: "Nostalgic blue title band over calm light surfaces", sw: ["#F4F2F7", "#FFFFFF", "#2C62B8", "#0F6E3C"] },
   ];
 
   function renderThemeSwatches(activeId) {
@@ -4401,16 +4456,20 @@
   function initPreferences() {
     let savedDensity = "comfortable";
     let savedRich = true;
+    let savedParticles = false;
     let savedSplit = null;
     try {
       savedDensity = localStorage.getItem("latchcrew.density") || "comfortable";
       const rf = localStorage.getItem("latchcrew.richFormat");
       if (rf === "0") savedRich = false;
+      const ap = localStorage.getItem("latchcrew.ambientParticles");
+      if (ap === "1") savedParticles = true;
       const sp = localStorage.getItem("latchcrew.splitPct");
       if (sp) savedSplit = Number(sp);
     } catch (_) {}
     applyDensity(savedDensity, false);
     applyRichFormat(savedRich, false);
+    applyAmbientParticles(savedParticles, false);
     if (savedSplit != null && Number.isFinite(savedSplit)) applySplitPct(savedSplit, false);
     updateComposerMode();
   }
