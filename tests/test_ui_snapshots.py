@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import shutil
 import struct
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -233,6 +235,12 @@ class SnapshotHelpersTests(unittest.TestCase):
             fake.write_bytes(b"")
             self.assertEqual(ui_snapshots.find_browser(explicit=str(fake)), fake)
             self.assertIsNone(ui_snapshots.find_browser(explicit=str(Path(tmp) / "missing.exe")))
+            self.assertIsNone(
+                ui_snapshots.find_browser(explicit="", env={"LATCHCREW_SNAPSHOT_BROWSER": str(fake)})
+            )
+            self.assertIsNone(
+                ui_snapshots.find_browser(explicit=tmp, env={"LATCHCREW_SNAPSHOT_BROWSER": str(fake)})
+            )
             self.assertEqual(
                 ui_snapshots.find_browser(env={"LATCHCREW_SNAPSHOT_BROWSER": str(fake)}),
                 fake,
@@ -242,11 +250,26 @@ class SnapshotHelpersTests(unittest.TestCase):
         snap = ui_snapshots.build_fixture_snapshot(version="9.2.4")
         server, port = ui_snapshots._start_snapshot_server(ROOT / "ui", snap, "SampleApp")
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/index.html?theme=light", timeout=5) as resp:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/index.html?theme=light&token=tok1", timeout=5) as resp:
                 body = resp.read().decode("utf-8")
                 self.assertEqual(resp.status, 200)
                 self.assertIn('window.__STATIC_THEME__ = "light";', body)
+                self.assertIn("window.__SNAPSHOT_ERRORS__", body)
+                self.assertIn("/__snapshot_status?token=tok1", body)
                 self.assertIn("SampleApp", body)
+
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/__snapshot_status?token=tok1",
+                data=json.dumps({"ok": True, "theme": "light", "errors": []}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                self.assertEqual(resp.status, 204)
+            self.assertEqual(
+                ui_snapshots._get_render_report(server, "tok1"),
+                {"ok": True, "theme": "light", "errors": []},
+            )
 
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/style.css", timeout=5) as resp:
                 css = resp.read().decode("utf-8")
@@ -259,6 +282,250 @@ class SnapshotHelpersTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_validate_snapshot_rejects_empty_and_malformed_fixtures(self):
+        valid = ui_snapshots.build_fixture_snapshot(version="9.2.4")
+        self.assertIs(ui_snapshots.validate_snapshot(valid), valid)
+
+        empty_bus = {
+            "busDir": "/sample/empty",
+            "readonly": False,
+            "dispatcher": {"running": False, "paused": False, "warn": ""},
+            "agents": [],
+            "needs": [],
+            "openAsks": [],
+            "checklists": [],
+            "claims": [],
+            "tasks": [],
+            "topics": [],
+            "messages": [],
+            "threads": [],
+            "totalMessages": 0,
+            "runs": {},
+        }
+        self.assertIs(ui_snapshots.validate_snapshot(empty_bus), empty_bus)
+
+        with self.assertRaisesRegex(ValueError, "missing required keys"):
+            ui_snapshots.validate_snapshot({})
+
+        with self.assertRaisesRegex(ValueError, "expected a JSON object"):
+            ui_snapshots.validate_snapshot([])
+
+        bad_types = dict(empty_bus, agents="not-a-list", totalMessages=True)
+        with self.assertRaisesRegex(ValueError, "invalid field types"):
+            ui_snapshots.validate_snapshot(bad_types)
+
+        bad_open_ask = dict(empty_bus, openAsks=[{"id": "A1"}])
+        with self.assertRaisesRegex(ValueError, "openAsks\\[0\\]"):
+            ui_snapshots.validate_snapshot(bad_open_ask)
+
+        bad_checklist = dict(empty_bus, checklists=[{"slug": "x"}])
+        with self.assertRaisesRegex(ValueError, "checklists\\[0\\]"):
+            ui_snapshots.validate_snapshot(bad_checklist)
+
+        bad_claim = dict(empty_bus, claims=[{"slug": "x"}])
+        with self.assertRaisesRegex(ValueError, "claims\\[0\\]"):
+            ui_snapshots.validate_snapshot(bad_claim)
+
+        bad_thread = dict(empty_bus, threads=[{"id": "R1"}])
+        with self.assertRaisesRegex(ValueError, "threads\\[0\\]"):
+            ui_snapshots.validate_snapshot(bad_thread)
+
+        bad_runs = dict(empty_bus, runs={"A": ["not-an-object"]})
+        with self.assertRaisesRegex(ValueError, "runs\\['A'\\]"):
+            ui_snapshots.validate_snapshot(bad_runs)
+
+    @staticmethod
+    def _sample_png_bytes(width: int = 1600, height: int = 960) -> bytes:
+        ihdr = struct.pack(">I4sII", 13, b"IHDR", width, height) + b"\x08\x06\x00\x00\x00" + b"\x00\x00\x00\x00"
+        return ui_snapshots.PNG_SIGNATURE + ihdr
+
+    def test_capture_theme_resolves_relative_out_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_browser = tmp_path / "msedge.exe"
+            fake_browser.write_bytes(b"")
+            orig_cwd = Path.cwd()
+            seen_cmds: list[list[str]] = []
+
+            def fake_run(cmd, **kwargs):
+                seen_cmds.append(list(cmd))
+                shot_arg = next(a for a in cmd if a.startswith("--screenshot="))
+                shot_path = Path(shot_arg.split("=", 1)[1])
+                self.assertTrue(shot_path.is_absolute(), f"Expected absolute screenshot path, got {shot_path}")
+                shot_path.write_bytes(self._sample_png_bytes())
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            try:
+                os.chdir(tmp_path)
+                rel_out = Path("dist") / "rel-out" / "light.png"
+                with mock.patch.object(ui_snapshots.subprocess, "run", side_effect=fake_run):
+                    dims = ui_snapshots.capture_theme(
+                        fake_browser,
+                        url="http://127.0.0.1:12345/index.html?theme=light",
+                        out_path=rel_out,
+                    )
+                self.assertEqual(dims, (1600, 960))
+                self.assertEqual(len(seen_cmds), 1)
+                self.assertTrue((tmp_path / rel_out).is_file())
+            finally:
+                os.chdir(orig_cwd)
+
+    def test_cli_relative_out_resolves_absolute_path_and_verifies_render(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_browser = tmp_path / "msedge.exe"
+            fake_browser.write_bytes(b"")
+            orig_cwd = Path.cwd()
+            seen_screenshots: list[Path] = []
+
+            def fake_run(cmd, **kwargs):
+                shot_arg = next(a for a in cmd if a.startswith("--screenshot="))
+                shot_path = Path(shot_arg.split("=", 1)[1])
+                seen_screenshots.append(shot_path)
+                url = cmd[-1]
+                parsed = urllib.parse.urlsplit(url)
+                token = urllib.parse.parse_qs(parsed.query)["token"][0]
+                status_url = f"{parsed.scheme}://{parsed.netloc}/__snapshot_status?token={urllib.parse.quote(token)}"
+                req = urllib.request.Request(
+                    status_url,
+                    data=json.dumps({"ok": True, "theme": "light", "errors": []}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 204)
+                shot_path.write_bytes(self._sample_png_bytes())
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            out = io.StringIO()
+            err = io.StringIO()
+            try:
+                os.chdir(tmp_path)
+                with (
+                    mock.patch.object(ui_snapshots.subprocess, "run", side_effect=fake_run),
+                    redirect_stdout(out),
+                    redirect_stderr(err),
+                ):
+                    rc = ui_snapshots.main(
+                        ["--out", "dist/g81-relative", "--themes", "light", "--browser", str(fake_browser)]
+                    )
+            finally:
+                os.chdir(orig_cwd)
+
+            self.assertEqual(rc, 0, err.getvalue())
+            self.assertEqual(len(seen_screenshots), 1)
+            self.assertTrue(seen_screenshots[0].is_absolute())
+            expected = (tmp_path / "dist" / "g81-relative" / "light.png").resolve()
+            self.assertEqual(seen_screenshots[0], expected)
+            self.assertTrue(expected.is_file())
+            self.assertIn(str(expected), out.getvalue())
+
+    def test_capture_theme_and_capture_all_fail_when_render_check_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            fake_browser = tmp_path / "msedge.exe"
+            fake_browser.write_bytes(b"")
+
+            def fake_write_png(cmd, **kwargs):
+                shot_arg = next(a for a in cmd if a.startswith("--screenshot="))
+                Path(shot_arg.split("=", 1)[1]).write_bytes(self._sample_png_bytes())
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            out_png = tmp_path / "failed.png"
+            with mock.patch.object(ui_snapshots.subprocess, "run", side_effect=fake_write_png):
+                with self.assertRaisesRegex(RuntimeError, "Loading messages"):
+                    ui_snapshots.capture_theme(
+                        fake_browser,
+                        url="http://127.0.0.1:12345/index.html?theme=light",
+                        out_path=out_png,
+                        render_check=lambda: {"ok": False, "errors": ["Feed did not finish rendering (Loading messages…)"]},
+                    )
+            self.assertFalse(out_png.exists())
+
+            out_missing = tmp_path / "missing_report.png"
+            with mock.patch.object(ui_snapshots.subprocess, "run", side_effect=fake_write_png):
+                with self.assertRaisesRegex(RuntimeError, "did not report"):
+                    ui_snapshots.capture_theme(
+                        fake_browser,
+                        url="http://127.0.0.1:12345/index.html?theme=light",
+                        out_path=out_missing,
+                        render_check=lambda: None,
+                    )
+            self.assertFalse(out_missing.exists())
+
+            def fake_run_with_js_error(cmd, **kwargs):
+                shot_arg = next(a for a in cmd if a.startswith("--screenshot="))
+                Path(shot_arg.split("=", 1)[1]).write_bytes(self._sample_png_bytes())
+                url = cmd[-1]
+                parsed = urllib.parse.urlsplit(url)
+                token = urllib.parse.parse_qs(parsed.query)["token"][0]
+                status_url = f"{parsed.scheme}://{parsed.netloc}/__snapshot_status?token={urllib.parse.quote(token)}"
+                req = urllib.request.Request(
+                    status_url,
+                    data=json.dumps({"ok": False, "theme": "", "errors": ["Uncaught ReferenceError: boom"]}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5):
+                    pass
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            out_dir = tmp_path / "out_err"
+            with mock.patch.object(ui_snapshots.subprocess, "run", side_effect=fake_run_with_js_error):
+                with self.assertRaisesRegex(RuntimeError, "Uncaught ReferenceError: boom"):
+                    ui_snapshots.capture_all(out_dir=out_dir, themes=["light"], browser=fake_browser)
+            self.assertFalse((out_dir / "light.png").exists())
+
+    def test_cli_rejects_empty_and_invalid_fixture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            empty_fixture = tmp_path / "empty.json"
+            empty_fixture.write_text("{}", encoding="utf-8")
+
+            err = io.StringIO()
+            with mock.patch.object(ui_snapshots, "capture_all") as mock_capture, redirect_stderr(err):
+                rc = ui_snapshots.main(["--themes", "light", "--fixture", str(empty_fixture)])
+            self.assertEqual(rc, 1)
+            self.assertIn("Invalid snapshot fixture", err.getvalue())
+            mock_capture.assert_not_called()
+
+            bad_json = tmp_path / "broken.json"
+            bad_json.write_text("{not json", encoding="utf-8")
+            err = io.StringIO()
+            with mock.patch.object(ui_snapshots, "capture_all") as mock_capture, redirect_stderr(err):
+                rc = ui_snapshots.main(["--themes", "light", "--fixture", str(bad_json)])
+            self.assertEqual(rc, 1)
+            self.assertIn("Invalid JSON", err.getvalue())
+            mock_capture.assert_not_called()
+
+            err = io.StringIO()
+            with mock.patch.object(ui_snapshots, "capture_all") as mock_capture, redirect_stderr(err):
+                rc = ui_snapshots.main(["--themes", "light", "--fixture", str(tmp_path / "missing.json")])
+            self.assertEqual(rc, 1)
+            self.assertIn("Fixture file not found", err.getvalue())
+            mock_capture.assert_not_called()
+
+    def test_cli_rejects_invalid_explicit_browser_even_with_autodiscovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            autodiscovered = tmp_path / "msedge.exe"
+            autodiscovered.write_bytes(b"")
+            missing_browser = tmp_path / "does-not-exist.exe"
+
+            with mock.patch.dict(os.environ, {"LATCHCREW_SNAPSHOT_BROWSER": str(autodiscovered)}):
+                self.assertEqual(ui_snapshots.find_browser(), autodiscovered)
+
+                for bad_value in (str(missing_browser), "", tmp):
+                    err = io.StringIO()
+                    with mock.patch.object(ui_snapshots, "capture_all") as mock_capture, redirect_stderr(err):
+                        rc = ui_snapshots.main(["--themes", "light", "--browser", bad_value])
+                    self.assertEqual(rc, 1, f"Expected exit 1 for --browser {bad_value!r}")
+                    self.assertIn("Explicit --browser path", err.getvalue())
+                    mock_capture.assert_not_called()
+
+                with self.assertRaisesRegex(FileNotFoundError, "Specified browser path"):
+                    ui_snapshots.capture_all(out_dir=tmp_path / "out", themes=["light"], browser=missing_browser)
 
     def test_cli_list_themes_and_missing_browser_error(self):
         out = io.StringIO()

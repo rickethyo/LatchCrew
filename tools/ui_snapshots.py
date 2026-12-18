@@ -25,8 +25,9 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import uuid
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 ROOT = Path(__file__).resolve().parent.parent
 UI_DIR = ROOT / "ui"
@@ -478,6 +479,117 @@ def resolve_themes(spec: str | Iterable[str]) -> list[str]:
     return out
 
 
+def validate_snapshot(snapshot: object) -> dict:
+    """Validate that a snapshot fixture has the structure required by ``ui/app.js``."""
+    if not isinstance(snapshot, dict):
+        raise ValueError(
+            f"Invalid snapshot fixture: expected a JSON object, got {type(snapshot).__name__}"
+        )
+
+    required_types: dict[str, type] = {
+        "busDir": str,
+        "dispatcher": dict,
+        "agents": list,
+        "needs": list,
+        "openAsks": list,
+        "checklists": list,
+        "claims": list,
+        "tasks": list,
+        "topics": list,
+        "messages": list,
+        "runs": dict,
+    }
+
+    missing = [key for key in (*required_types, "totalMessages") if key not in snapshot]
+    if missing:
+        raise ValueError(
+            f"Invalid snapshot fixture: missing required keys: {', '.join(sorted(missing))}"
+        )
+
+    bad_fields: list[str] = []
+    for key, expected in required_types.items():
+        if not isinstance(snapshot[key], expected):
+            bad_fields.append(f"{key} (expected {expected.__name__})")
+
+    total_messages = snapshot["totalMessages"]
+    if isinstance(total_messages, bool) or not isinstance(total_messages, int) or total_messages < 0:
+        bad_fields.append("totalMessages (expected non-negative int)")
+
+    optional_types: dict[str, type] = {
+        "readonly": bool,
+        "threads": list,
+        "parties": dict,
+        "shownAgents": list,
+        "updater": dict,
+        "doctor": dict,
+    }
+    for key, expected in optional_types.items():
+        if key in snapshot and snapshot[key] is not None and not isinstance(snapshot[key], expected):
+            bad_fields.append(f"{key} (expected {expected.__name__})")
+
+    if bad_fields:
+        raise ValueError(
+            f"Invalid snapshot fixture: invalid field types: {', '.join(bad_fields)}"
+        )
+
+    for key in ("agents", "needs", "messages", "tasks"):
+        if any(not isinstance(item, dict) for item in snapshot[key]):
+            raise ValueError(f"Invalid snapshot fixture: all items in {key!r} must be objects")
+
+    if any(not isinstance(t, str) for t in snapshot["topics"]):
+        raise ValueError("Invalid snapshot fixture: all items in 'topics' must be strings")
+
+    for idx, ask in enumerate(snapshot["openAsks"]):
+        if not isinstance(ask, dict) or not isinstance(ask.get("waiting"), list):
+            raise ValueError(
+                f"Invalid snapshot fixture: openAsks[{idx}] must be an object with a 'waiting' list"
+            )
+
+    for idx, chk in enumerate(snapshot["checklists"]):
+        if not isinstance(chk, dict) or not isinstance(chk.get("members"), list):
+            raise ValueError(
+                f"Invalid snapshot fixture: checklists[{idx}] must be an object with a 'members' list"
+            )
+
+    for idx, claim in enumerate(snapshot["claims"]):
+        if not isinstance(claim, dict) or not isinstance(claim.get("paths"), list):
+            raise ValueError(
+                f"Invalid snapshot fixture: claims[{idx}] must be an object with a 'paths' list"
+            )
+
+    for run_key, lines in snapshot["runs"].items():
+        if not isinstance(lines, list) or any(not isinstance(line, dict) for line in lines):
+            raise ValueError(
+                f"Invalid snapshot fixture: runs[{run_key!r}] must be a list of objects"
+            )
+
+    threads = snapshot.get("threads")
+    if threads is not None:
+        for idx, thread in enumerate(threads):
+            if not isinstance(thread, dict) or not isinstance(thread.get("root"), dict):
+                raise ValueError(
+                    f"Invalid snapshot fixture: threads[{idx}] must be an object with a 'root' object"
+                )
+            if "messages" in thread and not isinstance(thread["messages"], list):
+                raise ValueError(
+                    f"Invalid snapshot fixture: threads[{idx}].messages must be a list"
+                )
+
+    return snapshot
+
+
+def load_fixture(path: Path) -> dict:
+    """Read, parse, and validate a JSON snapshot fixture file."""
+    fixture_path = Path(path).expanduser()
+    if not fixture_path.is_file():
+        raise FileNotFoundError(f"Fixture file not found: {fixture_path}")
+    try:
+        raw = json.loads(fixture_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON in fixture {fixture_path}: {exc}") from exc
+    return validate_snapshot(raw)
+
+
 def _safe_json_for_script(obj: object) -> str:
     """Serialize JSON safely for embedding inside an HTML ``<script>`` tag."""
     raw = json.dumps(obj, ensure_ascii=True, separators=(",", ":"))
@@ -489,6 +601,7 @@ def inject_static_snapshot(
     snapshot: dict,
     theme: str,
     project_name: str = "SampleApp",
+    status_url: str | None = None,
 ) -> str:
     """Inject ``__STATIC_THEME__`` and ``__STATIC_SNAPSHOT__`` into ``ui/index.html``."""
     if theme not in THEMES:
@@ -502,8 +615,18 @@ def inject_static_snapshot(
         "  try { localStorage.clear(); } catch (_) {}\n"
         f"  window.__STATIC_THEME__ = {theme_json};\n"
         f"  window.__STATIC_SNAPSHOT__ = {snap_json};\n"
+        "  window.__SNAPSHOT_ERRORS__ = [];\n"
+        "  window.addEventListener('error', function(ev){\n"
+        "    var msg = (ev && (ev.message || (ev.error && ev.error.message))) || 'Script error';\n"
+        "    window.__SNAPSHOT_ERRORS__.push(String(msg));\n"
+        "  });\n"
+        "  window.addEventListener('unhandledrejection', function(ev){\n"
+        "    var r = ev && ev.reason;\n"
+        "    var msg = (r && (r.message || String(r))) || 'Unhandled promise rejection';\n"
+        "    window.__SNAPSHOT_ERRORS__.push(String(msg));\n"
+        "  });\n"
         "  window.addEventListener('DOMContentLoaded', function(){\n"
-        f"    var el = document.getElementById('project-chip-name');\n"
+        "    var el = document.getElementById('project-chip-name');\n"
         f"    if (el) el.textContent = {proj_json};\n"
         "  });\n"
         "})();\n"
@@ -511,17 +634,93 @@ def inject_static_snapshot(
     )
     anchor = '<script src="turnhub-ambient.js"></script>'
     if anchor in html:
-        return html.replace(anchor, bootstrap + "  " + anchor, 1)
-    if "</body>" in html:
-        return html.replace("</body>", bootstrap + "</body>", 1)
-    return html + bootstrap
+        rendered = html.replace(anchor, bootstrap + "  " + anchor, 1)
+    elif "</body>" in html:
+        rendered = html.replace("</body>", bootstrap + "</body>", 1)
+    else:
+        rendered = html + bootstrap
+
+    if status_url:
+        status_json = _safe_json_for_script(status_url)
+        probe = (
+            "<script>\n"
+            "(function(){\n"
+            "  var reported = false;\n"
+            "  function checkAndReport(){\n"
+            "    if (reported) return;\n"
+            "    reported = true;\n"
+            "    var errs = Array.isArray(window.__SNAPSHOT_ERRORS__) ? window.__SNAPSHOT_ERRORS__.slice() : [];\n"
+            "    var expectedTheme = window.__STATIC_THEME__ || '';\n"
+            "    var actualTheme = (document.documentElement && document.documentElement.dataset && document.documentElement.dataset.theme) || '';\n"
+            "    if (actualTheme !== expectedTheme) {\n"
+            "      errs.push('Theme not applied (expected ' + expectedTheme + ', got ' + (actualTheme || 'none') + ')');\n"
+            "    }\n"
+            "    var feedCountEl = document.getElementById('feed-count');\n"
+            "    var feedCountText = feedCountEl ? String(feedCountEl.textContent || '').trim() : '';\n"
+            "    if (!feedCountEl || !feedCountText || /loading messages/i.test(feedCountText)) {\n"
+            "      errs.push('Feed did not finish rendering (' + (feedCountText || 'missing #feed-count') + ')');\n"
+            "    }\n"
+            "    var busPathEl = document.getElementById('bus-path');\n"
+            "    var busPathText = busPathEl ? String(busPathEl.textContent || '').trim() : '';\n"
+            "    if (!busPathEl || /connecting to live crew bus/i.test(busPathText)) {\n"
+            "      errs.push('Topbar did not render snapshot busDir');\n"
+            "    }\n"
+            "    var dispEl = document.getElementById('disp-label');\n"
+            "    var dispText = dispEl ? String(dispEl.textContent || '').trim() : '';\n"
+            "    if (!dispEl || dispText === 'Dispatcher \\u2026' || dispText === 'Dispatcher ...') {\n"
+            "      errs.push('Dispatcher status did not render');\n"
+            "    }\n"
+            "    var snap = window.__STATIC_SNAPSHOT__ || {};\n"
+            "    var agentGrid = document.getElementById('agent-grid');\n"
+            "    if (Array.isArray(snap.agents) && snap.agents.length > 0) {\n"
+            "      if (!agentGrid || agentGrid.children.length === 0) {\n"
+            "        errs.push('Agents panel is empty despite fixture agents');\n"
+            "      }\n"
+            "    }\n"
+            "    var feedEl = document.getElementById('message-feed');\n"
+            "    if (Array.isArray(snap.messages) && snap.messages.length > 0) {\n"
+            "      if (!feedEl || feedEl.children.length === 0) {\n"
+            "        errs.push('Message feed is empty despite fixture messages');\n"
+            "      }\n"
+            "    }\n"
+            "    var payload = JSON.stringify({\n"
+            "      ok: errs.length === 0,\n"
+            "      theme: actualTheme,\n"
+            "      feedCount: feedCountText,\n"
+            "      errors: errs\n"
+            "    });\n"
+            "    try {\n"
+            "      var xhr = new XMLHttpRequest();\n"
+            f"      xhr.open('POST', {status_json}, true);\n"
+            "      xhr.setRequestHeader('Content-Type', 'application/json');\n"
+            "      xhr.send(payload);\n"
+            "    } catch (_) {}\n"
+            "  }\n"
+            "  if (document.readyState === 'complete') {\n"
+            "    checkAndReport();\n"
+            "  } else {\n"
+            "    window.addEventListener('load', checkAndReport);\n"
+            "    setTimeout(checkAndReport, 100);\n"
+            "  }\n"
+            "})();\n"
+            "</script>\n"
+        )
+        if "</body>" in rendered:
+            rendered = rendered.replace("</body>", probe + "</body>", 1)
+        else:
+            rendered = rendered + probe
+
+    return rendered
 
 
 def find_browser(explicit: str | None = None, env: dict[str, str] | None = None) -> Path | None:
     """Locate a headless-capable Chromium binary (Edge, Chrome, or Chromium)."""
     env_map = os.environ if env is None else env
-    if explicit:
-        p = Path(explicit)
+    if explicit is not None:
+        text = str(explicit).strip()
+        if not text:
+            return None
+        p = Path(text).expanduser()
         return p if p.is_file() else None
 
     env_browser = env_map.get("LATCHCREW_SNAPSHOT_BROWSER", "").strip()
@@ -589,6 +788,8 @@ class _QuietSnapshotHandler(http.server.SimpleHTTPRequestHandler):
     snapshot: dict = {}
     project_name: str = "SampleApp"
     ui_dir: Path = UI_DIR
+    status_reports: dict[str, dict] = {}
+    status_lock: threading.Lock = threading.Lock()
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002
         return
@@ -601,6 +802,8 @@ class _QuietSnapshotHandler(http.server.SimpleHTTPRequestHandler):
             if theme not in THEMES:
                 self.send_error(400, f"Unknown theme: {theme}")
                 return
+            token = (qs.get("token") or [""])[0]
+            status_url = f"/__snapshot_status?token={urllib.parse.quote(token)}" if token else None
             index_path = self.ui_dir / "index.html"
             html = index_path.read_text(encoding="utf-8")
             rendered = inject_static_snapshot(
@@ -608,6 +811,7 @@ class _QuietSnapshotHandler(http.server.SimpleHTTPRequestHandler):
                 self.snapshot,
                 theme=theme,
                 project_name=self.project_name,
+                status_url=status_url,
             )
             payload = rendered.encode("utf-8")
             self.send_response(200)
@@ -619,21 +823,65 @@ class _QuietSnapshotHandler(http.server.SimpleHTTPRequestHandler):
             return
         super().do_GET()
 
+    def do_POST(self) -> None:
+        parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path != "/__snapshot_status":
+            self.send_error(404, "Not found")
+            return
+        qs = urllib.parse.parse_qs(parsed.query)
+        token = (qs.get("token") or [""])[0]
+        if not token:
+            self.send_error(400, "Missing token")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        raw_body = self.rfile.read(max(0, length))
+        try:
+            report = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.send_error(400, "Invalid JSON report")
+            return
+        if not isinstance(report, dict):
+            self.send_error(400, "Report must be a JSON object")
+            return
+        with self.status_lock:
+            self.status_reports[token] = report
+        self.send_response(204)
+        self.end_headers()
+
 
 def _start_snapshot_server(ui_dir: Path, snapshot: dict, project_name: str) -> tuple[http.server.ThreadingHTTPServer, int]:
+    reports: dict[str, dict] = {}
+    reports_lock = threading.Lock()
+
     class Handler(_QuietSnapshotHandler):
         pass
 
     Handler.snapshot = snapshot
     Handler.project_name = project_name
     Handler.ui_dir = ui_dir
+    Handler.status_reports = reports
+    Handler.status_lock = reports_lock
 
     bound_handler = functools.partial(Handler, directory=str(ui_dir))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), bound_handler)
+    server.snapshot_reports = reports  # type: ignore[attr-defined]
+    server.snapshot_reports_lock = reports_lock  # type: ignore[attr-defined]
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, port
+
+
+def _get_render_report(server: http.server.ThreadingHTTPServer, token: str) -> dict | None:
+    lock = getattr(server, "snapshot_reports_lock", None)
+    reports = getattr(server, "snapshot_reports", None)
+    if lock is None or reports is None:
+        return None
+    with lock:
+        return reports.get(token)
 
 
 def capture_theme(
@@ -644,11 +892,13 @@ def capture_theme(
     scale: float = 1.0,
     wait_ms: int = 1500,
     timeout_s: float = 45.0,
+    render_check: Callable[[], dict | None] | None = None,
 ) -> tuple[int, int]:
     """Run headless Chromium to screenshot ``url`` into ``out_path``."""
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    if out_path.exists():
-        out_path.unlink()
+    resolved_out = Path(out_path).expanduser().resolve()
+    resolved_out.parent.mkdir(parents=True, exist_ok=True)
+    if resolved_out.exists():
+        resolved_out.unlink()
 
     w, h = viewport
     with tempfile.TemporaryDirectory(prefix="latchcrew-snap-") as profile_dir:
@@ -666,7 +916,7 @@ def capture_theme(
             f"--window-size={w},{h}",
             f"--virtual-time-budget={int(wait_ms)}",
             f"--user-data-dir={profile_dir}",
-            f"--screenshot={out_path}",
+            f"--screenshot={resolved_out}",
             url,
         ]
         proc = subprocess.run(
@@ -677,13 +927,28 @@ def capture_theme(
             timeout=timeout_s,
             check=False,
         )
-        if proc.returncode != 0 and not out_path.is_file():
+        if proc.returncode != 0 and not resolved_out.is_file():
             err_tail = (proc.stderr or proc.stdout or "").strip()[-400:]
-            raise RuntimeError(f"Browser exited {proc.returncode} while capturing {out_path.name}: {err_tail}")
+            raise RuntimeError(f"Browser exited {proc.returncode} while capturing {resolved_out.name}: {err_tail}")
 
-    if not out_path.is_file():
-        raise RuntimeError(f"Browser did not create screenshot {out_path}")
-    return read_png_dimensions(out_path)
+    if not resolved_out.is_file():
+        raise RuntimeError(f"Browser did not create screenshot {resolved_out}")
+
+    if render_check is not None:
+        report = render_check()
+        if report is None:
+            resolved_out.unlink(missing_ok=True)
+            raise RuntimeError(
+                f"UI render-ready check did not report for {resolved_out.name} "
+                "(page failed to finish booting)"
+            )
+        if not report.get("ok"):
+            resolved_out.unlink(missing_ok=True)
+            errors = report.get("errors") or ["unknown render error"]
+            detail = "; ".join(str(err) for err in errors)
+            raise RuntimeError(f"UI failed to render cleanly for {resolved_out.name}: {detail}")
+
+    return read_png_dimensions(resolved_out)
 
 
 def capture_all(
@@ -699,22 +964,34 @@ def capture_all(
 ) -> list[dict]:
     """Capture screenshots for all requested themes and return metadata rows."""
     resolved_themes = resolve_themes(themes)
-    resolved_browser = browser if browser is not None else find_browser()
-    if resolved_browser is None or not resolved_browser.is_file():
-        raise FileNotFoundError(
-            "No Chromium-based browser found (tried Edge, Chrome, Chromium). "
-            "Pass --browser <path> or set LATCHCREW_SNAPSHOT_BROWSER."
-        )
+    if browser is not None:
+        resolved_browser = Path(browser).expanduser()
+        if not resolved_browser.is_file():
+            raise FileNotFoundError(
+                f"Specified browser path does not exist or is not a file: {browser}"
+            )
+    else:
+        resolved_browser = find_browser()
+        if resolved_browser is None or not resolved_browser.is_file():
+            raise FileNotFoundError(
+                "No Chromium-based browser found (tried Edge, Chrome, Chromium). "
+                "Pass --browser <path> or set LATCHCREW_SNAPSHOT_BROWSER."
+            )
 
-    snap = snapshot if snapshot is not None else build_fixture_snapshot()
-    out_dir.mkdir(parents=True, exist_ok=True)
+    snap = validate_snapshot(snapshot if snapshot is not None else build_fixture_snapshot())
+    resolved_out_dir = Path(out_dir).expanduser().resolve()
+    resolved_out_dir.mkdir(parents=True, exist_ok=True)
     server, port = _start_snapshot_server(ui_dir, snap, project_name)
     results: list[dict] = []
     try:
         for theme in resolved_themes:
             t0 = time.monotonic()
-            out_path = out_dir / f"{theme}.png"
-            url = f"http://127.0.0.1:{port}/index.html?theme={urllib.parse.quote(theme)}"
+            out_path = resolved_out_dir / f"{theme}.png"
+            token = f"{theme}-{uuid.uuid4().hex[:8]}"
+            url = (
+                f"http://127.0.0.1:{port}/index.html"
+                f"?theme={urllib.parse.quote(theme)}&token={urllib.parse.quote(token)}"
+            )
             width, height = capture_theme(
                 resolved_browser,
                 url=url,
@@ -722,6 +999,7 @@ def capture_all(
                 viewport=viewport,
                 scale=scale,
                 wait_ms=wait_ms,
+                render_check=lambda tok=token: _get_render_report(server, tok),
             )
             results.append(
                 {
@@ -813,8 +1091,15 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError(f"Invalid --wait-ms {args.wait_ms}; expected 0..30000")
         snapshot = None
         if args.fixture is not None:
-            snapshot = json.loads(args.fixture.read_text(encoding="utf-8"))
-        browser = find_browser(args.browser)
+            snapshot = load_fixture(args.fixture)
+        if args.browser is not None:
+            browser = find_browser(args.browser)
+            if browser is None:
+                raise FileNotFoundError(
+                    f"Explicit --browser path does not exist or is not a file: {args.browser!r}"
+                )
+        else:
+            browser = None
         results = capture_all(
             out_dir=args.out,
             themes=themes,
