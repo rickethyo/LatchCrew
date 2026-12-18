@@ -92,6 +92,63 @@ CODEX_RPC_SAMPLE = {
     },
 }
 
+CLAUDE_STREAM_SAMPLE = "\n".join([
+    json.dumps({"type": "system", "subtype": "init", "session_id": "sess-test-1"}),
+    json.dumps({
+        "type": "assistant",
+        "message": {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "You are currently using your subscription\n\nCurrent session: 85% used"}],
+        },
+        "usage_report": {
+            "session": {"total_cost_usd": 0, "total_api_duration_ms": 0},
+            "rate_limits": {
+                "limits": [
+                    {
+                        "kind": "session",
+                        "group": "session",
+                        "percent": 85,
+                        "resets_at": "2026-12-18T05:30:00+00:00",
+                        "scope": None,
+                    },
+                    {
+                        "kind": "weekly_all",
+                        "group": "weekly",
+                        "percent": 40,
+                        "resets_at": "2026-12-21T21:00:00+00:00",
+                        "scope": None,
+                    },
+                    {
+                        "kind": "weekly_sonnet",
+                        "group": "weekly",
+                        "percent": 95,
+                        "resets_at": "2026-12-21T21:00:00+00:00",
+                        "scope": "Sonnet",
+                    },
+                ],
+                "extra_usage": {
+                    "is_enabled": True,
+                    "monthly_limit": 5000,
+                    "used_credits": 1200,
+                    "utilization": 24,
+                    "currency": "USD",
+                },
+            },
+        },
+    }),
+    json.dumps({
+        "type": "result",
+        "subtype": "success",
+        "is_error": False,
+        "local_command": "usage",
+        "result": (
+            "You are currently using your subscription to power your Claude Code usage\n\n"
+            "Current session: 85% used · 3h of 5h · resets Dec 18, 12:30am\n"
+            "Top MCP servers: private-mcp-should-not-leak 25%"
+        ),
+    }),
+])
+
 
 class UsageParserTests(unittest.TestCase):
     def test_parse_agy_usage_normalizes_buckets_and_matches_model_group(self):
@@ -149,6 +206,69 @@ class UsageParserTests(unittest.TestCase):
         self.assertEqual(err["status"], "unavailable")
         self.assertIn("Not signed in", err["note"])
 
+    def test_parse_claude_usage_stream_json_normalizes_limits_and_respects_model_scope(self):
+        obs = agent_usage.parse_claude_usage(CLAUDE_STREAM_SAMPLE, observed_at="2026-12-18T03:50:00Z")
+        self.assertEqual(obs["status"], "ok")
+        self.assertEqual(obs["provider"], "claude")
+        self.assertEqual(obs["source"], "claude -p /usage")
+        self.assertEqual([b["id"] for b in obs["buckets"]], ["claude-session", "claude-weekly-all", "claude-weekly-sonnet"])
+        self.assertEqual(obs["primary"]["id"], "claude-weekly-sonnet")
+        self.assertEqual(obs["primary"]["remainingPct"], 5)
+        self.assertEqual(obs["buckets"][0]["remainingPct"], 15)
+        self.assertEqual(obs["buckets"][0]["resetsAt"], "2026-12-18T05:30:00Z")
+        self.assertEqual(obs["credits"], {"hasCredits": True, "unlimited": False, "balance": "Extra usage: 24% used"})
+        self.assertNotIn("private-mcp-should-not-leak", json.dumps(obs))
+
+        # When --model opus is configured, Sonnet-only weekly limit does not override Opus's primary bucket.
+        obs_opus = agent_usage.parse_claude_usage(CLAUDE_STREAM_SAMPLE, model="opus", observed_at="2026-12-18T03:50:00Z")
+        self.assertEqual(obs_opus["primary"]["id"], "claude-session")
+        self.assertEqual(obs_opus["primary"]["remainingPct"], 15)
+
+        obs_sonnet = agent_usage.parse_claude_usage(CLAUDE_STREAM_SAMPLE, model="claude-sonnet-4", observed_at="2026-12-18T03:50:00Z")
+        self.assertEqual(obs_sonnet["primary"]["id"], "claude-weekly-sonnet")
+        self.assertEqual(obs_sonnet["primary"]["remainingPct"], 5)
+
+    def test_parse_claude_usage_text_fallback_summary_and_errors(self):
+        json_text_only = json.dumps({
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "result": (
+                "You are currently using your subscription to power your Claude Code usage\n\n"
+                "Current session: 100% used · 3h 20m of 5h · resets Dec 18, 12:30am (UTC)\n"
+                "Current week (all models): 75% used · day 4 of 7 · resets Dec 21, 4pm (UTC)\n"
+            ),
+        })
+        obs = agent_usage.parse_claude_usage(json_text_only, observed_at="2026-12-18T03:50:00Z")
+        self.assertEqual(obs["status"], "ok")
+        self.assertEqual(obs["primary"]["id"], "claude-session")
+        self.assertEqual(obs["primary"]["remainingPct"], 0)
+        self.assertEqual(obs["buckets"][1]["remainingPct"], 25)
+
+        api_key_summary = json.dumps({
+            "type": "result",
+            "subtype": "success",
+            "is_error": False,
+            "result": "You are using an Anthropic API key for billing.\nExtra lines ignored.",
+        })
+        summary = agent_usage.parse_claude_usage(api_key_summary)
+        self.assertEqual(summary["status"], "summary")
+        self.assertEqual(summary["summary"], "You are using an Anthropic API key for billing.")
+
+        err_payload = json.dumps({
+            "type": "result",
+            "is_error": True,
+            "result": r"Auth failed reading C:\Users\ann\.claude\.credentials.json",
+        })
+        err = agent_usage.parse_claude_usage(err_payload)
+        self.assertEqual(err["status"], "unavailable")
+        self.assertNotIn("C:\\Users\\ann", err["note"])
+        self.assertIn("<path>", err["note"])
+
+        logged_out = agent_usage.parse_claude_usage("Not logged in. Please run /login first.")
+        self.assertEqual(logged_out["status"], "unavailable")
+        self.assertIn("/login", logged_out["note"])
+
 
 class UsageProbeTests(unittest.TestCase):
     def test_probe_agy_runs_json_subcommand_hidden(self):
@@ -204,6 +324,43 @@ class UsageProbeTests(unittest.TestCase):
         methods = [json.loads(line)["method"] for line in "".join(written).splitlines() if line.strip()]
         self.assertEqual(methods, ["initialize", "initialized", "account/rateLimits/read"])
 
+    def test_probe_claude_runs_safe_stream_json_and_strips_nesting_env(self):
+        fake = subprocess.CompletedProcess(["claude"], 0, stdout=CLAUDE_STREAM_SAMPLE, stderr="")
+        fake_env = {
+            "PATH": "C:\\Tools",
+            "CLAUDECODE": "1",
+            "CLAUDE_CODE_ENTRYPOINT": "cli",
+            "CLAUDE_CODE_OAUTH_TOKEN": "keep-oauth",
+            "LATCHCREW_AGENT": "G",
+        }
+        with mock.patch.dict(os.environ, fake_env, clear=True), \
+             mock.patch.object(agent_usage.agent_tools, "executable", return_value="claude.exe"), \
+             mock.patch.object(agent_usage.subprocess, "run", return_value=fake) as run:
+            obs = agent_usage.probe_claude()
+        self.assertEqual(obs["status"], "ok")
+        self.assertEqual(obs["buckets"][0]["remainingPct"], 15)
+        self.assertEqual(
+            run.call_args.args[0],
+            ["claude.exe", "-p", "/usage", "--no-session-persistence", "--safe-mode", "--output-format", "stream-json", "--verbose"],
+        )
+        self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+        passed_env = run.call_args.kwargs["env"]
+        self.assertNotIn("CLAUDECODE", passed_env)
+        self.assertNotIn("CLAUDE_CODE_ENTRYPOINT", passed_env)
+        self.assertNotIn("LATCHCREW_AGENT", passed_env)
+        self.assertEqual(passed_env.get("CLAUDE_CODE_OAUTH_TOKEN"), "keep-oauth")
+
+    def test_probe_claude_retries_without_safe_mode_on_older_cli(self):
+        bad = subprocess.CompletedProcess(["claude"], 1, stdout="", stderr="error: unknown option '--safe-mode'")
+        good = subprocess.CompletedProcess(["claude"], 0, stdout=CLAUDE_STREAM_SAMPLE, stderr="")
+        with mock.patch.object(agent_usage.agent_tools, "executable", return_value="claude.exe"), \
+             mock.patch.object(agent_usage.subprocess, "run", side_effect=[bad, good]) as run:
+            obs = agent_usage.probe_claude()
+        self.assertEqual(obs["status"], "ok")
+        self.assertEqual(run.call_count, 2)
+        self.assertIn("--safe-mode", run.call_args_list[0].args[0])
+        self.assertNotIn("--safe-mode", run.call_args_list[1].args[0])
+
 
 class UsageTrackerTests(unittest.TestCase):
     def test_tracker_caches_per_provider_and_preserves_stale_data_on_refresh_failure(self):
@@ -229,8 +386,14 @@ class UsageTrackerTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
         # Unsupported provider never probes.
-        claude = tracker.snapshot_for_agent("A", ["claude", "-p", "{prompt}"])
-        self.assertEqual(claude["status"], "unsupported")
+        copilot = tracker.snapshot_for_agent("P", ["copilot", "-p", "{prompt}"])
+        self.assertEqual(copilot["status"], "unsupported")
+        self.assertEqual(calls, [])
+
+        # Supported Claude seat cold start reports claude -p /usage source without synchronous probe.
+        claude_cold = tracker.snapshot_for_agent("A", ["claude", "--model", "opus", "-p", "{prompt}"])
+        self.assertEqual(claude_cold["status"], "unavailable")
+        self.assertEqual(claude_cold["source"], "claude -p /usage")
         self.assertEqual(calls, [])
 
         # Refresh populates cache.
@@ -271,9 +434,10 @@ class BridgeUsageIntegrationTests(unittest.TestCase):
         (self.tmp / "names.json").write_text('{"A": "Ann", "S": "Ben", "G": "Gem", "R": "Sam"}', encoding="utf-8")
         cfg = {
             "agents": {
-                "A": {"enabled": True, "cwd": str(self.tmp), "cmd": ["claude", "-p", "{prompt}"], "max_runs_per_hour": 10, "timeout_minutes": 25},
+                "A": {"enabled": True, "cwd": str(self.tmp), "cmd": ["claude", "--model", "opus", "-p", "{prompt}"], "max_runs_per_hour": 10, "timeout_minutes": 25},
                 "S": {"enabled": True, "cwd": str(self.tmp), "cmd": ["codex", "exec", "{prompt}"], "max_runs_per_hour": 6, "timeout_minutes": 20},
                 "G": {"enabled": True, "cwd": str(self.tmp), "cmd": ["agy", "--model", "claude-sonnet", "-p", "{prompt}"], "max_runs_per_hour": 8, "timeout_minutes": 30},
+                "P": {"enabled": True, "cwd": str(self.tmp), "cmd": ["copilot", "-p", "{prompt}"], "max_runs_per_hour": 4, "timeout_minutes": 15},
             }
         }
         (self.tmp / "agents.json").write_text(json.dumps(cfg), encoding="utf-8")
@@ -305,6 +469,8 @@ class BridgeUsageIntegrationTests(unittest.TestCase):
         )
 
         def fake_probe(provider, cmd):
+            if provider == "claude":
+                return agent_usage.parse_claude_usage(CLAUDE_STREAM_SAMPLE, observed_at="2026-12-18T03:50:00Z")
             if provider == "codex":
                 return agent_usage.parse_codex_rate_limits(CODEX_RPC_SAMPLE, observed_at="2026-12-18T02:00:00Z")
             if provider == "agy":
@@ -322,12 +488,20 @@ class BridgeUsageIntegrationTests(unittest.TestCase):
         by_letter = {a["letter"]: a for a in snap["agents"]}
         self.assertIsNone(by_letter["R"]["usage"])
 
-        # Claude: unsupported live quota, but active cooldown & separate run cap still show.
+        # Claude: live quota via /usage (--model opus selects 5h 15% over Sonnet-only 5%), with cooldown & run cap separate.
         ann = by_letter["A"]["usage"]
-        self.assertEqual(ann["status"], "unsupported")
+        self.assertEqual(ann["status"], "ok")
+        self.assertEqual(ann["source"], "claude -p /usage")
+        self.assertEqual(ann["primary"]["id"], "claude-session")
+        self.assertEqual(ann["primary"]["remainingPct"], 15)
         self.assertTrue(ann["cooldown"]["active"])
         self.assertEqual(ann["cooldown"]["kind"], "limit")
         self.assertEqual(ann["runCap"], {"used": 0, "limit": 10, "timeoutMinutes": 25, "reached": False})
+
+        # Copilot: unsupported live quota, still reports separate LatchCrew run cap.
+        cop = by_letter["P"]["usage"]
+        self.assertEqual(cop["status"], "unsupported")
+        self.assertEqual(cop["runCap"], {"used": 0, "limit": 4, "timeoutMinutes": 15, "reached": False})
 
         # Codex: 0% remaining quota is advisory only — no state/S.pause file created!
         ben = by_letter["S"]["usage"]
@@ -440,8 +614,8 @@ const staticSnap = {
   readonly: false,
   dispatcher: { running: true, paused: false, warn: "" },
   updater: { configured: true, current_version: "9.1.1", phase: "up_to_date" },
-  usageMeta: { refreshing: false, auto: true, supportedProviders: ["agy", "codex"] },
-  shownAgents: ["A", "S", "G"],
+  usageMeta: { refreshing: false, auto: true, supportedProviders: ["claude", "codex", "agy"] },
+  shownAgents: ["A", "S", "G", "P"],
   parties: {
     A: { name: "Ann", color: "#F59E0B", icon: "◆" },
     S: { name: "Ben", color: "#38BDF8", icon: "▲" },
@@ -457,8 +631,16 @@ const staticSnap = {
       running: false, state: "limited", stateLabel: "LIMITED 12:30 AM", session: "cli",
       status: "", alert: "Usage limit until 12:30 AM", alertKind: "warn", minsAgo: 4,
       usage: {
-        provider: "claude", status: "unsupported", source: "", observedAt: "", stale: false, refreshing: false,
-        summary: "Live quota is not exposed by Claude Code CLI.", note: "Separate run cap.",
+        provider: "claude", status: "ok", source: "claude -p /usage", observedAt: "2026-12-18T03:50:00Z", stale: false, refreshing: false,
+        plan: "", selectedGroup: "Claude Code",
+        primary: { id: "claude-session", label: "5h", name: "Current Session", window: "5h", remainingPct: 15, usedPct: 85, resetsAt: "2026-12-18T05:30:00Z" },
+        buckets: [
+          { id: "claude-session", label: "5h", name: "Current Session", window: "5h", remainingPct: 15, usedPct: 85, resetsAt: "2026-12-18T05:30:00Z" },
+          { id: "claude-weekly-all", label: "7d", name: "Weekly (All Models)", window: "weekly", remainingPct: 60, usedPct: 40, resetsAt: "2026-12-21T21:00:00Z" },
+        ],
+        groups: [{ name: "Claude Code", buckets: [
+          { id: "claude-session", label: "5h", name: "Current Session", window: "5h", remainingPct: 15, usedPct: 85, resetsAt: "2026-12-18T05:30:00Z" },
+        ] }],
         runCap: { used: 3, limit: 12, timeoutMinutes: 30, reached: false },
         cooldown: { active: true, kind: "limit", until: "2026-12-18T05:30:00Z", untilLocal: "12:30 AM", reason: "limit hit" },
       },
@@ -494,6 +676,17 @@ const staticSnap = {
         ],
         groups: [{ name: "Gemini Models", buckets: [{ id: "gemini-5h", label: "5h", name: "Five Hour Limit Remaining", window: "5h", remainingPct: 89, usedPct: 11, resetsAt: "2026-12-18T05:45:31Z" }] }],
         runCap: { used: 1, limit: 12, timeoutMinutes: 30, reached: false },
+        cooldown: { active: false, kind: "", until: "", untilLocal: "", reason: "" },
+      },
+    },
+    {
+      letter: "P", name: "Copilot", role: "GitHub Copilot", color: "#EC4899", icon: "■",
+      running: false, state: "idle", stateLabel: "SEEN 5m", session: "cli",
+      status: "Ready", alert: "", alertKind: "", minsAgo: 5,
+      usage: {
+        provider: "copilot", status: "unsupported", source: "", observedAt: "", stale: false, refreshing: false,
+        summary: "Live quota is not exposed by GitHub Copilot CLI.", note: "Separate run cap.",
+        runCap: { used: 0, limit: 12, timeoutMinutes: 30, reached: false },
         cooldown: { active: false, kind: "", until: "", untilLocal: "", reason: "" },
       },
     },
@@ -581,6 +774,7 @@ class UsageUiTests(unittest.TestCase):
         data = json.loads(res.stdout)
         grid = data["gridHtml"]
         self.assertIn("Quota: N/A", grid)
+        self.assertIn("15%", grid)
         self.assertIn("89%", grid)
         self.assertIn("stale", grid)
         self.assertIn("6/6h", grid)
@@ -593,8 +787,9 @@ class UsageUiTests(unittest.TestCase):
         self.assertIn("LatchCrew Run Cap", modal)
         self.assertIn("Dispatcher Cooldown", modal)
         self.assertIn("Plus", modal)
+        self.assertIn("claude -p /usage", modal)
         self.assertIn("Limited until 12:30 AM", modal)
-        self.assertIn("Live quota is not exposed by Claude Code CLI.", modal)
+        self.assertIn("Live quota is not exposed by GitHub Copilot CLI.", modal)
 
 
 if __name__ == "__main__":
