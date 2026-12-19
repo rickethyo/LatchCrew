@@ -6,6 +6,9 @@
   const state = {
     settings: null,           // what Settings shows (get_settings)
     settingsSection: "general",
+    localMods: null,          // Settings > Local Mods & Privacy payload
+    localModsPreview: null,   // latest preview_local_mods_snapshot payload
+    localModsPreviewTab: "brief",
     snap: null,
     filterAgent: "",
     filterKind: "",
@@ -5479,8 +5482,11 @@
   }
 
   // ---- Settings (one menu for what used to be spread over slash commands and config files) ----
-  const SETTINGS_SECTIONS = ["general", "agents", "dispatcher", "names", "projects", "sync", "updates", "about"];
-  const SETTINGS_ALIASES = { appearance: "general", theme: "general", timing: "dispatcher", project: "projects", update: "updates" };
+  const SETTINGS_SECTIONS = ["general", "agents", "dispatcher", "names", "projects", "sync", "updates", "localmods", "about"];
+  const SETTINGS_ALIASES = {
+    appearance: "general", theme: "general", timing: "dispatcher", project: "projects", update: "updates",
+    mods: "localmods", "local-mods": "localmods", privacy: "localmods", reapply: "localmods",
+  };
 
   function showSettingsSection(name) {
     const want = String(name || "").toLowerCase();
@@ -5494,6 +5500,7 @@
     });
     modal.querySelectorAll(".settings-pane").forEach((p) => { p.hidden = p.dataset.pane !== sec; });
     if (sec === "projects") renderSettingsProject();
+    if (sec === "localmods") loadLocalMods();
   }
 
   async function openSettings(section = "") {
@@ -5717,7 +5724,315 @@
     $("settings-modal").hidden = true;
   }
 
+  // ---- Live-install guardrails, privacy verification, local mod snapshots, and Reapply flow (R147 + R150) ----
+  function renderLocalModsBanner(snap) {
+    const lm = (snap && snap.localMods) || {};
+    const banner = $("local-mods-banner");
+    if (banner) {
+      const show = Boolean(lm.hasOverwritableChanges && lm.guardEnabled !== false && !lm.dismissed);
+      banner.hidden = !show;
+      if (show) {
+        const n = Number(lm.overwritableCount || lm.changedCount || 0);
+        $("lm-banner-text").textContent =
+          `${n} local edit${n === 1 ? "" : "s"} in your live LatchCrew install — stays 100% on your PC (never visible to developers); updates may overwrite modified files.`;
+      }
+    }
+    const updNote = $("upd-local-mods-note");
+    if (updNote) {
+      const showUpd = Boolean(lm.hasOverwritableChanges);
+      updNote.hidden = !showUpd;
+      if (showUpd) {
+        const n = Number(lm.overwritableCount || 0);
+        $("upd-local-mods-text").textContent =
+          `${n} local live-install modification${n === 1 ? "" : "s"} detected. ${
+            lm.autoSnapshotOnUpdate ? "LatchCrew will save a local pre-update snapshot before updating" : "Save a local snapshot first"
+          }, then use Reapply Local Customizations after updating.`;
+      }
+    }
+  }
+
+  async function loadLocalMods() {
+    if (!api() || !api().get_local_mods) {
+      const sum = $("lm-privacy-summary");
+      if (sum) sum.textContent = "Local Mods & Privacy inspection is unavailable in this preview.";
+      return;
+    }
+    const res = await api().get_local_mods();
+    if (!res || !res.ok) {
+      showToast((res && res.output) || "Could not load Local Mods status.", true);
+      return;
+    }
+    state.localMods = res;
+    renderLocalMods();
+  }
+
+  function renderLocalModsPreviewTab() {
+    const p = state.localModsPreview;
+    const wrap = $("lm-preview-wrap");
+    if (!wrap) return;
+    if (!p || !p.ok) {
+      wrap.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+    const tab = state.localModsPreviewTab || "brief";
+    wrap.querySelectorAll(".lm-preview-tab").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.lmTab === tab);
+    });
+    const text = tab === "diff"
+      ? (p.diff || "")
+      : (tab === "settings" ? JSON.stringify(p.settings || {}, null, 2) : (p.brief || ""));
+    $("lm-preview-text").textContent = text;
+    const badge = $("lm-preview-privacy");
+    const priv = p.privacy || {};
+    badge.textContent = priv.ok ? "✓ Privacy Verified" : "⚠ Review Flagged Items";
+    badge.className = "lm-badge " + (priv.ok ? "is-ok" : "is-warn");
+    $("btn-lm-copy-brief").disabled = !p.brief;
+  }
+
+  async function refreshReapplyPreview() {
+    const snapSel = $("lm-reapply-snapshot");
+    const agentSel = $("lm-reapply-agent");
+    const preview = $("lm-reapply-preview");
+    const btn = $("btn-lm-reapply-start");
+    if (!snapSel || !agentSel || !preview || !btn) return;
+    const ro = Boolean(state.localMods && state.localMods.readonly);
+    const sid = snapSel.value;
+    const letter = agentSel.value;
+    if (!sid || !letter || !api() || !api().preview_reapply_flow) {
+      preview.hidden = true;
+      btn.disabled = true;
+      return;
+    }
+    const res = await api().preview_reapply_flow(letter, sid);
+    if (!res || !res.ok) {
+      preview.textContent = (res && res.output) || "Preview unavailable.";
+      preview.hidden = false;
+      btn.disabled = true;
+      return;
+    }
+    const files = (res.attachments || []).map((p) => p.split(/[\\/]/).pop()).join(", ");
+    preview.textContent = `${res.subject}\n\n${res.body}\n\nAttachments: ${files || "none"}`;
+    preview.hidden = false;
+    btn.disabled = ro;
+  }
+
+  function renderLocalMods() {
+    const d = state.localMods;
+    if (!d) return;
+    const ro = Boolean(d.readonly);
+    const priv = d.privacy || {};
+    const pBadge = $("lm-privacy-badge");
+    pBadge.textContent = priv.ok ? "✓ Verified Local" : "⚠ Attention";
+    pBadge.className = "lm-badge " + (priv.ok ? "is-ok" : "is-warn");
+    $("lm-privacy-summary").textContent = priv.summary || "";
+    $("lm-privacy-checks").innerHTML = (priv.checks || []).map((c) => `
+      <li class="lm-check-item ${c.ok ? "is-ok" : "is-warn"}">
+        <span class="lm-check-mark" aria-hidden="true">${c.ok ? "✓" : "⚠"}</span>
+        <div>
+          <div class="lm-check-label">${esc(c.label)}</div>
+          <div class="lm-check-detail">${esc(c.detail)}</div>
+        </div>
+      </li>`).join("");
+
+    const drift = d.drift || {};
+    const dBadge = $("lm-drift-badge");
+    if (drift.hasOverwritableChanges) {
+      dBadge.textContent = `${drift.overwritableCount} Modified`;
+      dBadge.className = "lm-badge is-warn";
+    } else if (drift.hasChanges) {
+      dBadge.textContent = `${drift.userEditableCount} Custom`;
+      dBadge.className = "lm-badge is-ok";
+    } else {
+      dBadge.textContent = "✓ Official Match";
+      dBadge.className = "lm-badge is-ok";
+    }
+    $("lm-drift-summary").innerHTML = `
+      <div class="settings-kv"><span>Baseline version</span><span>${esc(formatVersion(drift.baselineVersion || d.version))}</span></div>
+      <div class="settings-kv"><span>Persistent storage</span><span class="settings-mono">state/ui-prefs.json, state/local-mods/</span></div>
+      <div class="settings-kv"><span>Live install status</span><span>${
+        drift.hasOverwritableChanges
+          ? `${esc(drift.overwritableCount)} shipped file(s) modified locally (updates may overwrite them)`
+          : (drift.hasChanges ? `${esc(drift.userEditableCount)} user-editable customization(s) preserved on update` : "All shipped files match the official release.")
+      }${drift.isDevCheckout ? " · Source git checkout detected for app UI" : ""}</span></div>`;
+
+    const files = drift.files || [];
+    $("lm-drift-list").innerHTML = files.length
+      ? files.map((f) => `
+          <div class="lm-drift-row">
+            <span class="lm-scope-pill">${esc(f.scope)}</span>
+            <span class="settings-mono lm-drift-path">${esc(f.path)}</span>
+            <span class="lm-status-pill">${esc(f.status)}</span>
+            <span class="lm-ow-pill ${f.overwrittenOnUpdate ? "is-warn" : "is-ok"}">${f.overwrittenOnUpdate ? "overwritten on update" : "kept on update"}</span>
+          </div>`).join("")
+      : "";
+
+    const prefs = d.prefs || {};
+    const guardEl = $("lm-guard-toggle");
+    const autoEl = $("lm-auto-snap-toggle");
+    guardEl.checked = prefs.guard_live_install !== false;
+    guardEl.disabled = ro;
+    autoEl.checked = prefs.auto_snapshot_on_update !== false;
+    autoEl.disabled = ro;
+    $("btn-lm-save-snap").disabled = ro;
+    $("btn-lm-export-zip").disabled = ro;
+
+    const noteEl = $("lm-brief-note");
+    if (!noteEl.value && prefs.default_note) noteEl.value = prefs.default_note;
+
+    const snaps = d.snapshots || [];
+    const snapSel = $("lm-reapply-snapshot");
+    const prevSnap = snapSel.value;
+    snapSel.innerHTML = snaps.length
+      ? snaps.map((s) => {
+          const tag = s.trigger === "pre_update" ? " [pre-update]" : "";
+          return `<option value="${esc(s.id)}">${esc(s.id)}${esc(tag)} · v${esc(s.version)} · ${esc(s.changedCount)} file(s)</option>`;
+        }).join("")
+      : `<option value="">No saved snapshots yet — save one above first</option>`;
+    if (prevSnap && snaps.some((s) => s.id === prevSnap)) snapSel.value = prevSnap;
+    snapSel.disabled = !snaps.length;
+
+    const agents = d.agents || [];
+    const agentSel = $("lm-reapply-agent");
+    const prevAgent = agentSel.value;
+    agentSel.innerHTML = agents.length
+      ? agents.map((a) => `<option value="${esc(a.letter)}">${esc(a.icon || "")} ${esc(a.name)} (${esc(a.letter)})</option>`).join("")
+      : `<option value="">No enabled agents configured</option>`;
+    if (prevAgent && agents.some((a) => a.letter === prevAgent)) agentSel.value = prevAgent;
+    agentSel.disabled = !agents.length;
+
+    renderLocalModsPreviewTab();
+    refreshReapplyPreview();
+  }
+
+  function wireLocalMods() {
+    const bannerOpen = $("btn-lm-banner-open");
+    if (bannerOpen) bannerOpen.addEventListener("click", () => openSettings("localmods"));
+    const bannerDismiss = $("btn-lm-banner-dismiss");
+    if (bannerDismiss) {
+      bannerDismiss.addEventListener("click", async () => {
+        const hash = state.snap && state.snap.localMods ? state.snap.localMods.driftHash : "";
+        $("local-mods-banner").hidden = true;
+        if (hash && api() && api().dismiss_local_mods_banner) {
+          await api().dismiss_local_mods_banner(hash);
+        }
+      });
+    }
+    const updOpenLm = $("btn-upd-open-local-mods");
+    if (updOpenLm) {
+      updOpenLm.addEventListener("click", () => {
+        $("update-modal").hidden = true;
+        openSettings("localmods");
+      });
+    }
+    const refreshBtn = $("btn-lm-refresh");
+    if (refreshBtn) refreshBtn.addEventListener("click", () => loadLocalMods());
+
+    const guardToggle = $("lm-guard-toggle");
+    if (guardToggle) {
+      guardToggle.addEventListener("change", async () => {
+        if (!api() || !api().save_local_mods_prefs) return;
+        const res = await api().save_local_mods_prefs({ guard_live_install: guardToggle.checked });
+        showToast(res && res.ok ? (guardToggle.checked ? "Live-install guardrail enabled." : "Live-install guardrail disabled.") : ((res && res.output) || "Could not save."), !(res && res.ok));
+        if (res && res.ok) refresh(false);
+      });
+    }
+    const autoToggle = $("lm-auto-snap-toggle");
+    if (autoToggle) {
+      autoToggle.addEventListener("change", async () => {
+        if (!api() || !api().save_local_mods_prefs) return;
+        const res = await api().save_local_mods_prefs({ auto_snapshot_on_update: autoToggle.checked });
+        showToast(res && res.ok ? (autoToggle.checked ? "Pre-update local snapshot enabled." : "Pre-update local snapshot disabled.") : ((res && res.output) || "Could not save."), !(res && res.ok));
+      });
+    }
+    const openFolder = $("btn-lm-open-folder");
+    if (openFolder) {
+      openFolder.addEventListener("click", async () => {
+        if (!api() || !api().open_local_mods_folder) return;
+        const res = await api().open_local_mods_folder();
+        showToast((res && res.output) || "", !(res && res.ok));
+      });
+    }
+    const previewBtn = $("btn-lm-preview");
+    if (previewBtn) {
+      previewBtn.addEventListener("click", async () => {
+        if (!api() || !api().preview_local_mods_snapshot) return;
+        const res = await api().preview_local_mods_snapshot($("lm-brief-note").value || "");
+        if (res && res.ok) {
+          state.localModsPreview = res;
+          state.localModsPreviewTab = "brief";
+          renderLocalModsPreviewTab();
+        } else {
+          showToast((res && res.output) || "Could not preview snapshot.", true);
+        }
+      });
+    }
+    const previewTabs = $("lm-preview-tabs");
+    if (previewTabs) {
+      previewTabs.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-lm-tab]");
+        if (!btn) return;
+        state.localModsPreviewTab = btn.dataset.lmTab;
+        renderLocalModsPreviewTab();
+      });
+    }
+    const saveSnapBtn = $("btn-lm-save-snap");
+    if (saveSnapBtn) {
+      saveSnapBtn.addEventListener("click", async () => {
+        if (!api() || !api().save_local_mods_snapshot) return;
+        const res = await api().save_local_mods_snapshot($("lm-brief-note").value || "");
+        showToast((res && res.output) || "Saved local snapshot.", !(res && res.ok));
+        if (res && res.ok) {
+          await loadLocalMods();
+          refresh(false);
+        }
+      });
+    }
+    const exportBtn = $("btn-lm-export-zip");
+    if (exportBtn) {
+      exportBtn.addEventListener("click", async () => {
+        if (!api() || !api().export_local_mods_bundle) return;
+        const res = await api().export_local_mods_bundle("", $("lm-brief-note").value || "");
+        showToast((res && res.output) || "Exported local zip.", !(res && res.ok));
+        if (res && res.ok) {
+          await loadLocalMods();
+          refresh(false);
+        }
+      });
+    }
+    const copyBriefBtn = $("btn-lm-copy-brief");
+    if (copyBriefBtn) {
+      copyBriefBtn.addEventListener("click", () => {
+        if (state.localModsPreview && state.localModsPreview.brief) {
+          copyText(state.localModsPreview.brief, "Copied local modifications brief Markdown");
+        }
+      });
+    }
+    const snapSel = $("lm-reapply-snapshot");
+    if (snapSel) snapSel.addEventListener("change", () => refreshReapplyPreview());
+    const agentSel = $("lm-reapply-agent");
+    if (agentSel) agentSel.addEventListener("change", () => refreshReapplyPreview());
+    const reapplyBtn = $("btn-lm-reapply-start");
+    if (reapplyBtn) {
+      reapplyBtn.addEventListener("click", async () => {
+        if (!api() || !api().start_reapply_flow) return;
+        const letter = $("lm-reapply-agent").value;
+        const sid = $("lm-reapply-snapshot").value;
+        if (!letter || !sid) return;
+        reapplyBtn.disabled = true;
+        const res = await api().start_reapply_flow(letter, sid);
+        showToast((res && res.output) || "Started Reapply flow.", !(res && res.ok));
+        reapplyBtn.disabled = false;
+        if (res && res.ok) {
+          closeSettings();
+          refresh(true);
+        }
+      });
+    }
+  }
+
   function wireSettings() {
+    wireLocalMods();
     const modal = $("settings-modal");
     modal.querySelectorAll(".settings-nav-item").forEach((b) => {
       b.addEventListener("click", () => showSettingsSection(b.dataset.section));
@@ -5823,6 +6138,7 @@
       syncPartiesFromSnapshot(snap);
       renderTopbar(snap);
       renderUpdater(snap);
+      renderLocalModsBanner(snap);
       if (window.LatchSync) window.LatchSync.render(snap);
       renderSettingsLive();
       renderAgents(snap);
@@ -6076,6 +6392,7 @@
       { group: "Actions", icon: "↻", title: "Refresh Live CLI Quota", sub: "Poll provider quota for active agents now", run: () => triggerUsageRefresh(true) },
       { group: "Actions", icon: "📂", title: "Switch Project / Repository", sub: "Choose the active repository and worktrees", kbd: "Ctrl+O", run: () => { const chip = $("project-chip"); if (chip) chip.click(); } },
       { group: "Actions", icon: "⚙", title: "Open Settings", sub: "Appearance, agents, dispatcher, names, sync, updates", kbd: "Ctrl+,", run: () => openSettings() },
+      { group: "Actions", icon: "🛡", title: "Local Mods & Privacy", sub: "Live-install guardrails, privacy verification, mod brief export, and Reapply flow", run: () => openSettings("localmods") },
       { group: "Actions", icon: "↻", title: "Run Doctor Checks", sub: "Verify bus, checkouts, branches, and agent CLIs", kbd: "/doctor", run: () => runDoctorCommand() },
       { group: "Actions", icon: "⟳", title: "Sync All Repositories", sub: "Fetch, fast-forward, and realign agent branches", kbd: "/sync", run: () => runSyncCommand() },
       { group: "Actions", icon: "↑", title: "Check for Updates", sub: "Open LatchCrew Updates dialog", kbd: "/update", run: () => openUpdateModal(false) },

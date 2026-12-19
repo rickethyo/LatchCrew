@@ -27,6 +27,7 @@ def is_latchcrew_bus(folder):
 
 
 def copy_core(core, destination):
+    core, destination = Path(core), Path(destination).resolve()
     for name in CORE_FILES:
         target = destination / name
         if name in USER_FILES and target.is_file(): continue
@@ -40,11 +41,23 @@ def initialize_bus(destination, core, owner_name=None):
     destination, core = Path(destination).resolve(), Path(core).resolve()
     missing = [f for f in CORE_FILES if not (core / f).is_file()]
     if missing: raise ValueError("incomplete bus core: " + ", ".join(missing))
-    if destination.exists() and any(destination.iterdir()) and not is_latchcrew_bus(destination):
+    existing = destination.exists() and is_latchcrew_bus(destination)
+    if destination.exists() and any(destination.iterdir()) and not existing:
         raise ValueError("choose an empty folder or an existing LatchCrew bus")
     destination.mkdir(parents=True, exist_ok=True)
-    copy_core(core, destination)
     for name in ("msgs", "claims", "state", "tasks", "Logs"): (destination / name).mkdir(exist_ok=True)
+    if existing:
+        try:
+            import local_mods
+            local_mods.auto_snapshot_before_update(destination, core_dir=core)
+        except Exception:
+            pass
+    copy_core(core, destination)
+    try:
+        import local_mods
+        local_mods.record_baseline(destination, core_dir=core)
+    except Exception:
+        pass
     if owner_name:
         import party_names
         found = party_names.save(destination, {"R": owner_name})

@@ -30,8 +30,9 @@ Press **⚙ Settings** in the console header (or Ctrl+, or type `/settings`) for
 - **Names and letters:** update your display name, agent display names, and letters anytime. Any party can have any letter except D (yours is U until you pick one); existing message IDs and history stay intact, and upgrades preserve `names.json` and any existing `message-prefixes.json`.
 - **Experimental agents:** GitHub Copilot CLI (P) and Grok Build (X) can be added in Setup. They start turned off.
 - **Projects, Sync, Updates, About:** the active project, the last sync, the installed and latest version (checked at startup and then every hour while the console is open; a new version shows a notice, the ↑ button at the top and a flashing taskbar button), and the bus folder, with buttons to open the full Projects and Updates screens, sync, run Doctor or open the bus folder.
+- **Local Mods & Privacy:** keeps your live-install guardrails, verifiable zero-telemetry privacy checks, local snapshot/brief export, and premade **Reapply Local Customizations** agent flow in one place. All customization preferences and snapshots live under `<bus>/state/local-mods/` alongside `<bus>/state/ui-prefs.json` so they survive updates. Nothing is ever uploaded automatically; exports write a scrubbed local `.zip` (`BRIEF.md`, unified `changes.diff.txt`, and `settings-snapshot.json`) that you can review before sharing on GitHub or reapplying after an update. When an update overwrites modified bus files, LatchCrew automatically saves a local pre-update snapshot first (configurable).
 
-Settings writes the same files as before (`agents.json` with a backup in `state/config-backups`, and `names.json`), so editing them by hand still works. It refuses to save over an `agents.json` that changed since Settings opened. `/agents` opens the Agents section.
+Settings writes the same files as before (`agents.json` with a backup in `state/config-backups`, and `names.json`), so editing them by hand still works. It refuses to save over an `agents.json` that changed since Settings opened. `/agents` opens the Agents section; `/settings localmods` opens Local Mods & Privacy.
 
 ## Console Workspace
 

@@ -105,6 +105,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         return 0
     os.environ["LATCHCREW_RUN_ID"] = uuid.uuid4().hex
+    if getattr(sys, "frozen", False):
+        os.environ["LATCHCREW_APP_DIR"] = str(Path(sys.executable).resolve().parent)
     bus_dir = resolve_bus_dir(args.bus_dir)
     logger = configure_logging(bus_dir, readonly=args.readonly)
     if args.lifecycle_probe:
@@ -133,6 +135,8 @@ def start_services(bridge, bus_dir, logger):
     if (Path(bus_dir) / "agents.json").is_file():   # nothing to dispatch before agents are set up
         result = bridge.launch_dispatcher()
         if not result.get("ok"): logger.warning("dispatcher not started: %s", result.get("output"))
+    if hasattr(bridge, "ensure_local_mods_baseline"):
+        bridge.ensure_local_mods_baseline()
     bridge.start_doctor()
     bridge.check_updates()
     if hasattr(bridge, "start_update_schedule"):
