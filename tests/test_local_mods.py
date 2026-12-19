@@ -176,6 +176,22 @@ class LocalModsCoreTests(unittest.TestCase):
         sdir, _ = local_mods.resolve_snapshot_dir(self.bus, snaps[0]["id"])
         self.assertIn("local customization before upgrade", (sdir / "changes.diff.txt").read_text(encoding="utf-8"))
 
+    def test_lf_markdown_sources_match_copied_bus_baseline(self):
+        # Simulate CI checkouts where core/*.md files use LF line endings on Windows.
+        lf_core = self.tmp / "lf-core"
+        lf_core.mkdir()
+        for name in install_v8.CORE_FILES:
+            src = self.core / name
+            if name.endswith(".md"):
+                (lf_core / name).write_bytes(src.read_bytes().replace(b"\r\n", b"\n"))
+            else:
+                shutil.copy2(src, lf_core / name)
+        lf_bus = self.tmp / "lf-bus"
+        install_v8.initialize_bus(lf_bus, lf_core)
+        drift = local_mods.scan_drift(lf_bus, core_dir=lf_core, app_root=self.fake_app)
+        self.assertFalse(drift["hasChanges"], drift["files"])
+        self.assertFalse(drift["hasOverwritableChanges"], drift["files"])
+
 
 class GuardrailsAndReapplyBridgeTests(unittest.TestCase):
     def setUp(self):

@@ -143,11 +143,10 @@ def _atomic_write_text(target: Path, text: str) -> None:
 
 
 def _expected_bus_bytes(core_dir: Path, name: str, bus_dir: Path) -> bytes:
-    raw = (core_dir / name).read_bytes()
     if name.endswith(".md"):
-        text = raw.decode("utf-8").replace("{{BUS}}", str(bus_dir.resolve()))
-        return text.encode("utf-8")
-    return raw
+        text = (core_dir / name).read_text(encoding="utf-8").replace("{{BUS}}", str(bus_dir.resolve()))
+        return text.replace("\n", os.linesep).encode("utf-8")
+    return (core_dir / name).read_bytes()
 
 
 def _collect_app_files(app_root: Path) -> dict[str, Path]:

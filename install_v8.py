@@ -27,6 +27,7 @@ def is_latchcrew_bus(folder):
 
 
 def copy_core(core, destination):
+    core, destination = Path(core), Path(destination).resolve()
     for name in CORE_FILES:
         target = destination / name
         if name in USER_FILES and target.is_file(): continue
