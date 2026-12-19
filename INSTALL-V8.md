@@ -73,3 +73,7 @@ messages were numbered from the owner's name (Mia: M1) keeps that letter.
 
 Upgrading: run the newer setup program. Your messages, settings, `names.json`, and any existing `message-prefixes.json` are kept.
 Uninstalling keeps the data folder; delete it yourself if you don't want it.
+
+## Visible sync feedback
+
+Run `/sync` or choose Sync now. A compact panel above the workspace shows discovery, the current checkout and completed count, then keeps the summary and expandable per-repository results. This feedback is visible even when Conversation hides system messages. Failed and interrupted runs stay visible; run `/sync` again to retry.

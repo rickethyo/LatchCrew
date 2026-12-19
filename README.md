@@ -87,6 +87,9 @@ Bundled components keep their own licenses: [third-party notices](THIRD-PARTY-NO
 
 ## Sync All Repos (built in)
 
+Sync shows a compact progress panel above Work and Conversation: discovery, the current checkout, and the number checked. Expand **Repository results** for each checkout's outcome. The final summary stays visible even with **Show system** off; a failed or interrupted run is identified explicitly. The full log and bus summary are still kept.
+
+
 `/sync` in the console (or **Sync now** in Settings) fetches each agent's working folder and each project folder, and fast-forwards the ones that are clean, have an upstream and haven't diverged. It never switches branches, merges, rebases, resets, stashes or forces. A summary is posted to the bus and the full result goes to `Logs/sync.log`. It runs at most once a minute.
 
 There is no settings file to maintain. For anything else, say what you want in plain words, for example `/sync my work folders on D:`, and an agent works out the folders live, shows you the list with a dry run, then runs it. Agents and power users can pass the exact options: `bus.py sync --root DIR` (repeatable), `--only-roots`, `--depth N`, `--protect PATH` (an update that would delete it is skipped) and `--dry-run`. `/sync --root DIR ...` takes the same options.
