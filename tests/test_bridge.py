@@ -82,6 +82,55 @@ class BridgeTests(unittest.TestCase):
             path.write_text(malformed)
             self.assertEqual(self.bridge.get_snapshot()["sync"], {})
 
+    def test_work_resolution_closes_questions_preserves_evidence_and_reopens(self):
+        for outcome in ("released", "not_pursuing", "informational"):
+            result = self.bridge.resolve_work(self.s1, outcome)
+            self.assertTrue(result["ok"], result)
+            item = next(i for i in self.bridge.get_snapshot()["workItems"] if i["id"] == self.s1)
+            self.assertEqual(item["resolution"]["outcome"], outcome)
+            self.assertEqual(item["openAsks"], [])
+            self.assertNotEqual(item["released"], "verified")
+            self.assertIn(self.s1, {m.id for m in self.bridge._bus.load()})
+        self.assertTrue(self.bridge.resolve_work(self.s1, "")["ok"])
+        item = next(i for i in self.bridge.get_snapshot()["workItems"] if i["id"] == self.s1)
+        self.assertEqual(item["resolution"], {})
+        self.assertFalse(self.bridge.resolve_work(self.s1, "invalid")["ok"])
+        self.assertFalse(self.bridge.resolve_work("S999999", "released")["ok"])
+        self.bridge.readonly = True
+        self.assertFalse(self.bridge.resolve_work(self.s1, "released")["ok"])
+
+    def test_new_open_question_resurfaces_resolved_work(self):
+        self.assertTrue(self.bridge.resolve_work(self.s1, "informational")["ok"])
+        self.bridge._bus.post("R", self.bridge._bus.NAMES["S"], "ask", "Follow up on this work", re_=self.s1)
+        item = next(i for i in self.bridge.get_snapshot()["workItems"] if i["id"] == self.s1)
+        self.assertTrue(item["openAsks"])
+        self.assertEqual(item["resolution"], {})
+        self.assertTrue(self.bridge.resolve_work(self.s1, "not_pursuing")["ok"])
+        self.bridge._bus.post("R", self.bridge._bus.NAMES["S"], "handoff", "New work for this thread",
+                              re_=self.s1, extra={"purpose": "work"})
+        item = next(i for i in self.bridge.get_snapshot()["workItems"] if i["id"] == self.s1)
+        self.assertEqual(item["resolution"], {})
+
+
+    def test_assigning_work_creates_named_handoff_and_owner(self):
+        from unittest.mock import patch
+        with patch.object(self.bridge, "_configured_agents_map", return_value={"S": {"enabled": True}, "G": {"enabled": False}}):
+            self.assertFalse(self.bridge.assign_work(self.s1, "G")["ok"])
+            self.assertFalse(self.bridge.assign_work(self.s1, "R")["ok"])
+            result = self.bridge.assign_work(self.s1, "S")
+            self.assertTrue(result["ok"], result)
+            item = next(i for i in self.bridge.get_snapshot()["workItems"] if i["id"] == self.s1)
+            self.assertEqual(item["owner"], "S")
+            agents = {a["letter"]: a for a in self.bridge.get_snapshot()["agents"]}
+            self.assertTrue(agents["S"]["canLead"])
+            self.assertFalse(agents["R"]["canLead"])
+            self.assertEqual(item["openAsks"], [])
+            handoff = next(m for m in reversed(self.bridge._bus.load()) if m.kind == "handoff")
+            self.assertEqual(handoff.to, [self.bridge._bus.NAMES["S"]])
+            self.assertEqual(handoff.fields["purpose"], "work")
+            self.bridge.readonly = True
+            self.assertFalse(self.bridge.assign_work(self.s1, "S")["ok"])
+
     def test_snapshot_is_json_serializable(self):
         snap = self.bridge.get_snapshot()
         encoded = json.dumps(snap)

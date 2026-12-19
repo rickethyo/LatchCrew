@@ -77,3 +77,9 @@ Uninstalling keeps the data folder; delete it yourself if you don't want it.
 ## Visible sync feedback
 
 Run `/sync` or choose Sync now. A compact panel above the workspace shows discovery, the current checkout and completed count, then keeps the summary and expandable per-repository results. This feedback is visible even when Conversation hides system messages. Failed and interrupted runs stay visible; run `/sync` again to retry.
+
+## Resolving work
+
+Choose a card, select Released, Not pursuing or Informational only in the Inspector, then Resolve. The Resolved filter keeps these cards available with Reopen; no message history is deleted. Open questions ask for confirmation before closing. Owner release decisions remain separate from verified release evidence.
+
+Choose an enabled Team leader in the Work Inspector and Assign to hand that item to one agent. Reassign changes the leader. This is a real work handoff, not only a display label.

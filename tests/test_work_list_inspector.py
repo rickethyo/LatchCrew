@@ -824,6 +824,28 @@ Promise.resolve().then(async () => {
   cmdInp.dispatch("keydown", { key: "Enter", shiftKey: true });
   assert(cmdInp.value === "First line", "Shift+Enter in #cmd-input must NOT clear/submit the draft");
 
+  // Owner dispositions leave normal views, remain inspectable under Resolved, and restore cleanly.
+  const dispositionItem = snap.workItems.find((i) => i.id === "R1");
+  function filterWork(key) {
+    elements.get("work-stage-filters").dispatch("click", { target: {
+      closest() { return { dataset: { workStage: key } }; }
+    }});
+  }
+  for (const [outcome, label] of [["released", "Released"], ["not_pursuing", "Not pursuing"], ["informational", "Informational"]]) {
+    dispositionItem.resolution = { outcome, label };
+    filterWork("");
+    assert(!elements.get("work-list").innerHTML.includes(dispositionItem.title), "Resolved cards must leave normal Work views");
+    filterWork("resolved");
+    const resolvedHtml = elements.get("work-list").innerHTML;
+    assert(resolvedHtml.includes(dispositionItem.title), "Resolved filter must retain the card");
+    assert(resolvedHtml.includes(label), "Resolved card must display its disposition");
+    assert(!resolvedHtml.includes("Doctor skips removed agents"), "Resolved filter must exclude active cards");
+  }
+  dispositionItem.resolution = {};
+  filterWork("");
+  assert(elements.get("work-list").innerHTML.includes(dispositionItem.title), "Reopened cards return to normal Work views");
+  assert(elements.has("work-leader") && elements.has("btn-work-assign"), "Inspector needs team leader assignment controls");
+
   console.log("PHASE4_WORK_INSPECTOR_OK");
 }).catch((err) => {
   console.error(err);

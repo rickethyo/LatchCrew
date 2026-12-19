@@ -48,6 +48,14 @@ Copilot shows the account's Chat plan entitlement for AI credit billing or Premi
 
 Click any agent's quota line in the Crew rail, press **◔** in the Crew header, or type `/usage` to inspect all quota windows, reset times, cached freshness (`stale` if a refresh fails), hourly run caps, and cooldown state. Usage polling is advisory, uses local CLI sign-in with zero token spend, caches results per provider, and refreshes automatically after a headless run finishes or when you press **↻**; actual dispatcher pauses remain driven by `core/limits.py`.
 
+## Assigning work
+
+Select an unassigned item, choose an enabled **Team leader** in the Inspector, and click **Assign**. This creates a named work handoff, closes the previous open questions in that thread, and shows the selected agent as its owner. **Reassign** transfers leadership with another handoff. Assigning a resolved item restores it to the active list. Existing running agents are not stopped automatically.
+
+## Resolving Work items
+
+Select a Work card and choose **Resolve** in the Inspector: **Released**, **Not pursuing**, or **Informational only**. It moves out of the normal work views into **Resolved**, where **Reopen** restores it. Messages and evidence stay intact; Released is an owner decision, not a substitute for verified GitHub release evidence. Open questions require confirmation before they are closed. Resolving does not stop a running agent; a new open question in the thread brings it back into active work. Reopening restores the card without re-dispatching its old questions.
+
 ## User replies and feed history
 
 Agents stay available after asking the owner a question. Set **Wait for your reply for** in Settings > Dispatcher, or `owner_reply_wait_seconds` in the bus's `agents.json`, to choose the window (default 180 seconds, maximum 1800). Sign-off waits for the remaining window or returns when a new message needs handling. Timeout leaves the question open and never grants approval.

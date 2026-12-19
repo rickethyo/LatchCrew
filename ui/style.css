@@ -10623,3 +10623,7 @@ html[data-theme="light"] .lm-ow-pill.is-ok { color: #0F7B0F; }
 .sync-progress-panel summary { cursor: pointer; margin-top: 6px; }
 .sync-progress-panel ul { max-height: 150px; overflow: auto; padding-left: 18px; margin: 6px 0 0; }
 .sync-progress-panel li { overflow-wrap: anywhere; margin: 4px 0; }
+
+.work-assign-controls, .work-resolve-controls { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:10px; font-size:12px; }
+.work-assign-controls select, .work-resolve-controls select { min-width:0; max-width:100%; background:var(--surface-1); color:var(--text-1); border:1px solid var(--hair); border-radius:6px; padding:4px; }
+#work-resolution-label { color:var(--text-muted); overflow-wrap:anywhere; }

@@ -1680,6 +1680,11 @@
   }
 
   function workItemStateMeta(item, snap, overlap) {
+    if (item && item.resolution && item.resolution.outcome) {
+      const released = item.resolution.outcome === "released";
+      return { stage: released ? "released" : item.stage, label: item.resolution.label || "Resolved",
+               cls: released ? "is-ok" : "", blocked: false, running: false };
+    }
     const agents = Array.isArray(snap && snap.agents) ? snap.agents : [];
     const ownerAgent = item && item.owner ? agents.find((a) => a.letter === item.owner) : null;
     const stage = WORK_STAGES.includes(item && item.stage) ? item.stage : "asked";
@@ -1733,6 +1738,9 @@
     const ignoreStageFilter = Boolean(opts && opts.ignoreStageFilter);
     return all.filter((item) => {
       if (!item) return false;
+      const resolved = Boolean(item.resolution && item.resolution.outcome);
+      if (state.workStageFilter === "resolved" ? !resolved : resolved) return false;
+
       if (filterAgentLower) {
         const ownerName = item.owner ? (partyInfo(item.owner).name || item.owner).toLowerCase() : "";
         const ownerLetter = String(item.owner || "").toLowerCase();
@@ -2002,6 +2010,7 @@
       needs: "needs",
       blocked: "blocked",
       shipped: "shipped",
+      resolved: "resolved",
     };
     const next = stageKey ? (map[stageKey] !== undefined ? map[stageKey] : stageKey) : "";
     const allowToggle = opts.toggle !== false;
@@ -3378,7 +3387,7 @@
       triageCount.hidden = needsCount === 0;
     }
 
-    const workItems = Array.isArray(snap.workItems) ? snap.workItems : [];
+    const workItems = filteredWorkItems(snap);
     const item = workItems.find((w) => w && w.id === state.selectedWorkId) || workItems[0] || null;
     if (item && state.selectedWorkId !== item.id) {
       state.selectedWorkId = item.id;
@@ -3403,8 +3412,8 @@
     ensureWorkDetailLoaded(item);
 
     const sig = JSON.stringify([
-      item.id, item.title, item.stage, item.state, item.owner, item.pr, item.commit, item.branch,
-      item.merged, item.released, item.stageVerification, item.evidence,
+      item.id, item.title, item.stage, item.state, item.owner, item.pr, item.commit, item.branch, item.resolution,
+      item.merged, item.released, item.stageVerification, item.evidence, item.resolution,
       branches, overlap, msgs.map((m) => m.id),
       state.inspComposerKind, state.inspComposerTo, state.inspComposerItemId, state.inspComposerPurpose,
     ]);
@@ -3412,6 +3421,20 @@
     state.lastInspectorSig = sig;
 
     // 1. Header
+    const leaderSelect = $("work-leader");
+    const enabledLeaders = (snap.agents || []).filter((a) => a.letter !== "R" && a.canLead !== false && a.enabled !== false);
+    const leaderChoice = leaderSelect.dataset.item === item.id ? leaderSelect.value : item.owner;
+    leaderSelect.innerHTML = enabledLeaders.map((a) => `<option value="${esc(a.letter)}">${esc(a.name)}</option>`).join("");
+    leaderSelect.value = enabledLeaders.some((a) => a.letter === leaderChoice) ? leaderChoice : (enabledLeaders[0] && enabledLeaders[0].letter) || "";
+    leaderSelect.dataset.item = item.id;
+    $("btn-work-assign").disabled = !enabledLeaders.length;
+    $("btn-work-assign").textContent = item.owner ? "Reassign" : "Assign";
+    const resolved = Boolean(item.resolution && item.resolution.outcome);
+    $("btn-work-resolve").hidden = resolved;
+    $("work-resolution").hidden = resolved;
+    $("btn-work-reopen").hidden = !resolved;
+    $("work-resolution-label").textContent = resolved
+      ? `${item.resolution.label} · owner decision` : "";
     const titleEl = $("insp-title");
     if (titleEl) titleEl.textContent = item.title || item.id;
 
@@ -3652,7 +3675,7 @@
   }
 
   function renderWorkTabChrome(snap) {
-    const workItems = Array.isArray(snap && snap.workItems) ? snap.workItems : [];
+    const workItems = (Array.isArray(snap && snap.workItems) ? snap.workItems : []).filter((i) => !(i.resolution && i.resolution.outcome));
     const activeCount = workItems.filter((w) => w && w.stage !== "released" && w.released !== "verified").length;
     const shippedCount = workItems.length - activeCount;
     const workCountEl = $("work-tab-count");
@@ -7213,6 +7236,42 @@
 
     const btnDoctor = $("btn-doctor");
     if (btnDoctor) btnDoctor.addEventListener("click", () => runDoctorCommand());
+
+    async function setWorkResolution(reopen) {
+      const item = (state.snap.workItems || []).find((i) => i.id === state.selectedWorkId);
+      if (!item || !api() || !api().resolve_work) return;
+      const outcome = reopen ? "" : $("work-resolution").value;
+      if (!reopen && item.openAsks && item.openAsks.length &&
+          !window.confirm("Resolve this item and close its open questions? Running agents will not be stopped.")) return;
+      const button = $(reopen ? "btn-work-reopen" : "btn-work-resolve");
+      button.disabled = true;
+      try {
+        const res = await api().resolve_work(item.id, outcome);
+        showToast(res.output, !res.ok);
+        if (res.ok) {
+          state.selectedWorkId = "";
+          state.workStageFilter = reopen ? "" : state.workStageFilter;
+          state.workListSignature = "";
+          await refresh(true);
+        }
+      } catch (error) { showToast(String(error), true); }
+      finally { button.disabled = false; }
+    }
+    $("btn-work-assign").addEventListener("click", async () => {
+      const item = (state.snap.workItems || []).find((i) => i.id === state.selectedWorkId);
+      const leader = $("work-leader").value;
+      if (!item || !leader || !api() || !api().assign_work) return;
+      const button = $("btn-work-assign");
+      button.disabled = true;
+      try {
+        const res = await api().assign_work(item.id, leader);
+        showToast(res.output, !res.ok);
+        if (res.ok) { state.workStageFilter = ""; state.filterAgent = ""; await refresh(true); }
+      } catch (error) { showToast(String(error), true); }
+      finally { button.disabled = false; }
+    });
+    $("btn-work-resolve").addEventListener("click", () => setWorkResolution(false));
+    $("btn-work-reopen").addEventListener("click", () => setWorkResolution(true));
 
     const btnSync = $("btn-sync");
     if (btnSync) btnSync.addEventListener("click", () => runSyncCommand());

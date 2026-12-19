@@ -149,6 +149,7 @@
               <button type="button" class="chip" data-work-stage="merged">Not released</button>
               <button type="button" class="chip" data-work-stage="blocked">Blocked</button>
               <button type="button" class="chip" data-work-stage="shipped">Shipped</button>
+              <button type="button" class="chip" data-work-stage="resolved">Resolved</button>
             </div>
             <div class="work-toolbar-right">
               <button type="button" class="active-filter-pill" id="work-stage-pill" hidden title="Clear exact stage filter"></button>
@@ -397,6 +398,22 @@
           <div class="insp-content" id="insp-content">
             <header class="insp-head" id="insp-head">
               <div class="insp-title" id="insp-title">Select a work item</div>
+              <div class="work-assign-controls">
+                <label for="work-leader">Team leader</label>
+                <select id="work-leader" aria-label="Assign team leader"></select>
+                <button type="button" class="mini-btn" id="btn-work-assign">Assign</button>
+              </div>
+              <div class="work-resolve-controls">
+                <label for="work-resolution">Resolve as</label>
+                <select id="work-resolution" aria-label="Work resolution">
+                  <option value="released">Released</option>
+                  <option value="not_pursuing">Not pursuing</option>
+                  <option value="informational">Informational only</option>
+                </select>
+                <button type="button" class="mini-btn" id="btn-work-resolve">Resolve</button>
+                <button type="button" class="mini-btn" id="btn-work-reopen" hidden>Reopen</button>
+                <span id="work-resolution-label"></span>
+              </div>
               <div class="insp-chips" id="insp-chips"></div>
               <div class="insp-branches" id="insp-branches"></div>
             </header>
