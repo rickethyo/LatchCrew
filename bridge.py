@@ -1205,7 +1205,8 @@ class BusBridge:
                 saved = json.loads(self._bus.rd(path, "{}"))
                 if not isinstance(saved, dict):
                     raise ValueError("Work resolutions could not be read; existing records were kept.")
-                if item["owner"] == leader and item_id not in saved:
+                if (item["owner"] == leader and item_id not in saved and not item["openAsks"]
+                        and any(h["purpose"] == "work" and h["to"] == [leader] for h in item["handoffs"])):
                     return {"ok": True, "output": f"{item_id} is already assigned to {self._bus.NAMES[leader]}."}
                 name = self._bus.NAMES[leader]
                 self._bus.post("R", name, "handoff", f"Lead work on {item_id}", re_=item_id,
