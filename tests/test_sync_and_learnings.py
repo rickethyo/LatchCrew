@@ -119,6 +119,13 @@ class SyncTests(CoreCase):
         with self.assertRaises(SystemExit): self.bus.start_sync()
 
 
+class SyncPanelTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed for UI behavior tests")
+    def test_progress_panel(self):
+        subprocess.run([shutil.which("node"), "tests/test_sync_progress_ui.js"],
+                       cwd=CORE.parent, check=True, capture_output=True, text=True)
+
+
 class LearningTests(CoreCase):
     def test_reused_pid_does_not_count_as_a_running_dispatcher(self):
         me = os.getpid(); mine = self.dispatch.started(me)
