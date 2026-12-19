@@ -5823,6 +5823,7 @@
       syncPartiesFromSnapshot(snap);
       renderTopbar(snap);
       renderUpdater(snap);
+      if (window.LatchSync) window.LatchSync.render(snap);
       renderSettingsLive();
       renderAgents(snap);
       renderNeeds(snap);
