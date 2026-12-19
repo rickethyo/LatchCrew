@@ -1096,7 +1096,7 @@ def c_sync(a):
         rows = sync.run(ROOT, roots=a.root, depth=max(0, min(8, a.depth)), include_known=not a.only_roots, dry_run=True)
         print(sync.table(rows)); print(sync.summary(rows)); return
     sync_ok()
-    rows = sync.run(ROOT, roots=a.root, depth=max(0, min(8, a.depth)), protected=a.protect, include_known=not a.only_roots)
+    rows = run_sync_tracked(roots=a.root, depth=max(0, min(8, a.depth)), protected=a.protect, include_known=not a.only_roots)
     record_sync(rows); print(sync.table(rows)); print(sync.summary(rows))
 
 def c_bye(a):
@@ -1758,6 +1758,43 @@ def sync_ok():
 
 _SYNCING = threading.Lock()
 
+def run_sync_tracked(**options):
+    """Persist progress for the desktop; keep the terminal and final bus summary too."""
+    import sync
+    state = {"phase": "running", "pid": os.getpid(), "startedAt": now(),
+             "updatedAt": now(), "current": "Finding repositories", "completed": 0,
+             "total": None, "rows": [], "summary": "", "error": ""}
+    path = os.path.join(D["state"], "sync-progress.json")
+
+    def save():
+        state["updatedAt"] = now()
+        wr(path, json.dumps(state))
+
+    def starting(repo, completed, total):
+        state.update(current=repo, completed=completed, total=total)
+        save()
+
+    def progress(row):
+        state["rows"].append(dict(zip(("repo", "status", "branch", "result"), row)))
+        state["completed"] = len(state["rows"])
+        save()
+        print(f"{row[1]}: {row[0]} [{row[2]}] {row[3]}", flush=True)
+
+    save()
+    try:
+        rows = sync.run(ROOT, progress=progress, starting=starting, **options)
+        # A zero-target scan and test substitutes may have no callbacks.
+        state.update(rows=[dict(zip(("repo", "status", "branch", "result"), r)) for r in rows],
+                     completed=len(rows), total=len(rows), current="", summary=sync.summary(rows),
+                     phase="failed" if any(r[1] == sync.FAILED for r in rows) else "complete")
+        save()
+        return rows
+    except BaseException as error:
+        state.update(phase="failed", current="", error=str(error), summary="Sync could not finish")
+        save()
+        raise
+
+
 def record_sync(rows):
     """Write the full result to Logs/sync.log and post the summary for everyone."""
     import sync
@@ -1786,7 +1823,7 @@ def start_sync(params=()):
         except SystemExit: _SYNCING.release(); raise
     def work():
         try:
-            record_sync(sync.run(ROOT, roots=a.root, depth=max(0, min(8, a.depth)), protected=a.protect,
+            record_sync(run_sync_tracked(roots=a.root, depth=max(0, min(8, a.depth)), protected=a.protect,
                                  include_known=not a.only_roots, dry_run=a.dry_run))
         except (Exception, SystemExit) as e:
             with contextlib.suppress(Exception, SystemExit): post("R", "all", "fyi", f"Sync All Repos failed: {e}", "sync")

@@ -87,6 +87,29 @@ class SyncTests(CoreCase):
         self.assertEqual(self.sync.sync_checkout(str(solo))[0], "NO REMOTE")
         self.assertIn("1 checkout(s)", self.sync.summary([(str(solo), "NO REMOTE", "main", "x")]))
 
+    def test_progress_records_current_repository_results_and_failure(self):
+        observed = []
+        path = self.root / "state" / "sync-progress.json"
+        def run(root, progress, starting, **options):
+            starting("repo-a", 0, 2)
+            observed.append(json.loads(path.read_text()))
+            progress(("repo-a", "UPDATED", "main", "pulled"))
+            starting("repo-b", 1, 2)
+            observed.append(json.loads(path.read_text()))
+            progress(("repo-b", "FAILED", "main", "offline"))
+            return [("repo-a", "UPDATED", "main", "pulled"), ("repo-b", "FAILED", "main", "offline")]
+        with patch.object(self.sync, "run", side_effect=run):
+            self.bus.run_sync_tracked()
+        self.assertEqual(observed[0]["current"], "repo-a")
+        self.assertEqual(observed[1]["completed"], 1)
+        result = json.loads(path.read_text())
+        self.assertEqual(result["phase"], "failed")
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(len(result["rows"]), 2)
+        with patch.object(self.sync, "run", side_effect=RuntimeError("scan failed")):
+            with self.assertRaises(RuntimeError): self.bus.run_sync_tracked()
+        self.assertEqual(json.loads(path.read_text())["error"], "scan failed")
+
     def test_sync_command_posts_summary_and_respects_cooldown(self):
         with patch.object(self.sync, "run", return_value=[("r", "UPDATED", "main", "pulled 1 commit(s)")]):
             self.bus.start_sync()
