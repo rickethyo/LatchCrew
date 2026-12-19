@@ -6,6 +6,12 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.2.2", (
+        'Sync shows visible progress and keeps a summary with expandable results for every repository.',
+        'Resolve Work items as Released, Not pursuing or Informational, and reopen them from the Resolved view.',
+        'Assign or reassign a team leader directly from the Work Inspector.',
+        'Inspect local installation changes, save a local snapshot and brief, and ask an agent to help reapply compatible customizations after an update.',
+    )),
     ("10.2.1", (
         'Resolved requests hidden from Conversation also disappear from Work, while open questions and all message history stay available.',
     )),
