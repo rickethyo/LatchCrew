@@ -68,6 +68,20 @@ class BridgeTests(unittest.TestCase):
         hidden.write_text("[]")
         self.assertIn(self.s1, {item["id"] for item in self.bridge.get_snapshot()["workItems"]})
 
+    def test_snapshot_exposes_sync_progress_and_detects_interrupted_run(self):
+        from unittest.mock import patch
+        path = self.tmp / "state" / "sync-progress.json"
+        self.assertEqual(self.bridge.get_snapshot()["sync"], {})
+        path.write_text(json.dumps({"phase": "running", "pid": 1234, "current": "repo-a",
+                                    "completed": 1, "total": 2, "rows": []}))
+        with patch.object(self.bridge._dispatch, "alive", return_value=True):
+            self.assertEqual(self.bridge.get_snapshot()["sync"]["current"], "repo-a")
+        with patch.object(self.bridge._dispatch, "alive", return_value=False):
+            self.assertEqual(self.bridge.get_snapshot()["sync"]["phase"], "failed")
+        for malformed in ("invalid", "[]"):
+            path.write_text(malformed)
+            self.assertEqual(self.bridge.get_snapshot()["sync"], {})
+
     def test_snapshot_is_json_serializable(self):
         snap = self.bridge.get_snapshot()
         encoded = json.dumps(snap)

@@ -147,7 +147,7 @@ def sync_checkout(repo, protected=()):
     return UPDATED, branch, f"pulled {behind} commit(s), now at {now[0] if now else '?'}"
 
 
-def run(root=ROOT, progress=None, roots=(), depth=4, protected=(), include_known=True, dry_run=False):
+def run(root=ROOT, progress=None, roots=(), depth=4, protected=(), include_known=True, dry_run=False, starting=None):
     """Sync every target. Returns rows [(repo, status, branch, result)]; progress(row) is called as each finishes.
     dry_run only lists the checkouts (status "OK", result "would sync"); git is not run."""
     found, missing = targets(root, roots, depth, include_known)
@@ -155,6 +155,7 @@ def run(root=ROOT, progress=None, roots=(), depth=4, protected=(), include_known
     for r in rows:
         if progress: progress(r)
     for repo in found:
+        if starting: starting(repo, len(rows), len(found) + len(missing))
         if dry_run: status, branch, result = OK, "-", "would sync"
         else:
             try: status, branch, result = sync_checkout(repo, protected)

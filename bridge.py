@@ -212,6 +212,19 @@ class BusBridge:
                 states[x] = True
         return states
 
+    def _sync_progress(self) -> dict:
+        try:
+            data = json.loads(self._bus.rd(str(self._bus_dir / "state" / "sync-progress.json"), "{}"))
+        except (ValueError, TypeError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        pid = data.get("pid")
+        if data.get("phase") == "running" and isinstance(pid, int) and not self._dispatch.alive(pid):
+            data.update(phase="failed", summary="Sync was interrupted", current="",
+                        error="The sync process stopped before finishing. Run /sync again.")
+        return data
+
     def _serialize_msg(self, m, open_ask_ids: set[str], revoked: set[str]) -> dict:
         frm, sess_tag = self._who_label(m)
         meta = self._meta(frm)
@@ -815,6 +828,7 @@ class BusBridge:
                 "messages": serialized_msgs,
                 "threads": threads,
                 "workItems": workitems,
+                "sync": self._sync_progress(),
                 "totalMessages": len(msgs),
                 "runs": {x: self._parse_run_lines(x) for x in AGENTS},
                 "doctor": {
