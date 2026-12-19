@@ -73,13 +73,13 @@ def live_install_guard_note(cwd=None):
         pass
     if not enabled:
         return ""
-    bus_path = os.path.abspath(bus.ROOT)
+    bus_path = os.path.realpath(bus.ROOT)
     app_dir = (os.environ.get("LATCHCREW_APP_DIR") or "").strip()
-    cwd_norm = os.path.normcase(os.path.abspath(cwd)) if cwd else ""
+    cwd_norm = os.path.normcase(os.path.realpath(cwd)) if cwd else ""
     targets = [bus_path]
-    if app_dir and os.path.isdir(app_dir) and os.path.normcase(os.path.abspath(app_dir)) != cwd_norm:
+    if app_dir and os.path.isdir(app_dir) and os.path.normcase(os.path.realpath(app_dir)) != cwd_norm:
         if not os.path.exists(os.path.join(app_dir, ".git")):
-            targets.append(os.path.abspath(app_dir))
+            targets.append(os.path.realpath(app_dir))
     where = " or ".join(targets)
     return (
         f" Live-install guardrail: do not edit files in the live LatchCrew installation ({where}) unless the owner "

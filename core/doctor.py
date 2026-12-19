@@ -166,10 +166,10 @@ def live_install_checks(agents):
     """Warn if an agent cwd points at the live bus folder, or if shipped live-install files drifted from the manifest."""
     import hashlib
     out = []
-    bus_norm = os.path.normcase(os.path.abspath(bus.ROOT))
+    bus_norm = os.path.normcase(os.path.realpath(bus.ROOT))
     for x, a in (agents or {}).items():
         cwd = a.get("cwd")
-        if cwd and os.path.normcase(os.path.abspath(cwd)) == bus_norm:
+        if cwd and os.path.normcase(os.path.realpath(cwd)) == bus_norm:
             out.append(("warn", f"{bus.NAMES[x]}: working folder points at the live LatchCrew bus folder; use a project folder instead"))
     prefs_file = os.path.join(bus.D["state"], "local-mods", "prefs.json")
     guard = True
