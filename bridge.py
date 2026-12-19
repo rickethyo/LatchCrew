@@ -472,6 +472,8 @@ class BusBridge:
 
             out.append({
                 "letter": x,
+                "canLead": x in AGENTS and isinstance(cfg_agents.get(x), dict)
+                           and cfg_agents[x].get("enabled", True) is not False,
                 "name": name,
                 "role": meta["role"],
                 "color": meta["color"],
@@ -736,6 +738,17 @@ class BusBridge:
             workitems = [item for item in workitems
                          if item["id"] not in hidden or item["openAsks"]]
 
+
+            try:
+                resolutions = json.loads(self._bus.rd(str(self._bus_dir / "state" / "work-resolutions.json"), "{}"))
+            except (ValueError, TypeError):
+                resolutions = {}
+            for item in workitems:
+                record = resolutions.get(item["id"], {}) if isinstance(resolutions, dict) else {}
+                covered = set(record.get("messageIds", [])) if isinstance(record, dict) else set()
+                new_work = any(m.id in item["messageIds"] and m.id not in covered
+                               and m.kind in ("ask", "handoff") for m in msgs) if covered else False
+                item["resolution"] = record if isinstance(record, dict) and not item["openAsks"] and not new_work else {}
 
             other_asks = []
             for m in open_asks:
@@ -1172,6 +1185,72 @@ class BusBridge:
                 return {"ok": True, "id": mid, "output": f"Approved {mid} ({extra_msg})"}
             except BaseException as e:
                 return {"ok": False, "output": str(e)}
+
+    def assign_work(self, item_id: str, leader: str) -> dict:
+        """Assign one team leader through a real named work handoff."""
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode."}
+        with self._lock:
+            try:
+                configured = self._configured_agents_map()
+                if leader not in AGENTS or leader not in configured or configured[leader].get("enabled", True) is False:
+                    return {"ok": False, "output": "Choose an enabled team member."}
+                msgs = self._bus.load()
+                items = work_items.build_work_items(msgs, self._bus.links, self._bus.open_asks(msgs),
+                                                     self._running_map(), self._letter_of)
+                item = next((i for i in items if i["id"] == item_id), None)
+                if not item:
+                    return {"ok": False, "output": "This work item no longer exists."}
+                path = str(self._bus_dir / "state" / "work-resolutions.json")
+                saved = json.loads(self._bus.rd(path, "{}"))
+                if not isinstance(saved, dict):
+                    raise ValueError("Work resolutions could not be read; existing records were kept.")
+                if item["owner"] == leader and item_id not in saved:
+                    return {"ok": True, "output": f"{item_id} is already assigned to {self._bus.NAMES[leader]}."}
+                name = self._bus.NAMES[leader]
+                self._bus.post("R", name, "handoff", f"Lead work on {item_id}", re_=item_id,
+                               closes=" ".join(item["openAsks"]),
+                               extra={"purpose": "work", "project": item["project"]},
+                               body=f"You are the team leader for this item: {item['title']}\nRead the linked thread, coordinate ownership and claims, and finish or report the next needed action.")
+                if item_id in saved:
+                    saved.pop(item_id)
+                    self._bus.wr(path, json.dumps(saved, indent=2))
+                return {"ok": True, "output": f"{item_id} assigned to {name} as team leader."}
+            except (Exception, SystemExit) as error:
+                return {"ok": False, "output": str(error)}
+
+    def resolve_work(self, item_id: str, outcome: str) -> dict:
+        """Owner disposition, separate from GitHub verification; an empty outcome reopens."""
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode."}
+        labels = {"released": "Released", "not_pursuing": "Not pursuing", "informational": "Informational"}
+        if outcome not in (*labels, ""):
+            return {"ok": False, "output": "Choose Released, Not pursuing, or Informational."}
+        with self._lock:
+            try:
+                msgs = self._bus.load()
+                items = work_items.build_work_items(msgs, self._bus.links, self._bus.open_asks(msgs),
+                                                     self._running_map(), self._letter_of)
+                item = next((i for i in items if i["id"] == item_id), None)
+                if not item:
+                    return {"ok": False, "output": "This work item no longer exists. Refresh and try again."}
+                path = str(self._bus_dir / "state" / "work-resolutions.json")
+                saved = json.loads(self._bus.rd(path, "{}"))
+                if not isinstance(saved, dict):
+                    raise ValueError("Work resolutions could not be read; existing records were kept.")
+                label = labels.get(outcome, "Reopened")
+                self._bus.post("R", "all", "fyi", f"{label}: {item_id}", re_=item_id,
+                               closes=" ".join(item["openAsks"]) if outcome else "",
+                               body="Owner work-list decision. This does not change repository release verification or stop an agent.")
+                if outcome:
+                    saved[item_id] = {"outcome": outcome, "label": label, "at": self._iso(self._bus.now()),
+                                      "messageIds": item["messageIds"]}
+                else:
+                    saved.pop(item_id, None)
+                self._bus.wr(path, json.dumps(saved, indent=2))
+                return {"ok": True, "output": f"{item_id}: {label}.", "id": item_id}
+            except (Exception, SystemExit) as error:
+                return {"ok": False, "output": str(error)}
 
     def run_command(self, line: str, attachments=None) -> dict:
         """Run any LatchCrew console command through bus.run_line (supports chains ; and &&)."""

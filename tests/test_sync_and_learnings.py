@@ -126,6 +126,17 @@ class SyncPanelTests(unittest.TestCase):
                        cwd=CORE.parent, check=True, capture_output=True, text=True)
 
 
+class WorkResolutionDispatchTests(CoreCase):
+    def test_resolved_handoff_stays_out_of_queue_but_new_work_is_dispatched(self):
+        name = self.bus.NAMES["S"]
+        old = self.bus.post("R", name, "handoff", "Implement sample task", extra={"purpose": "work"})
+        path = self.root / "state" / "work-resolutions.json"
+        path.write_text(json.dumps({old: {"outcome": "not_pursuing", "messageIds": [old]}}))
+        self.assertNotIn(old, {m.id for m in self.dispatch.pending_for("S", self.bus.load())})
+        new = self.bus.post("R", name, "handoff", "Implement new sample task", re_=old, extra={"purpose": "work"})
+        self.assertIn(new, {m.id for m in self.dispatch.pending_for("S", self.bus.load())})
+
+
 class LearningTests(CoreCase):
     def test_reused_pid_does_not_count_as_a_running_dispatcher(self):
         me = os.getpid(); mine = self.dispatch.started(me)
