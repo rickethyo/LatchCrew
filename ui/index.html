@@ -74,6 +74,18 @@
       </div>
     </div>
 
+    <!-- Non-blocking Live-Install Local Modifications Notice (R147) -->
+    <div class="update-banner local-mods-banner" id="local-mods-banner" role="status" aria-live="polite" hidden>
+      <div class="update-banner-main">
+        <span class="update-banner-pill local-mods-pill">LOCAL MODS</span>
+        <span class="update-banner-text" id="lm-banner-text"></span>
+      </div>
+      <div class="update-banner-actions">
+        <button type="button" class="btn btn-ghost btn-xs" id="btn-lm-banner-open">Snapshot &amp; Brief…</button>
+        <button type="button" class="update-banner-dismiss" id="btn-lm-banner-dismiss" title="Dismiss until files change">✕</button>
+      </div>
+    </div>
+
     <!-- Main Workbench 3-Zone Workspace: Crew Rail | Work Column | Inspector -->
     <main class="workspace workbench-grid" id="workspace">
       <!-- Left: Crew Rail (248px; collapses to avatars below 1000px) -->
@@ -597,6 +609,7 @@
           <button type="button" class="settings-nav-item" role="tab" data-section="projects" aria-selected="false">📂 Projects</button>
           <button type="button" class="settings-nav-item" role="tab" data-section="sync" aria-selected="false">⟳ Sync</button>
           <button type="button" class="settings-nav-item" role="tab" data-section="updates" aria-selected="false">↑ Updates</button>
+          <button type="button" class="settings-nav-item" role="tab" data-section="localmods" aria-selected="false">🛡 Local Mods</button>
           <button type="button" class="settings-nav-item" role="tab" data-section="about" aria-selected="false">ⓘ About</button>
         </nav>
         <div class="settings-panes">
@@ -702,6 +715,98 @@
             </div>
           </section>
 
+          <section class="settings-pane" data-pane="localmods" role="tabpanel" hidden>
+            <div class="lm-pane-head">
+              <div>
+                <h3 class="settings-pane-title">Local Mods &amp; Privacy</h3>
+                <p class="settings-help">Edits you or your agents make to your live LatchCrew install stay 100% on your computer. Developers cannot see your system, files, or changes — updates may overwrite modified program or bus files.</p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-lm-refresh">↻ Re-verify</button>
+            </div>
+
+            <div class="lm-card">
+              <div class="lm-card-head">
+                <span class="lm-card-title">Zero-Telemetry &amp; Privacy Checks</span>
+                <span class="lm-badge" id="lm-privacy-badge">Checking…</span>
+              </div>
+              <div class="lm-summary" id="lm-privacy-summary"></div>
+              <ul class="lm-check-list" id="lm-privacy-checks"></ul>
+            </div>
+
+            <div class="lm-card">
+              <div class="lm-card-head">
+                <span class="lm-card-title">Live-Install Guardrails &amp; Persistent Storage</span>
+                <span class="lm-badge" id="lm-drift-badge">Checking…</span>
+              </div>
+              <div id="lm-drift-summary"></div>
+              <div class="lm-drift-list" id="lm-drift-list"></div>
+              <label class="settings-row lm-toggle-row">
+                <span class="settings-row-text"><span class="settings-label">Guard live install in agent prompts &amp; Doctor</span>
+                  <span class="settings-help">Reminds agents not to edit the live LatchCrew bus/program folder unless you explicitly ask, and reports drift in /doctor.</span></span>
+                <input type="checkbox" id="lm-guard-toggle" class="settings-checkbox" checked aria-label="Guard live install in agent prompts and Doctor" />
+              </label>
+              <label class="settings-row lm-toggle-row">
+                <span class="settings-row-text"><span class="settings-label">Auto-snapshot local edits before updates</span>
+                  <span class="settings-help">Saves a local snapshot under state/local-mods/snapshots/ before an installer upgrade overwrites modified files.</span></span>
+                <input type="checkbox" id="lm-auto-snap-toggle" class="settings-checkbox" checked aria-label="Auto-snapshot local edits before updates" />
+              </label>
+              <div class="settings-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-lm-open-folder">Open local-mods folder</button>
+              </div>
+            </div>
+
+            <div class="lm-card">
+              <div class="lm-card-head">
+                <span class="lm-card-title">Snapshot &amp; Contribution Brief (100% Local)</span>
+                <span class="lm-muted">Never auto-uploaded</span>
+              </div>
+              <p class="settings-help">Capture a scrubbed snapshot and Markdown brief of your local modifications and update-surviving settings. Keep it locally to reapply after an update, or attach the exported .zip to a GitHub Issue / PR yourself for consideration in official LatchCrew.</p>
+              <label class="field">
+                <span class="settings-label">Brief summary (optional)</span>
+                <textarea id="lm-brief-note" class="form-control lm-note-input" rows="2" maxlength="2000" placeholder="Describe what your agents modified and why (scrubbed before saving/exporting)…"></textarea>
+              </label>
+              <div class="settings-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-lm-preview">Preview Snapshot &amp; Privacy Check</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-lm-save-snap">Save Local Snapshot</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-lm-export-zip">Export Zip for Sharing…</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-lm-copy-brief" disabled>Copy Brief</button>
+              </div>
+              <div class="lm-preview-wrap" id="lm-preview-wrap" hidden>
+                <div class="lm-preview-bar">
+                  <div class="lm-preview-tabs" id="lm-preview-tabs" role="tablist">
+                    <button type="button" class="lm-preview-tab active" data-lm-tab="brief">BRIEF.md</button>
+                    <button type="button" class="lm-preview-tab" data-lm-tab="diff">changes.diff.txt</button>
+                    <button type="button" class="lm-preview-tab" data-lm-tab="settings">settings-snapshot.json</button>
+                  </div>
+                  <span class="lm-badge" id="lm-preview-privacy"></span>
+                </div>
+                <pre class="settings-mono settings-diag lm-preview-pre" id="lm-preview-text"></pre>
+              </div>
+            </div>
+
+            <div class="lm-card">
+              <div class="lm-card-head">
+                <span class="lm-card-title">Premade Flow: Reapply Local Customizations</span>
+                <span class="lm-muted">Form &amp; function first</span>
+              </div>
+              <p class="settings-help">After an update, pick a saved snapshot and one agent to inspect your old settings/changes and propose compatible adaptations—preserving the new installation's layout, behavior, and fixes first.</p>
+              <div class="lm-reapply-grid">
+                <label class="field">
+                  <span class="settings-label">Saved snapshot</span>
+                  <select id="lm-reapply-snapshot" class="form-control" aria-label="Saved snapshot to reapply"></select>
+                </label>
+                <label class="field">
+                  <span class="settings-label">Assigned agent</span>
+                  <select id="lm-reapply-agent" class="form-control" aria-label="Agent for reapply flow"></select>
+                </label>
+              </div>
+              <pre class="settings-mono settings-diag lm-reapply-preview" id="lm-reapply-preview" hidden></pre>
+              <div class="settings-actions">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-lm-reapply-start" disabled>▶ Start Reapply Flow with Agent</button>
+              </div>
+            </div>
+          </section>
+
           <section class="settings-pane" data-pane="about" role="tabpanel" hidden>
             <h3 class="settings-pane-title">About</h3>
             <div id="settings-about"></div>
@@ -781,6 +886,11 @@
         <div class="upd-disabled-banner" id="upd-disabled-banner" hidden>
           <div class="upd-disabled-head" id="upd-disabled-head">Updates Disabled</div>
           <div class="upd-disabled-text" id="upd-disabled-text"></div>
+        </div>
+
+        <div class="upd-local-mods-note" id="upd-local-mods-note" hidden>
+          <span id="upd-local-mods-text"></span>
+          <button type="button" class="btn btn-ghost btn-xs" id="btn-upd-open-local-mods">Local Mods…</button>
         </div>
 
         <div class="upd-version-grid">

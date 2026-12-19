@@ -158,7 +158,58 @@ def run():
         extra = align.extra_branches(cfg, home)
         if extra: add("warn", "branches not on the authorized list: " + ", ".join(extra))
         else: add("ok", "no unauthorized branches")
+    for level, text in live_install_checks(agents): add(level, text)
     return out, not any(l.startswith("FAIL") for l in out)
+
+
+def live_install_checks(agents):
+    """Warn if an agent cwd points at the live bus folder, or if shipped live-install files drifted from the manifest."""
+    import hashlib
+    out = []
+    bus_norm = os.path.normcase(os.path.abspath(bus.ROOT))
+    for x, a in (agents or {}).items():
+        cwd = a.get("cwd")
+        if cwd and os.path.normcase(os.path.abspath(cwd)) == bus_norm:
+            out.append(("warn", f"{bus.NAMES[x]}: working folder points at the live LatchCrew bus folder; use a project folder instead"))
+    prefs_file = os.path.join(bus.D["state"], "local-mods", "prefs.json")
+    guard = True
+    try:
+        pdata = json.loads(bus.rd(prefs_file))
+        if isinstance(pdata, dict) and isinstance(pdata.get("guard_live_install"), bool):
+            guard = pdata["guard_live_install"]
+    except (ValueError, TypeError):
+        pass
+    mpath = os.path.join(bus.D["state"], "install-manifest.json")
+    if not guard or not os.path.isfile(mpath):
+        return out
+    try:
+        manifest = json.loads(bus.rd(mpath))
+    except (ValueError, TypeError):
+        return out
+    bus_files = manifest.get("bus_files") if isinstance(manifest, dict) else None
+    if not isinstance(bus_files, dict) or not bus_files:
+        return out
+    drifted = []
+    for name, meta in sorted(bus_files.items()):
+        if not isinstance(meta, dict) or meta.get("user_editable") or not isinstance(meta.get("sha256"), str):
+            continue
+        target = os.path.join(bus.ROOT, name)
+        if not os.path.isfile(target):
+            drifted.append(name)
+            continue
+        try:
+            with open(target, "rb") as fh:
+                actual = hashlib.sha256(fh.read()).hexdigest()
+        except OSError:
+            continue
+        if actual != meta["sha256"]:
+            drifted.append(name)
+    if drifted:
+        shown = ", ".join(drifted[:4]) + ("…" if len(drifted) > 4 else "")
+        out.append(("warn", f"live install has {len(drifted)} local modification(s) ({shown}); edits stay local-only and updates may overwrite them (Settings > Local Mods)"))
+    else:
+        out.append(("ok", "live bus core files match the installed release manifest"))
+    return out
 
 
 def message_problems():

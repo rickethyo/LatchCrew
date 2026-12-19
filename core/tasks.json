@@ -369,6 +369,32 @@
      "local": "close_clear"
     }
    ]
+  },
+  {
+   "n": 16,
+   "name": "Reapply local customizations",
+   "help": "selected agent inspects saved old settings/changes and reapplies compatible ones (form & function first)",
+   "args": [
+    {
+     "name": "agent",
+     "type": "agent",
+     "help": "the one agent to inspect and reapply"
+    },
+    {
+     "name": "snapshot",
+     "default": "latest",
+     "rest": true,
+     "help": "snapshot id or 'latest' from state/local-mods/snapshots"
+    }
+   ],
+   "steps": [
+    {
+     "kind": "ask",
+     "to": "{agent}",
+     "topic": "reapply-mods",
+     "text": "Inspect snapshot '{snapshot}' in state/local-mods/snapshots and reapply compatible old settings/edits with the new install's form and function first; confirm before editing."
+    }
+   ]
   }
  ]
 }

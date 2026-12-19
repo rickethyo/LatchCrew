@@ -28,6 +28,7 @@ import agent_tools
 import agent_usage
 import console_settings
 import diagnostics
+import local_mods
 import party_names
 import projects
 import ui_prefs
@@ -90,6 +91,7 @@ class BusBridge:
         self._usage = agent_usage.UsageTracker()
         self._work_stages = StageCache()
         self._prev_running: dict[str, bool] = {}
+        self._local_mods_cache: tuple[float, dict] | None = None
 
         # Import live bus modules from bus_dir
         bstr = str(self._bus_dir)
@@ -790,6 +792,7 @@ class BusBridge:
                 "busDir": str(self._bus_dir),
                 "readonly": self.readonly,
                 "updater": dict(self._update),
+                "localMods": self._local_mods_summary(),
                 "dispatcher": {
                     "running": disp_on,
                     "paused": disp_paused,
@@ -1321,6 +1324,173 @@ class BusBridge:
             return {"ok": False, "output": f"Could not save diagnostics: {e}"}
         console_settings.open_folder(str(path.parent))
         return {"ok": True, "output": f"Saved {path.name} in the Logs folder. Check it before you share it.", "path": str(path)}
+
+    # ---- Live-install guardrails, privacy verification, local mod snapshots, and Reapply flow (R147 + R150) ----
+    LOCAL_MODS_CACHE_SECONDS = 15.0
+
+    def _invalidate_local_mods_cache(self) -> None:
+        self._local_mods_cache = None
+
+    def ensure_local_mods_baseline(self) -> dict:
+        """Record the official baseline manifest in <bus>/state/ if missing (skipped in read-only mode)."""
+        try:
+            local_mods.ensure_baseline(self._bus_dir, version=VERSION, readonly=self.readonly)
+            self._invalidate_local_mods_cache()
+            return {"ok": True}
+        except (OSError, ValueError) as e:
+            return {"ok": False, "output": str(e)}
+
+    def _local_mods_summary(self) -> dict:
+        """Lightweight cached summary for get_snapshot() so frequent UI polls avoid re-hashing files."""
+        import time
+        now = time.monotonic()
+        cached = self._local_mods_cache
+        if cached is not None and now - cached[0] < self.LOCAL_MODS_CACHE_SECONDS:
+            return dict(cached[1])
+        try:
+            prefs = local_mods.read_prefs(self._bus_dir)
+            drift = local_mods.scan_drift(self._bus_dir, version=VERSION)
+            snaps = local_mods.list_snapshots(self._bus_dir)
+            dismissed = bool(drift["driftHash"] and prefs.get("dismissed_drift_hash") == drift["driftHash"])
+            summary = {
+                "hasChanges": bool(drift["hasChanges"]),
+                "hasOverwritableChanges": bool(drift["hasOverwritableChanges"]),
+                "changedCount": int(drift["changedCount"]),
+                "overwritableCount": int(drift["overwritableCount"]),
+                "driftHash": drift["driftHash"],
+                "dismissed": dismissed,
+                "guardEnabled": bool(prefs.get("guard_live_install", True)),
+                "autoSnapshotOnUpdate": bool(prefs.get("auto_snapshot_on_update", True)),
+                "snapshotCount": len(snaps),
+                "latestSnapshotId": snaps[0]["id"] if snaps else "",
+            }
+        except (OSError, ValueError):
+            summary = {
+                "hasChanges": False, "hasOverwritableChanges": False, "changedCount": 0,
+                "overwritableCount": 0, "driftHash": "", "dismissed": False,
+                "guardEnabled": True, "autoSnapshotOnUpdate": True, "snapshotCount": 0, "latestSnapshotId": "",
+            }
+        self._local_mods_cache = (now, summary)
+        return dict(summary)
+
+    def get_local_mods(self) -> dict:
+        """Full live-install drift, verifiable privacy audit, persistent prefs, and saved snapshots."""
+        self._invalidate_local_mods_cache()
+        try:
+            prefs = local_mods.read_prefs(self._bus_dir)
+            drift = local_mods.scan_drift(self._bus_dir, version=VERSION)
+            privacy = local_mods.privacy_audit(self._bus_dir)
+            snapshots = local_mods.list_snapshots(self._bus_dir)
+            shown = self._shown_agents(self._running_map())
+            agents = [
+                {"letter": x, "name": self._bus.NAMES[x], "icon": LOOKS[x]["icon"]}
+                for x in AGENTS if x in shown
+            ]
+            return {
+                "ok": True,
+                "readonly": self.readonly,
+                "version": VERSION,
+                "busDir": str(self._bus_dir),
+                "modsDir": str(local_mods.mods_dir(self._bus_dir)),
+                "drift": drift,
+                "prefs": prefs,
+                "privacy": privacy,
+                "snapshots": snapshots,
+                "agents": agents,
+            }
+        except (OSError, ValueError) as e:
+            return {"ok": False, "output": f"Could not inspect local customizations: {e}"}
+
+    def save_local_mods_prefs(self, changes: dict) -> dict:
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode."}
+        try:
+            res = local_mods.save_prefs(self._bus_dir, changes or {})
+            self._invalidate_local_mods_cache()
+            return res
+        except (OSError, ValueError) as e:
+            return {"ok": False, "output": f"Could not save customization preferences: {e}"}
+
+    def dismiss_local_mods_banner(self, drift_hash: str) -> dict:
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode."}
+        return self.save_local_mods_prefs({"dismissed_drift_hash": str(drift_hash or "")})
+
+    def preview_local_mods_snapshot(self, note: str = "") -> dict:
+        try:
+            return local_mods.preview_snapshot(self._bus_dir, version=VERSION, note=note or "")
+        except (OSError, ValueError) as e:
+            return {"ok": False, "output": f"Could not preview snapshot: {e}"}
+
+    def save_local_mods_snapshot(self, note: str = "") -> dict:
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode."}
+        try:
+            res = local_mods.save_snapshot(self._bus_dir, version=VERSION, note=note or "", trigger="manual")
+            self._invalidate_local_mods_cache()
+            return res
+        except (OSError, ValueError) as e:
+            return {"ok": False, "output": f"Could not save local snapshot: {e}"}
+
+    def export_local_mods_bundle(self, snapshot_id: str = "", note: str = "") -> dict:
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode."}
+        try:
+            res = local_mods.export_snapshot(
+                self._bus_dir, version=VERSION, snapshot_id=(snapshot_id or "").strip() or None, note=note or ""
+            )
+            self._invalidate_local_mods_cache()
+            console_settings.open_folder(str(Path(res["path"]).parent))
+            return res
+        except (OSError, ValueError) as e:
+            return {"ok": False, "output": f"Could not export local mods bundle: {e}"}
+
+    def open_local_mods_folder(self) -> dict:
+        folder = local_mods.mods_dir(self._bus_dir)
+        if not self.readonly:
+            folder.mkdir(parents=True, exist_ok=True)
+        return console_settings.open_folder(str(folder))
+
+    def preview_reapply_flow(self, agent_letter: str, snapshot_id: str = "") -> dict:
+        letter = str(agent_letter or "").strip().upper()
+        if letter not in AGENTS:
+            return {"ok": False, "output": "Select one agent for the reapply flow."}
+        try:
+            return local_mods.build_reapply_flow(
+                self._bus_dir, letter, self._bus.NAMES.get(letter, letter), snapshot_id=(snapshot_id or "").strip() or None
+            )
+        except (OSError, ValueError) as e:
+            return {"ok": False, "output": str(e)}
+
+    def start_reapply_flow(self, agent_letter: str, snapshot_id: str = "") -> dict:
+        """Start the premade Reapply Local Customizations flow with one selected agent (form & function first)."""
+        if self.readonly:
+            return {"ok": False, "output": "Read-only preview mode."}
+        letter = str(agent_letter or "").strip().upper()
+        if letter not in AGENTS:
+            return {"ok": False, "output": "Select one enabled agent for the reapply flow."}
+        with self._lock:
+            shown = self._shown_agents(self._running_map())
+            if letter not in shown:
+                return {"ok": False, "output": f"{self._bus.NAMES.get(letter, letter)} is not enabled in agents.json."}
+            try:
+                plan = local_mods.build_reapply_flow(
+                    self._bus_dir, letter, self._bus.NAMES[letter], snapshot_id=(snapshot_id or "").strip() or None
+                )
+                with contextlib.redirect_stdout(io.StringIO()), self._bus.with_attachments(plan["attachments"]):
+                    mid = self._bus.post(
+                        "R", letter, "ask", plan["subject"],
+                        topic=plan["topic"], body=plan["body"]
+                    )
+                return {
+                    "ok": True,
+                    "id": mid,
+                    "snapshotId": plan["snapshotId"],
+                    "agentName": plan["agentName"],
+                    "output": f"Started Reapply Local Customizations flow ({mid}) with {plan['agentName']} using snapshot {plan['snapshotId']}.",
+                }
+            except (OSError, ValueError, SystemExit) as e:
+                return {"ok": False, "output": str(e)}
 
     def setup_command(self) -> list[str]:
         app = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, str(Path(__file__).with_name("app.py"))]

@@ -17,6 +17,7 @@ Run commands as: `python "{{BUS}}/bus.py" <command>`. Run `whoami` first; your l
   review with `--attach <file>`, not web links.
 - Hit your own usage limit mid-task? If you still can, run `limit <L> --minutes <until reset>` so work gets rerouted.
 - Claim paths before editing: `claim <L> <slug> <paths...> --repo <repo>`; release when done.
+- Live install: do not edit files in the live LatchCrew bus or program folder unless the owner explicitly asks to customize LatchCrew; live edits stay local-only and updates may overwrite them.
 - Merging or pushing to the main branch needs the owner's `/approve` on the bus. Never post as another agent.
 
 ## Waiting for the owner

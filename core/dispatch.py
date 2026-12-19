@@ -59,7 +59,33 @@ def prompt_for(letter, ids, cfg, also=()):
     scope = "; ".join(roots)
     return text + (f" Your working checkout is {cwd}." if cwd else "") + (
         f" Authorized code-edit roots for this run: {scope}. Work only within these roots and follow each folder's repository and ownership rules."
-        if roots else " No code-edit root is configured; source review only.")
+        if roots else " No code-edit root is configured; source review only.") + live_install_guard_note(cwd)
+
+def live_install_guard_note(cwd=None):
+    """Prompt guardrail discouraging unintended edits to the live LatchCrew bus or installed program folder."""
+    prefs_file = os.path.join(bus.D["state"], "local-mods", "prefs.json")
+    enabled = True
+    try:
+        data = json.loads(bus.rd(prefs_file))
+        if isinstance(data, dict) and isinstance(data.get("guard_live_install"), bool):
+            enabled = data["guard_live_install"]
+    except (ValueError, TypeError):
+        pass
+    if not enabled:
+        return ""
+    bus_path = os.path.abspath(bus.ROOT)
+    app_dir = (os.environ.get("LATCHCREW_APP_DIR") or "").strip()
+    cwd_norm = os.path.normcase(os.path.abspath(cwd)) if cwd else ""
+    targets = [bus_path]
+    if app_dir and os.path.isdir(app_dir) and os.path.normcase(os.path.abspath(app_dir)) != cwd_norm:
+        if not os.path.exists(os.path.join(app_dir, ".git")):
+            targets.append(os.path.abspath(app_dir))
+    where = " or ".join(targets)
+    return (
+        f" Live-install guardrail: do not edit files in the live LatchCrew installation ({where}) unless the owner "
+        f"explicitly asks you to customize LatchCrew itself; never hand-edit agents.json, names.json, msgs/, or state/ "
+        f"directly (use bus.py), and remind the owner that local live-install edits stay only on their computer and updates may overwrite them."
+    )
 
 def branch_note(cfg, project):
     """The three branch settings, named apart so they aren't confused: where the agent commits, where its pull

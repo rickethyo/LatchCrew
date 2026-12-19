@@ -71,5 +71,5 @@ anyone any letter except D, the dispatcher's. If you take an agent's default let
 its name (taking S moves Codex to C). A letter that already numbers someone's messages stays theirs. A bus whose owner
 messages were numbered from the owner's name (Mia: M1) keeps that letter.
 
-Upgrading: run the newer setup program. Your messages, settings, `names.json`, and any existing `message-prefixes.json` are kept.
+Upgrading: run the newer setup program. Your messages, settings, `names.json`, `state/ui-prefs.json`, `state/local-mods/`, and any existing `message-prefixes.json` are kept. If you or your agents modified shipped LatchCrew files in the live bus folder, LatchCrew warns you that local edits stay on your computer (developers cannot see your files) and saves a local pre-update snapshot under `state/local-mods/snapshots/` before updating. After updating, open **⚙ Settings > Local Mods** (or run task `/t 16 <agent>`) to start the premade **Reapply Local Customizations** flow so one selected agent inspects your saved snapshot and proposes compatible adaptations while preserving the new installation's form and function first.
 Uninstalling keeps the data folder; delete it yourself if you don't want it.
