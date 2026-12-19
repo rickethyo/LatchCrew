@@ -105,6 +105,12 @@ class BridgeTests(unittest.TestCase):
         item = next(i for i in self.bridge.get_snapshot()["workItems"] if i["id"] == self.s1)
         self.assertTrue(item["openAsks"])
         self.assertEqual(item["resolution"], {})
+        self.assertTrue(self.bridge.resolve_work(self.s1, "not_pursuing")["ok"])
+        self.bridge._bus.post("R", self.bridge._bus.NAMES["S"], "handoff", "New work for this thread",
+                              re_=self.s1, extra={"purpose": "work"})
+        item = next(i for i in self.bridge.get_snapshot()["workItems"] if i["id"] == self.s1)
+        self.assertEqual(item["resolution"], {})
+
 
     def test_assigning_work_creates_named_handoff_and_owner(self):
         from unittest.mock import patch
@@ -115,6 +121,9 @@ class BridgeTests(unittest.TestCase):
             self.assertTrue(result["ok"], result)
             item = next(i for i in self.bridge.get_snapshot()["workItems"] if i["id"] == self.s1)
             self.assertEqual(item["owner"], "S")
+            agents = {a["letter"]: a for a in self.bridge.get_snapshot()["agents"]}
+            self.assertTrue(agents["S"]["canLead"])
+            self.assertFalse(agents["R"]["canLead"])
             self.assertEqual(item["openAsks"], [])
             handoff = next(m for m in reversed(self.bridge._bus.load()) if m.kind == "handoff")
             self.assertEqual(handoff.to, [self.bridge._bus.NAMES["S"]])
