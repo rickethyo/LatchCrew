@@ -57,6 +57,9 @@ class UsageAuditTests(unittest.TestCase):
         self.assertIn("show R2 --for S`", prompt)
         self.assertNotIn("show R1 R2", prompt)
         self.assertIn("Exit after bye succeeds.", prompt)
+        self.assertIn("after at most three tool calls", prompt)
+        self.assertIn('inbox S` immediately', prompt)
+        self.assertIn("does not read them", prompt)
         self.assertIn("show <id> --for S", prompt)
         self.assertNotIn("inbox S --all", prompt)
 

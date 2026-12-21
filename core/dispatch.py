@@ -65,6 +65,10 @@ def prompt_for(letter, ids, cfg, also=()):
         context = " ".join(also)
         text += (f"\nOwner context only: {context}. Read with `python \"{bus_path}/bus.py\" show {context} --for {agent}`. "
                  "These IDs are background. Leave unrelated requests queued for their own run.")
+    text += (f"\nDuring work: run `python \"{bus_path}/bus.py\" check {agent}` after at most three tool calls "
+             "and at least once a minute between completed operations. Check before editing, after tests, and before handoff. "
+             f"If check reports new messages, run `python \"{bus_path}/bus.py\" inbox {agent}` immediately and handle scoped updates "
+             "before continuing. Check reports new messages but does not read them. A long-running tool may finish before checking.")
     text += (f"\nSign-off: report the result, release your claims, run `python \"{bus_path}/bus.py\" status {agent} \"<final result or blocker>\"`, "
              f"then `python \"{bus_path}/bus.py\" check {agent}` and `python \"{bus_path}/bus.py\" bye {agent}`. "
              "If bye surfaces a message, handle it, refresh your final status, and repeat check and bye. "
