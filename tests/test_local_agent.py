@@ -56,6 +56,9 @@ class LocalAgentTests(unittest.TestCase):
                              ("Reviewed it.", True))
             workspace.tool.assert_called_once_with("read", {"path": "README.md"})
             self.assertIn("document text", request.call_args.args[3]["messages"][-1]["content"])
+        for call in request.call_args_list:
+            self.assertEqual(set(call.args[3]), {"model", "messages"})
+            self.assertEqual(call.kwargs, {"timeout": None})
 
     def test_create_and_replace_claim_files_and_preserve_line_endings(self):
         from unittest.mock import Mock
@@ -127,7 +130,7 @@ class LocalAgentTests(unittest.TestCase):
                 adapter.run(SimpleNamespace(key_file="fixture"))
                 self.assertEqual(adapter.bus.post.call_args.kwargs["closes"], "R1")
 
-    def test_reply_only_keeps_thinking_budget_and_never_calls_tools(self):
+    def test_reply_only_uses_server_generation_budget_and_never_calls_tools(self):
         from unittest.mock import Mock
         adapter = self.adapter()
         args = SimpleNamespace(base_url=adapter.DEFAULT_URL, model="sample-model")
@@ -138,7 +141,22 @@ class LocalAgentTests(unittest.TestCase):
         ]
         with patch.object(adapter, "request", side_effect=responses) as request:
             self.assertEqual(adapter.work_on(args, "key", message, [], workspace), ("Done", True))
-        self.assertEqual([call.args[3]["max_tokens"] for call in request.call_args_list], [2048])
+        request.assert_called_once()
+        self.assertEqual(set(request.call_args.args[3]), {"model", "messages"})
+        self.assertEqual(request.call_args.kwargs, {"timeout": None})
+        workspace.tool.assert_not_called()
+
+    def test_server_length_stop_cannot_trigger_a_tool(self):
+        from unittest.mock import Mock
+        adapter = self.adapter()
+        args = SimpleNamespace(base_url=adapter.DEFAULT_URL, model="sample-model")
+        workspace = Mock(root=None, checks={})
+        response = {"choices": [{"finish_reason": "length", "message": {
+            "content": '{"action":"read","args":{"path":"README.md"}}',
+        }}]}
+        with patch.object(adapter, "request", return_value=response):
+            with self.assertRaisesRegex(ValueError, "generation or context limit"):
+                adapter.work_on(args, "key", SimpleNamespace(text="Review it"), [], workspace)
         workspace.tool.assert_not_called()
 
     def test_context_prioritizes_explicit_evidence_within_budget(self):

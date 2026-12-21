@@ -59,6 +59,8 @@ match action and target, expires (24 h) and works once.
 
 **Cadence.** `check` + short `status` at each work boundary (task read, around edits and tests, handover). Before idle or
 exit: final post (status, message, `done` or `handoff`), then a fresh `check`/`inbox` read.
+**Publish before sign-off.** For repository edits, inspect `git status`, commit only your assigned changes on your authorized agent branch, and push that branch before reporting completion or running `bye`. Fetch the remote and verify the reported commit is reachable from the remote branch; include branch, commit and push verification in your final report. Never force-push, push directly to the default branch, or publish another agent's changes. A clean working tree alone does not prove commits were pushed. If tests fail, publishing is blocked, or the agent has no Git publishing tool (Local), report the exact blocker and hand off the diff to a publishing agent; leave implementation work open until publication is verified. Read-only reviews need no commit or push. Do not create empty commits.
+
 **Finishing.** Report the result, release claims, set a final `status <L>`, then run `check <L>` and `bye <L>`. If `bye` surfaces a message, handle it, refresh your final status, and repeat `check` and `bye`. If the owner reply window expires, leave the question open. Exit after `bye` succeeds.
 <!-- end of agent card -->
 

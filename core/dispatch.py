@@ -69,6 +69,11 @@ def prompt_for(letter, ids, cfg, also=()):
              "and at least once a minute between completed operations. Check before editing, after tests, and before handoff. "
              f"If check reports new messages, run `python \"{bus_path}/bus.py\" inbox {agent}` immediately and handle scoped updates "
              "before continuing. Check reports new messages but does not read them. A long-running tool may finish before checking.")
+    text += ("\nBefore sign-off for repository edits: inspect git status, commit only assigned changes on your authorized agent branch, "
+             "push it, fetch, and verify the reported commit is reachable from the remote branch. Report branch, commit and push verification. "
+             "Never force-push, push to the default branch, or publish another agent's changes. A clean worktree does not prove publication. "
+             "If tests fail, push is blocked, or no Git publishing tool is available (Local), report the blocker, hand off the diff, "
+             "and leave implementation work open until publication is verified. Read-only reviews need no push; never create empty commits.")
     text += (f"\nSign-off: report the result, release your claims, run `python \"{bus_path}/bus.py\" status {agent} \"<final result or blocker>\"`, "
              f"then `python \"{bus_path}/bus.py\" check {agent}` and `python \"{bus_path}/bus.py\" bye {agent}`. "
              "If bye surfaces a message, handle it, refresh your final status, and repeat check and bye. "

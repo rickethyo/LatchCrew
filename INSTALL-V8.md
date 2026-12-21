@@ -65,6 +65,8 @@ Copilot installs with WinGet (`GitHub.Copilot`), needs a Copilot subscription an
 isn't on WinGet: **Install** runs xAI's own PowerShell installer in a visible window, and **Sign in** runs `grok login`.
 Neither has been tried unattended with LatchCrew yet, so expect rough edges.
 
+The [experimental Local API seat](README.md#experimental-local-agent) uses the server's generation budget. Its dispatched requests can wait for the model until **Stop a run after (minutes)** is reached in the agent's settings.
+
 **Letters.** Every party has a letter that numbers its messages (A1, U1) and names it in bus commands. They default to
 A, S, G, P and X for the agents and U for you. In Setup (before the first message) or later in **⚙ Settings** you can give
 anyone any letter except D, the dispatcher's. If you take an agent's default letter, that agent moves to a free letter of
