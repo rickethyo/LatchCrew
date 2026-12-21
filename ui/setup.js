@@ -756,7 +756,8 @@
     });
     container.querySelectorAll(".ag-maxruns").forEach((el) => {
       el.addEventListener("input", () => {
-        state.config.agents[el.dataset.agent].max_runs_per_hour = Math.max(0, Number.isFinite(Number(el.value)) ? Number(el.value) : 12);
+        const runs = Number.parseInt(el.value, 10);
+        state.config.agents[el.dataset.agent].max_runs_per_hour = Math.max(0, Number.isFinite(runs) ? runs : 12);
         state.saved = false;
       });
     });

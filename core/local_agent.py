@@ -321,16 +321,11 @@ def work_on(args, key, message, thread, workspace):
                   "Use complete:false if you cannot answer.")
     messages = [{"role": "system", "content": system}, {"role": "user", "content": json.dumps(
         {"assignment": message.text[:8000], "thread_context": thread})}]
-    limit = 768 if reply_only else 2048
     for _ in range(1 if reply_only else 12):
         result = request(args.base_url, key, "/chat/completions", {
-            "model": args.model, "max_tokens": limit, "messages": messages})
+            "model": args.model, "max_tokens": 2048, "messages": messages})
         choice = result["choices"][0]
         content = choice["message"].get("content")
-        if reply_only and (not content or choice.get("finish_reason") == "length"):
-            result = request(args.base_url, key, "/chat/completions", {
-                "model": args.model, "max_tokens": 2048, "messages": messages})
-            content = result["choices"][0]["message"].get("content")
         if not isinstance(content, str) or not content.strip():
             raise ValueError("The model returned no visible reply.")
         try:

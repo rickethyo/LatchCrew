@@ -127,19 +127,18 @@ class LocalAgentTests(unittest.TestCase):
                 adapter.run(SimpleNamespace(key_file="fixture"))
                 self.assertEqual(adapter.bus.post.call_args.kwargs["closes"], "R1")
 
-    def test_reply_only_uses_smaller_budget_and_falls_back_when_truncated(self):
+    def test_reply_only_keeps_thinking_budget_and_never_calls_tools(self):
         from unittest.mock import Mock
         adapter = self.adapter()
         args = SimpleNamespace(base_url=adapter.DEFAULT_URL, model="sample-model")
         message = SimpleNamespace(text="Summarize the findings. No tools needed.")
         workspace = Mock(root=None, checks={})
         responses = [
-            {"choices": [{"finish_reason": "length", "message": {"content": ""}}]},
             {"choices": [{"message": {"content": '{"action":"finish","summary":"Done","complete":true}'}}]},
         ]
         with patch.object(adapter, "request", side_effect=responses) as request:
             self.assertEqual(adapter.work_on(args, "key", message, [], workspace), ("Done", True))
-        self.assertEqual([call.args[3]["max_tokens"] for call in request.call_args_list], [768, 2048])
+        self.assertEqual([call.args[3]["max_tokens"] for call in request.call_args_list], [2048])
         workspace.tool.assert_not_called()
 
     def test_context_prioritizes_explicit_evidence_within_budget(self):
