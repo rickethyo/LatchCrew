@@ -6,6 +6,10 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.3.0", (
+        'Add an experimental Local agent for a local OpenAI-compatible API.',
+        'Headless agents see assigned work separately from owner context, follow nested replies, and have clearer sign-off steps.',
+    )),
     ("10.2.2", (
         'Sync shows visible progress and keeps a summary with expandable results for every repository.',
         'Resolve Work items as Released, Not pursuing or Informational, and reopen them from the Resolved view.',
