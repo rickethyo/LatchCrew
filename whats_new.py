@@ -6,6 +6,11 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.3.2", (
+        'Local records check outcomes and requires passing post-edit verification before closing verified work.',
+        'Local starts sooner, sends bounded thread context, and keeps thinking enabled.',
+        'A run cap of zero allows unlimited runs. Headless agents get clearer reminders to read bus updates.',
+    )),
     ("10.3.1", (
         'Local can claim and edit files in its configured checkout, run named checks, and close asks it completes.',
     )),
