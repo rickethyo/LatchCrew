@@ -299,30 +299,136 @@ class BusBridge:
         except (OSError, ValueError, AttributeError, TypeError):
             return {}
 
-    def _runs_last_hour(self, now: datetime) -> dict[str, int]:
-        """Count dispatcher-started headless runs per agent in the last 60 minutes from dispatch.log."""
+    @staticmethod
+    def _extract_usage_metrics(payload: dict) -> dict:
+        """Allowlist-only parser for Local/run usage metrics; never reads reasoning text or secrets."""
+        if not isinstance(payload, dict):
+            return {}
+        def _first(*keys):
+            for k in keys:
+                if payload.get(k) is not None:
+                    return payload.get(k)
+            return None
+
+        tok = agent_usage._clean_positive_int(_first("total_tokens", "totalTokens", "tokens"))
+        ptok = agent_usage._clean_positive_int(_first("prompt_tokens", "promptTokens", "input_tokens", "inputTokens"))
+        ctok = agent_usage._clean_positive_int(_first("completion_tokens", "completionTokens", "output_tokens", "outputTokens"))
+        cached_raw = _first("cached_tokens", "cachedTokens")
+        if cached_raw is None and isinstance(payload.get("prompt_tokens_details"), dict):
+            cached_raw = payload["prompt_tokens_details"].get("cached_tokens")
+        cached = agent_usage._clean_positive_int(cached_raw)
+        if tok is None and (ptok is not None or ctok is not None):
+            tok = (ptok or 0) + (ctok or 0)
+        tps = agent_usage._clean_positive_float(
+            _first("tokens_per_second", "tokensPerSecond", "predicted_per_second", "tok_per_sec"),
+            1,
+        )
+        req_ms = agent_usage._clean_positive_int(
+            _first("request_ms", "requestMs", "elapsed_ms", "elapsedMs", "latency_ms", "latencyMs")
+        )
+        reqs = agent_usage._clean_positive_int(_first("requests", "requestCount"))
+        return {
+            "lastTokens": tok,
+            "promptTokens": ptok,
+            "completionTokens": ctok,
+            "cachedTokens": cached,
+            "tokensPerSecond": tps,
+            "requestMs": req_ms,
+            "requests": reqs,
+        }
+
+    def _read_local_metrics_file(self, letter: str) -> dict:
+        """Read optional adapter-written state/<letter>.metrics.json (allowlisted numeric metrics only)."""
+        path = os.path.join(self._bus.D["state"], f"{letter}.metrics.json")
+        if not os.path.isfile(path):
+            return {}
+        try:
+            with open(path, "rb") as handle:
+                raw = handle.read(65536).decode("utf-8-sig", errors="replace")
+            payload = json.loads(raw)
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(payload, dict):
+            return {}
+        out = {k: v for k, v in self._extract_usage_metrics(payload).items() if v is not None}
+        obs_at = agent_usage._normalize_iso(payload.get("observed_at") or payload.get("observedAt"))
+        if obs_at:
+            out["lastRunAt"] = obs_at
+        return out
+
+    def _dispatch_run_metrics(self, now: datetime) -> tuple[dict[str, int], dict[str, dict]]:
+        """Parse dispatch.log tail once for hourly run counts and per-agent run timing/token metrics."""
         counts = {x: 0 for x in AGENTS}
+        metrics: dict[str, dict] = {x: {} for x in AGENTS}
         log_path = self._log("dispatch.log")
         if not os.path.exists(log_path):
-            return counts
+            return counts, metrics
         aliases = party_names.aliases(self._bus_dir)
         for x in AGENTS:
             aliases[self._bus.NAMES[x].casefold()] = x
         cutoff = now.timestamp() - 3600
+        started_at: dict[str, float] = {}
+        tokens_hour = {x: 0 for x in AGENTS}
+        usage_prefix = getattr(self._bus, "RUN_USAGE_PREFIX", "run usage ")
+
         for line in self._bus.rd(log_path).splitlines()[-400:]:
-            if len(line) < 29 or line[20:29] != " started ":
+            if len(line) < 22:
                 continue
             try:
                 ts = self._bus.parse_t(line[:20]).timestamp()
             except Exception:
                 continue
-            if ts < cutoff:
+            rest_line = line[21:]
+            if rest_line.startswith("started "):
+                agent_tok = rest_line[8:].split(" ", 1)[0].strip().casefold()
+                letter = aliases.get(agent_tok)
+                if letter in counts:
+                    if ts >= cutoff:
+                        counts[letter] += 1
+                    started_at[letter] = ts
                 continue
-            rest = line[29:].split(" ", 1)[0].strip().casefold()
-            letter = aliases.get(rest)
-            if letter in counts:
-                counts[letter] += 1
-        return counts
+            if rest_line.startswith(usage_prefix):
+                try:
+                    payload = json.loads(rest_line[len(usage_prefix):])
+                except ValueError:
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                letter = aliases.get(str(payload.get("agent") or "").strip().casefold())
+                if letter not in metrics:
+                    continue
+                extracted = self._extract_usage_metrics(payload)
+                m = metrics[letter]
+                for key, val in extracted.items():
+                    if val is not None:
+                        m[key] = val
+                    else:
+                        m.pop(key, None)
+                tok = extracted.get("lastTokens")
+                if tok is not None and ts >= cutoff:
+                    tokens_hour[letter] += tok
+                continue
+            m_exit = re.match(r"^(.+?)\s+exited\s+\((-?\d+)\)\s*$", rest_line)
+            if m_exit:
+                letter = aliases.get(m_exit.group(1).strip().casefold())
+                if letter in metrics:
+                    m = metrics[letter]
+                    m["lastExitCode"] = int(m_exit.group(2))
+                    m["lastRunAt"] = self._iso(line[:20])
+                    start_ts = started_at.pop(letter, None)
+                    if start_ts is not None:
+                        dt = ts - start_ts
+                        if 0 <= dt <= 21600:
+                            m["lastRunMs"] = max(1, int(round(dt * 1000)))
+
+        for x in AGENTS:
+            if tokens_hour[x] > 0:
+                metrics[x]["tokensLastHour"] = tokens_hour[x]
+        return counts, metrics
+
+    def _runs_last_hour(self, now: datetime) -> dict[str, int]:
+        """Count dispatcher-started headless runs per agent in the last 60 minutes from dispatch.log."""
+        return self._dispatch_run_metrics(now)[0]
 
     def _usage_targets(self, letter: str | None = None) -> dict[str, list[str] | None]:
         """Provider -> command map for configured/shown agents (or one specific agent)."""
@@ -335,7 +441,7 @@ class BusBridge:
         for x in letters:
             acfg = cfg_agents.get(x) if isinstance(cfg_agents.get(x), dict) else {}
             cmd = acfg.get("cmd") if isinstance(acfg.get("cmd"), list) else None
-            provider = agent_permissions.provider(cmd) or agent_tools.AGENT_TOOL.get(x, "")
+            provider = agent_usage.provider_for_agent(x, cmd)
             if provider in agent_usage.SUPPORTED_PROVIDERS and provider not in targets:
                 targets[provider] = cmd
         return targets
@@ -373,7 +479,7 @@ class BusBridge:
 
     def _serialize_agents(self, msgs, now: datetime, running: dict[str, bool], shown: str = STOCK) -> list[dict]:
         cfg_agents = self._configured_agents_map()
-        runs_in_hour = self._runs_last_hour(now)
+        runs_in_hour, run_metrics = self._dispatch_run_metrics(now)
 
         # Refresh provider quota automatically right after a headless run exits (when auto-refresh is active).
         if self._usage.is_auto_enabled():
@@ -382,7 +488,7 @@ class BusBridge:
                 if self._prev_running.get(x) and not running.get(x):
                     acfg = cfg_agents.get(x) if isinstance(cfg_agents.get(x), dict) else {}
                     cmd = acfg.get("cmd") if isinstance(acfg.get("cmd"), list) else None
-                    provider = agent_permissions.provider(cmd) or agent_tools.AGENT_TOOL.get(x, "")
+                    provider = agent_usage.provider_for_agent(x, cmd)
                     if provider in agent_usage.SUPPORTED_PROVIDERS:
                         finished_targets[provider] = cmd
             if finished_targets:
@@ -450,7 +556,7 @@ class BusBridge:
                 acfg = cfg_agents.get(x) if isinstance(cfg_agents.get(x), dict) else {}
                 cmd = acfg.get("cmd") if isinstance(acfg.get("cmd"), list) else None
                 try:
-                    max_runs = max(1, int(acfg.get("max_runs_per_hour", 12)))
+                    max_runs = max(0, int(acfg.get("max_runs_per_hour", 12)))
                 except (TypeError, ValueError):
                     max_runs = 12
                 try:
@@ -462,7 +568,7 @@ class BusBridge:
                     "used": used_runs,
                     "limit": max_runs,
                     "timeoutMinutes": timeout_mins,
-                    "reached": used_runs >= max_runs,
+                    "reached": max_runs > 0 and used_runs >= max_runs,
                 }
                 cooldown = {
                     "active": bool(pause),
@@ -471,7 +577,19 @@ class BusBridge:
                     "untilLocal": self._limits.local(pause.get("until")) if pause and pause.get("kind") == "limit" else "",
                     "reason": agent_usage._sanitize_note((pause or {}).get("reason") or "", 160) if pause else "",
                 }
-                usage = self._usage.snapshot_for_agent(x, cmd, run_cap=run_cap, cooldown=cooldown)
+                local_stats_input = dict(run_metrics.get(x) or {})
+                if agent_usage.provider_for_agent(x, cmd) == "local":
+                    file_metrics = self._read_local_metrics_file(x)
+                    if file_metrics:
+                        # Adapter snapshot provides per-request API tokens/timing; keep dispatch.log lastRunMs/tokensLastHour when absent.
+                        local_stats_input.update(file_metrics)
+                usage = self._usage.snapshot_for_agent(
+                    x,
+                    cmd,
+                    run_cap=run_cap,
+                    cooldown=cooldown,
+                    local_run_stats=local_stats_input,
+                )
 
             out.append({
                 "letter": x,

@@ -18,26 +18,34 @@ import subprocess
 import tempfile
 import threading
 import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 import agent_models
 import agent_permissions
 import agent_tools
 from app_version import VERSION
 
-SUPPORTED_PROVIDERS = ("claude", "codex", "agy", "copilot")
+SUPPORTED_PROVIDERS = ("claude", "codex", "agy", "copilot", "local")
 PROVIDER_LABELS = {
     "claude": "Claude Code",
     "codex": "Codex",
     "agy": "Antigravity",
     "copilot": "GitHub Copilot",
     "grok": "Grok Build",
+    "local": "Local API",
 }
 PROVIDER_SOURCES = {
     "claude": "claude -p /usage",
     "agy": "agy usage --json",
     "codex": "codex app-server",
     "copilot": "copilot account.getQuota",
+    "local": "local API /models",
 }
+
+LOCAL_DEFAULT_URL = "http://127.0.0.1:8129/v1"
+LOCAL_MAX_RESPONSE_BYTES = 1_000_000
 
 CACHE_TTL_SECONDS = 240
 ERROR_TTL_SECONDS = 60
@@ -1155,6 +1163,348 @@ def _unsupported(provider: str) -> dict:
     }
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _short_model_name(model: str) -> str:
+    text = str(model or "").strip()
+    if not text:
+        return ""
+    if "/" in text:
+        _, tail = text.rsplit("/", 1)
+        if tail.strip():
+            return tail.strip()
+    return text
+
+
+def _is_loopback_http(url_text: str) -> bool:
+    if not url_text or not isinstance(url_text, str):
+        return False
+    parsed = urlsplit(url_text.strip())
+    return (
+        parsed.scheme == "http"
+        and parsed.hostname in ("127.0.0.1", "::1", "localhost")
+        and parsed.username is None
+        and parsed.password is None
+        and not parsed.query
+        and not parsed.fragment
+    )
+
+
+def parse_local_cmd(cmd, letter: str = "") -> dict | None:
+    """Extract Local API adapter settings from an agents.json command list.
+
+    Note: keyFile is only for in-memory loopback header reads and must never be serialized.
+    """
+    if not isinstance(cmd, (list, tuple)) or not cmd:
+        return None
+    parts = [str(item) for item in cmd if isinstance(item, str)]
+    if not parts:
+        return None
+    has_script = any(Path(part).name.casefold() == "local_agent.py" for part in parts)
+    base_url = ""
+    key_file = ""
+    model = ""
+    i = 0
+    while i < len(parts):
+        arg = parts[i]
+        flag, eq, val = arg.partition("=")
+        nxt = parts[i + 1] if i + 1 < len(parts) else ""
+        if flag == "--base-url":
+            base_url = (val if eq else nxt).strip()
+            if not eq:
+                i += 1
+        elif flag == "--key-file":
+            key_file = (val if eq else nxt).strip()
+            if not eq:
+                i += 1
+        elif flag == "--model":
+            model = (val if eq else nxt).strip()
+            if not eq:
+                i += 1
+        i += 1
+    if not has_script and not (letter == "L" and (base_url or model)):
+        return None
+    if not base_url and has_script:
+        base_url = LOCAL_DEFAULT_URL
+    return {"baseUrl": base_url, "keyFile": key_file, "model": model}
+
+
+def provider_for_agent(letter: str, cmd=None) -> str:
+    """Resolve the usage provider key for an agent seat."""
+    known = agent_permissions.provider(cmd)
+    if known:
+        return known
+    if parse_local_cmd(cmd, letter):
+        return "local"
+    return agent_tools.AGENT_TOOL.get(letter, "")
+
+
+def _clean_positive_int(value) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        num = int(round(float(value)))
+    except (TypeError, ValueError):
+        return None
+    return num if num > 0 else None
+
+
+def _clean_positive_float(value, digits: int = 1) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(num) or num <= 0:
+        return None
+    return round(num, digits)
+
+
+def _merge_local_run_stats(stats: dict, run_stats: dict | None) -> dict:
+    out = dict(stats)
+    if not isinstance(run_stats, dict):
+        return out
+    for key in (
+        "lastRunMs",
+        "lastTokens",
+        "promptTokens",
+        "completionTokens",
+        "cachedTokens",
+        "tokensLastHour",
+        "requestMs",
+        "requests",
+    ):
+        val = _clean_positive_int(run_stats.get(key))
+        if val is not None:
+            out[key] = val
+    tps = _clean_positive_float(run_stats.get("tokensPerSecond"), 1)
+    if tps is not None:
+        out["tokensPerSecond"] = tps
+    exit_code = run_stats.get("lastExitCode")
+    if isinstance(exit_code, int) and not isinstance(exit_code, bool):
+        out["lastExitCode"] = exit_code
+    last_at = _normalize_iso(run_stats.get("lastRunAt"))
+    if last_at:
+        out["lastRunAt"] = last_at
+    return out
+
+
+def parse_local_api_status(
+    models_payload,
+    health_payload=None,
+    *,
+    model: str = "",
+    latency_ms: float | None = None,
+    observed_at: str = "",
+) -> dict:
+    """Normalize read-only loopback `/models` (and optional `/lu/v1/health`) responses."""
+    observed = observed_at or _utc_now_iso()
+    source = PROVIDER_SOURCES["local"]
+    configured = str(model or "").strip()
+    short_model = _short_model_name(configured)
+
+    if not isinstance(models_payload, dict) or not isinstance(models_payload.get("data"), list):
+        obs = _unavailable("local", source, observed, "Unexpected /models response from Local API.")
+        obs["model"] = configured
+        obs["localStats"] = {
+            "reachable": False,
+            "model": configured,
+            "modelShort": short_model,
+        }
+        return obs
+
+    entries = [item for item in models_payload["data"] if isinstance(item, dict) and isinstance(item.get("id"), str)]
+    model_ids = [item["id"].strip() for item in entries if item["id"].strip()]
+    matched = next((item for item in entries if item["id"].strip() == configured), None) if configured else None
+    model_available = (matched is not None) if configured else None
+
+    backend = ""
+    context_length = None
+    if matched:
+        backend = _sanitize_note(matched.get("owned_by") or "", 48)
+        for ctx_key in ("context_length", "max_model_len", "context_window"):
+            context_length = _clean_positive_int(matched.get(ctx_key))
+            if context_length is not None:
+                break
+    elif entries:
+        owners = {str(item.get("owned_by") or "").strip() for item in entries if item.get("owned_by")}
+        if len(owners) == 1:
+            backend = _sanitize_note(next(iter(owners)), 48)
+
+    loaded_model = ""
+    model_loaded: bool | None = None
+    if isinstance(health_payload, dict) and isinstance(health_payload.get("lanes"), dict):
+        source = "local API /models + /lu/v1/health"
+        lanes = health_payload["lanes"]
+        prefix = configured.split("/", 1)[0].strip().lower() if "/" in configured else ""
+        chosen_lane = lanes.get(prefix) if prefix and isinstance(lanes.get(prefix), dict) else None
+        if chosen_lane is None:
+            for lane in lanes.values():
+                if isinstance(lane, dict) and isinstance(lane.get("loaded"), str) and lane["loaded"].strip():
+                    chosen_lane = lane
+                    break
+        if isinstance(chosen_lane, dict):
+            if chosen_lane.get("label"):
+                backend = _sanitize_note(chosen_lane["label"], 48)
+            raw_loaded = str(chosen_lane.get("loaded") or "").strip()
+            loaded_model = raw_loaded
+            if configured:
+                model_loaded = bool(raw_loaded) and (
+                    raw_loaded == configured or _short_model_name(raw_loaded) == short_model
+                )
+
+    ping_ms = _clean_positive_int(latency_ms)
+    local_stats: dict = {
+        "reachable": True,
+        "model": configured,
+        "modelShort": short_model,
+        "modelCount": len(model_ids),
+    }
+    if model_available is not None:
+        local_stats["modelAvailable"] = model_available
+    if loaded_model:
+        local_stats["loadedModel"] = loaded_model
+        local_stats["loadedModelShort"] = _short_model_name(loaded_model)
+    if model_loaded is not None:
+        local_stats["modelLoaded"] = model_loaded
+    if backend:
+        local_stats["backend"] = backend
+    if ping_ms is not None:
+        local_stats["pingMs"] = ping_ms
+    if context_length is not None:
+        local_stats["contextLength"] = context_length
+
+    summary_bits = []
+    if short_model:
+        if model_available is False:
+            summary_bits.append(f"{short_model} not listed")
+        elif model_loaded is True:
+            summary_bits.append(f"{short_model} loaded")
+        elif model_loaded is False:
+            summary_bits.append(f"{short_model} standby")
+        else:
+            summary_bits.append(short_model)
+    summary_bits.append(f"{len(model_ids)} model" + ("" if len(model_ids) == 1 else "s"))
+    note = ""
+    if configured and model_available is False:
+        note = f"Configured model '{configured}' was not returned by /models."
+
+    return {
+        "provider": "local",
+        "status": "ok",
+        "source": source,
+        "observedAt": observed,
+        "plan": "",
+        "selectedGroup": backend or "Local API",
+        "model": configured,
+        "primary": None,
+        "buckets": [],
+        "groups": [],
+        "credits": None,
+        "summary": " · ".join(summary_bits),
+        "note": note,
+        "localStats": local_stats,
+    }
+
+
+def _read_local_key_secret(key_file: str) -> str:
+    """Read an API key in-memory only; never surface the path or value in errors."""
+    if not key_file:
+        return ""
+    try:
+        key = Path(key_file).expanduser().read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        raise ValueError("Could not read Local API key file.") from None
+    if not key or not key.isascii() or any(c.isspace() for c in key):
+        raise ValueError("Local API key file does not contain a valid single-token key.")
+    return key
+
+
+def _local_get_json(url: str, headers: dict[str, str], timeout: float) -> tuple[dict, float]:
+    opener = build_opener(ProxyHandler({}), _NoRedirect())
+    req = Request(url, headers=headers, method="GET")
+    started = time.perf_counter()
+    with opener.open(req, timeout=timeout) as resp:
+        raw = resp.read(LOCAL_MAX_RESPONSE_BYTES)
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    parsed = json.loads(raw.decode("utf-8", errors="replace"))
+    if not isinstance(parsed, dict):
+        raise ValueError("Local API returned non-object JSON.")
+    return parsed, elapsed_ms
+
+
+def probe_local(cmd=None, timeout: float = PROBE_TIMEOUT_SECONDS) -> dict:
+    """Read-only probe of the configured loopback Local API (`/models` + optional `/lu/v1/health`)."""
+    observed = _utc_now_iso()
+    source = PROVIDER_SOURCES["local"]
+    cfg = parse_local_cmd(cmd, "L")
+    if not cfg:
+        return _unavailable("local", source, observed, "Local API command is not configured.")
+    base_url = cfg["baseUrl"]
+    model = cfg["model"]
+    short_model = _short_model_name(model)
+
+    def _fail(note: str) -> dict:
+        obs = _unavailable("local", source, observed, note)
+        obs["model"] = model
+        obs["localStats"] = {
+            "reachable": False,
+            "model": model,
+            "modelShort": short_model,
+        }
+        return obs
+
+    if not _is_loopback_http(base_url):
+        return _fail("Local API URL must use a loopback HTTP address.")
+
+    headers = {"Accept": "application/json"}
+    if cfg["keyFile"]:
+        try:
+            key = _read_local_key_secret(cfg["keyFile"])
+        except ValueError as err:
+            return _fail(str(err))
+        headers["Authorization"] = f"Bearer {key}"
+
+    try:
+        models_payload, latency_ms = _local_get_json(
+            base_url.rstrip("/") + "/models",
+            headers,
+            timeout=timeout,
+        )
+    except HTTPError as err:
+        if err.code in (401, 403):
+            return _fail(f"Local API rejected credentials (HTTP {err.code}).")
+        return _fail(f"Local API /models returned HTTP {err.code}.")
+    except (URLError, TimeoutError, OSError):
+        return _fail("Local API unreachable or timed out.")
+    except ValueError as err:
+        return _fail(str(err))
+
+    health_payload = None
+    parsed_base = urlsplit(base_url)
+    origin = f"{parsed_base.scheme}://{parsed_base.netloc}"
+    try:
+        health_payload, _ = _local_get_json(
+            origin + "/lu/v1/health",
+            headers,
+            timeout=min(timeout, 10.0),
+        )
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError):
+        health_payload = None
+
+    return parse_local_api_status(
+        models_payload,
+        health_payload,
+        model=model,
+        latency_ms=latency_ms,
+        observed_at=observed,
+    )
+
+
 def probe_provider(provider: str, cmd=None, timeout: float = PROBE_TIMEOUT_SECONDS) -> dict:
     """Dispatch a live read-only usage probe for a supported provider."""
     if provider == "claude":
@@ -1165,6 +1515,8 @@ def probe_provider(provider: str, cmd=None, timeout: float = PROBE_TIMEOUT_SECON
         return probe_codex(cmd=cmd, timeout=timeout)
     if provider == "copilot":
         return probe_copilot(cmd=cmd, timeout=timeout)
+    if provider == "local":
+        return probe_local(cmd=cmd, timeout=timeout)
     return _unsupported(provider)
 
 
@@ -1183,7 +1535,13 @@ def _apply_model_selection(obs: dict, model: str) -> dict:
         buckets = obs.get("buckets") or []
         if buckets:
             out["primary"] = _pick_claude_primary(buckets, model)
-    out["model"] = model
+    elif obs.get("provider") == "local" and isinstance(obs.get("localStats"), dict):
+        ls = dict(obs["localStats"])
+        if model and not ls.get("model"):
+            ls["model"] = model
+            ls["modelShort"] = _short_model_name(model)
+        out["localStats"] = ls
+    out["model"] = model or out.get("model", "")
     return out
 
 
@@ -1279,11 +1637,15 @@ class UsageTracker:
         *,
         run_cap: dict | None = None,
         cooldown: dict | None = None,
+        local_run_stats: dict | None = None,
     ) -> dict:
         """Non-blocking usage view for one agent seat; triggers background TTL refresh when auto is enabled."""
-        provider = agent_permissions.provider(cmd) or agent_tools.AGENT_TOOL.get(letter, "")
+        provider = provider_for_agent(letter, cmd)
         model_info = agent_models.describe(cmd) if cmd else {"supported": False}
         model = model_info.get("model", "") if model_info.get("supported") else ""
+        if provider == "local" and not model:
+            local_cfg = parse_local_cmd(cmd, letter)
+            model = local_cfg.get("model", "") if local_cfg else ""
 
         run_cap_out = dict(run_cap) if isinstance(run_cap, dict) else {"used": 0, "limit": 12, "timeoutMinutes": 30, "reached": False}
         cooldown_out = dict(cooldown) if isinstance(cooldown, dict) else {"active": False, "kind": "", "until": "", "untilLocal": "", "reason": ""}
@@ -1315,8 +1677,11 @@ class UsageTracker:
 
         if entry is None:
             status = "loading" if in_flight else "unavailable"
-            note = "Checking live quota…" if in_flight else "Click Refresh to check live quota."
-            return {
+            if provider == "local":
+                note = "Checking Local API…" if in_flight else "Click Refresh to check Local API."
+            else:
+                note = "Checking live quota…" if in_flight else "Click Refresh to check live quota."
+            out = {
                 "provider": provider,
                 "status": status,
                 "source": PROVIDER_SOURCES.get(provider, provider),
@@ -1335,6 +1700,12 @@ class UsageTracker:
                 "runCap": run_cap_out,
                 "cooldown": cooldown_out,
             }
+            if provider == "local":
+                out["localStats"] = _merge_local_run_stats(
+                    {"reachable": None if in_flight else False, "model": model, "modelShort": _short_model_name(model)},
+                    local_run_stats,
+                )
+            return out
 
         age = max(0.0, now - entry["fetched_mono"])
         had_refresh_error = bool(entry.get("last_error")) and entry["data"].get("status") in ("ok", "summary")
@@ -1342,10 +1713,18 @@ class UsageTracker:
         obs = _apply_model_selection(entry["data"], model)
         obs["stale"] = stale
         obs["refreshing"] = in_flight
+        noun = "API stats" if provider == "local" else "quota"
         if had_refresh_error and entry.get("last_error"):
-            obs["note"] = f"Showing cached quota (refresh failed: {entry['last_error']})"
+            obs["note"] = f"Showing cached {noun} (refresh failed: {entry['last_error']})"
         elif stale and obs.get("status") in ("ok", "summary") and not obs.get("note"):
-            obs["note"] = "Cached quota may be stale; click Refresh to update."
+            obs["note"] = f"Cached {noun} may be stale; click Refresh to update."
+        if provider == "local":
+            base_ls = obs.get("localStats") if isinstance(obs.get("localStats"), dict) else {
+                "reachable": obs.get("status") == "ok",
+                "model": model,
+                "modelShort": _short_model_name(model),
+            }
+            obs["localStats"] = _merge_local_run_stats(base_ls, local_run_stats)
         obs["runCap"] = run_cap_out
         obs["cooldown"] = cooldown_out
         return obs
