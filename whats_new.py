@@ -6,6 +6,11 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.3.3", (
+        'Local requests use the model generation budget and configured run timeout; incomplete server-stopped replies stay open.',
+        'Agent sign-off requires pushing completed changes and verifying the remote commit, with explicit handoff when blocked.',
+        'Clarified Local model status and approximate request speed metrics.',
+    )),
     ("10.3.2", (
         'The Local Crew card shows API model status, measured token and timing stats, and unlimited run caps.',
         'Local records check outcomes and requires passing post-edit verification before closing verified work.',
