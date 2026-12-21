@@ -84,8 +84,8 @@
   };
 
   // Fallback display metadata before the first snapshot arrives; overwritten by get_snapshot().parties.
-  const PARTY_ORDER = ["A", "S", "G", "P", "X", "R"];
-  const AGENT_LETTERS = ["A", "S", "G", "P", "X"];   // P (Copilot) and X (Grok) are experimental
+  const PARTY_ORDER = ["A", "S", "G", "P", "X", "L", "R"];
+  const AGENT_LETTERS = ["A", "S", "G", "P", "X", "L"];
   const STOCK_AGENTS = ["A", "S", "G"];
   // Agents set up in agents.json (get_snapshot().shownAgents). The others stay out of the main view.
   let shownAgents = STOCK_AGENTS.slice();
@@ -96,6 +96,7 @@
     G: "var(--id-leo)",
     P: "var(--id-copilot)",
     X: "var(--id-grok)",
+    L: "var(--id-grok)",
     R: "var(--id-owner)",
     D: "var(--id-system)",
   };
@@ -105,6 +106,7 @@
     G: { icon: "●", color: PARTY_COLOR_TOKEN.G, name: "Gemini" },
     P: { icon: "■", color: PARTY_COLOR_TOKEN.P, name: "Copilot" },
     X: { icon: "✚", color: PARTY_COLOR_TOKEN.X, name: "Grok" },
+    L: { icon: "◉", color: PARTY_COLOR_TOKEN.L, name: "Local" },
     R: { icon: "★", color: PARTY_COLOR_TOKEN.R, name: "Owner" },
     D: { icon: "◇", color: PARTY_COLOR_TOKEN.D, name: "Dispatcher" },
   };
@@ -467,7 +469,7 @@
     s = s.replace(/\bPR\s*#?(\d{1,6})\b/g, `<span class="dev-pr-pill">PR #$1</span>`);
 
     if (knownIds && knownIds.size) {
-      s = s.replace(/\b([ASGPXRD]\d{1,4})\b/g, (full, id) => {
+      s = s.replace(/\b([ASGPXLRD]\d{1,4})\b/g, (full, id) => {
         const up = id.toUpperCase();
         if (!knownIds.has(up)) return full;
         return `<button type="button" class="dev-id-link" data-jump-msg="${esc(up)}" title="Open thread ${esc(up)}">${esc(up)}</button>`;

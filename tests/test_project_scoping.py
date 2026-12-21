@@ -185,7 +185,12 @@ class ProjectScopingTests(unittest.TestCase):
         with patch.dict(os.environ, self.dispatch.run_env("S", self.bus.RUN_ID, "alpha", [assigned])):
             question = self.post("S", "R")
             reply = self.post("R", "S", "fyi", re_=question, closes=question)
-            self.assertIn(reply, {m.id for m in self.bus.unread("S")})
+            nested = self.post("R", "S", "fyi", re_=reply)
+            outside = self.post("R", "S", "fyi", re_=other)
+            unread = {m.id for m in self.bus.unread("S")}
+            self.assertIn(reply, unread)
+            self.assertIn(nested, unread)
+            self.assertNotIn(outside, unread)
             self.assertNotIn(other, {m.id for m in self.bus.unread("S")})
 
 

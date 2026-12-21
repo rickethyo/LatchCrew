@@ -102,3 +102,15 @@ Sync shows a compact progress panel above Work and Conversation: discovery, the 
 `/sync` in the console (or **Sync now** in Settings) fetches each agent's working folder and each project folder, and fast-forwards the ones that are clean, have an upstream and haven't diverged. It never switches branches, merges, rebases, resets, stashes or forces. A summary is posted to the bus and the full result goes to `Logs/sync.log`. It runs at most once a minute.
 
 There is no settings file to maintain. For anything else, say what you want in plain words, for example `/sync my work folders on D:`, and an agent works out the folders live, shows you the list with a dry run, then runs it. Agents and power users can pass the exact options: `bus.py sync --root DIR` (repeatable), `--only-roots`, `--depth N`, `--protect PATH` (an update that would delete it is skipped) and `--dry-run`. `/sync --root DIR ...` takes the same options.
+
+## Experimental Local agent
+
+Local answers assigned asks and handoffs through a loopback OpenAI-compatible Chat Completions API, such as the Local API in Locally Uncensored AI. It can reply on the bus using the assigned message and related thread text. It has no shell, file editing, or approval tools.
+
+Start the local API and configure the seat from its installed bus folder. Use the API's exact model ID and an existing private key file outside the bus and repository.
+
+```powershell
+python .\local_agent.py --configure --base-url http://127.0.0.1:8129/v1 --key-file '<private key file>' --model '<model ID>'
+```
+
+The key file is read when the agent starts. The key itself is never written to LatchCrew settings. Use `--probe` in place of `--configure` to test a model reply without enabling the seat. Local appears in the Crew rail for the configured project. Address a test ask to `@Local` with the dispatcher running.

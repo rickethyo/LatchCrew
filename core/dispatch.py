@@ -32,7 +32,8 @@ def pending_for(letter, msgs):
     pid = (bus.active_project() or {}).get("id", "")
     return [m for m in asks + [m for m in msgs if bus.for_me(m, letter) and m.kind in ("handoff", "approve")
                                and m.id not in revoked and m.id not in taken and m.id not in replied]
-            if m.id not in resolved and bus.in_project(m, pid) and not bus.assignment_problem(m.kind, m.to, m.fields)]
+            if m.id not in resolved and bus.in_project(m, pid) and not bus.assignment_problem(m.kind, m.to, m.fields)
+            and (letter != "L" or m.kind != "approve")]
 
 def live(letter, minutes, ended=None):
     """True if an interactive session touched the bus recently (any bus command or `wait` does).
@@ -49,14 +50,26 @@ def prompt_for(letter, ids, cfg, also=()):
     name = bus.NAMES[letter]
     text = (cfg.get("prompt") or
         "You are {name} (letter {L}, {tool}) on LatchCrew, started headless for {ids}. Run "
-        "`python {bus}/bus.py whoami` first, then `python {bus}/bus.py show {show} --for {L} --card`: it prints those "
-        "messages and the agent card (your rules). Don't run join. Read your assigned IDs and use "
-        "`python {bus}/bus.py show <id> --for {L}` for a specific related message. Avoid whole-bus history in headless runs. "
+        "`python \"{bus}/bus.py\" whoami` first, then `python \"{bus}/bus.py\" show {show} --for {L} --card`: it prints those "
+        "assigned messages and the agent card (your rules). Don't run join. Use "
+        "`python \"{bus}/bus.py\" show <id> --for {L}` for a specific related message. Avoid whole-bus history in headless runs. "
         "Handle only assigned work. Don't take over someone else's request. A message may list attachments with full paths: open them from there. Reply in short messages (one fact each, "
-        "first line under 160 characters, detail in --body): `python {bus}/bus.py post {L} <to> --fyi '...'`, adding "
-        "`--closes <id>` only for asks. For each handoff or approval you accept, run `python {bus}/bus.py take {L} <id>`; reading alone does not take work. FYIs need no reply. When your work answers a handoff, report branch, commit and tests with `python {bus}/bus.py mini {L} <handoff id> '...' --branch B --commit C --tests T`: a mini handoff goes to that handoff's sender and recipients and wakes nobody. 'Done' or 'looks good' goes as a mini; findings someone must fix go as a new handoff or an ask. If you can't finish, post an --ask saying what "
-        "you need. Check the bus at meaningful work boundaries. When the assigned work is done, post a final status and run `python {bus}/bus.py bye {L}`, then exit. Checks and sign-off use this run's scope; the dispatcher picks up unrelated work later. If you ask the owner a question, bye enforces the configured reply window. Handle a reply if it arrives. Timeout never grants approval."
-        ).format(name=name, L=bus.id_prefix(letter), tool=bus.TOOLS[letter], ids=", ".join(ids), show=" ".join([*ids, *also]), bus=bus.ROOT.replace("\\", "/"))
+        "first line under 160 characters, detail in --body): `python \"{bus}/bus.py\" post {L} <to> --fyi '...'`, adding "
+        "`--closes <id>` only for asks. For each handoff or approval you accept, run `python \"{bus}/bus.py\" take {L} <id>`; reading alone does not take work. FYIs need no reply. When your work answers a handoff, report branch, commit and tests with `python \"{bus}/bus.py\" mini {L} <handoff id> '...' --branch B --commit C --tests T`: a mini handoff goes to that handoff's sender and recipients and wakes nobody. 'Done' or 'looks good' goes as a mini; findings someone must fix go as a new handoff or an ask. If you can't finish, post an --ask saying what "
+        "you need."
+        ).format(name=name, L=bus.id_prefix(letter), tool=bus.TOOLS[letter], ids=", ".join(ids), show=" ".join(ids), bus=bus.ROOT.replace("\\", "/"))
+    bus_path = bus.ROOT.replace("\\", "/")
+    agent = bus.id_prefix(letter)
+    text += f"\nAssigned work IDs: {', '.join(ids)}. Handle these and related follow-ups addressed to you."
+    if also:
+        context = " ".join(also)
+        text += (f"\nOwner context only: {context}. Read with `python \"{bus_path}/bus.py\" show {context} --for {agent}`. "
+                 "These IDs are background. Leave unrelated requests queued for their own run.")
+    text += (f"\nSign-off: report the result, release your claims, run `python \"{bus_path}/bus.py\" status {agent} \"<final result or blocker>\"`, "
+             f"then `python \"{bus_path}/bus.py\" check {agent}` and `python \"{bus_path}/bus.py\" bye {agent}`. "
+             "If bye surfaces a message, handle it, refresh your final status, and repeat check and bye. "
+             "Bye may wait for the configured owner reply window. If it expires, leave the question open. "
+             "Silence never grants approval. Exit after bye succeeds.\n")
     cwd = cfg.get("cwd")
     p = bus.active_project()
     if p:
