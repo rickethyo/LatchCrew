@@ -17,8 +17,8 @@ GROK = ["grok", "-p", "{prompt}", "--output-format", "streaming-messages-json", 
 
 class ExperimentalAgentTests(unittest.TestCase):
     def test_they_are_agents_but_not_stock(self):
-        self.assertEqual(party_names.AGENTS, "ASGPX")
-        self.assertEqual(party_names.EXPERIMENTAL, "PX")
+        self.assertEqual(party_names.AGENTS, "ASGPXL")
+        self.assertEqual(party_names.EXPERIMENTAL, "PXL")
         self.assertEqual((party_names.DEFAULTS["P"], party_names.DEFAULTS["X"]), ("Copilot", "Grok"))
         self.assertEqual((agent_tools.AGENT_TOOL["P"], agent_tools.AGENT_TOOL["X"]), ("copilot", "grok"))
 

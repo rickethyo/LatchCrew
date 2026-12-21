@@ -40,7 +40,7 @@ class GeneralTests(unittest.TestCase):
         initialize_bus(self.bus, ROOT / "core", "Priya")
         bridge = BusBridge(self.bus)
         bus = bridge._bus
-        self.assertEqual(bus.NAMES, {"A": "Claude", "S": "Codex", "G": "Gemini", "P": "Copilot", "X": "Grok",
+        self.assertEqual(bus.NAMES, {"A": "Claude", "S": "Codex", "G": "Gemini", "P": "Copilot", "X": "Grok", "L": "Local",
                                      "R": "Priya", "D": "Dispatcher"})
         os.environ["LATCHCREW_AGENT"] = "S"
         ask = bus.post("S", "Priya", "ask", "May I rename the module?")

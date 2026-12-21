@@ -47,6 +47,7 @@ LOOKS = {
     "G": {"color": "#A855F7", "icon": "●", "role": "Antigravity"},
     "P": {"color": "#EC4899", "icon": "■", "role": "GitHub Copilot CLI (experimental)"},
     "X": {"color": "#64748B", "icon": "✚", "role": "Grok Build (experimental)"},
+    "L": {"color": "#64748B", "icon": "◉", "role": "Local API (experimental)"},
     "R": {"color": "#22C55E", "icon": "★", "role": "Owner"},
     "D": {"color": "#94A3B8", "icon": "◇", "role": "System"},
 }

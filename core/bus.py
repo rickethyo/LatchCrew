@@ -21,7 +21,7 @@ sys.path.append(ROOT)
 import party_names
 NAMES = party_names.load(ROOT)
 OWNER = NAMES["R"]
-TOOLS = {"A": "Claude Code", "S": "Codex", "G": "Antigravity", "P": "GitHub Copilot CLI", "X": "Grok Build",
+TOOLS = {"A": "Claude Code", "S": "Codex", "G": "Antigravity", "P": "GitHub Copilot CLI", "X": "Grok Build", "L": "Local API",
          "R": "the human", "D": "the dispatcher"}
 AGENTS = party_names.AGENTS   # every agent seat
 STOCK = "".join(x for x in AGENTS if x not in party_names.EXPERIMENTAL)   # agents that count before any setup

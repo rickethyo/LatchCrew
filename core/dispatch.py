@@ -32,7 +32,8 @@ def pending_for(letter, msgs):
     pid = (bus.active_project() or {}).get("id", "")
     return [m for m in asks + [m for m in msgs if bus.for_me(m, letter) and m.kind in ("handoff", "approve")
                                and m.id not in revoked and m.id not in taken and m.id not in replied]
-            if m.id not in resolved and bus.in_project(m, pid) and not bus.assignment_problem(m.kind, m.to, m.fields)]
+            if m.id not in resolved and bus.in_project(m, pid) and not bus.assignment_problem(m.kind, m.to, m.fields)
+            and (letter != "L" or m.kind != "approve")]
 
 def live(letter, minutes, ended=None):
     """True if an interactive session touched the bus recently (any bus command or `wait` does).

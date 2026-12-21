@@ -41,7 +41,8 @@ def validate_config(data, previous=None):
         executable = argv[0]
         if (not old_argv or old_argv[0] != executable or activating) and (not executable or not (agent_tools.executable(executable) or Path(executable).is_absolute() and Path(executable).is_file())):
             problems.append(f"{letter}: executable not found")
-        if not any("{prompt}" in v for v in argv): problems.append(f"{letter}: command must contain {{prompt}}")
+        local_adapter = letter == "L" and len(argv) > 1 and Path(argv[1]).name == "local_agent.py"
+        if not local_adapter and not any("{prompt}" in v for v in argv): problems.append(f"{letter}: command must contain {{prompt}}")
         # A new or edited command must say what the agent may do; an untouched one is left alone.
         if agent_permissions.provider(argv) and argv != old_argv and agent_permissions.level_of(argv) == "default":
             problems.append(f"{letter}: choose a permission level")
@@ -53,7 +54,7 @@ def validate_config(data, previous=None):
             problems.append(f"{letter}: Codex only runs in a Git repository folder; use Make Git repository in agent setup")
         # A turned-off agent that was saved without a folder never runs, so it can't block saving other settings.
         unplaced = not agent.get("enabled", True) and not cwd and not old.get("cwd")
-        if unplaced: pass
+        if unplaced or (local_adapter and not cwd): pass
         elif not isinstance(cwd, str) or not Path(cwd).is_absolute() or ((old.get("cwd") != cwd or activating) and not Path(cwd).is_dir()):
             problems.append(f"{letter}: choose an existing absolute working folder")
         elif agent.get("branch") and (old.get("branch") != agent.get("branch") or old.get("cwd") != cwd or activating):

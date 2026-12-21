@@ -1,6 +1,6 @@
 """Display names for the bus parties, kept in <bus>/names.json.
 
-The keys (A, S, G agents, P and X experimental agents, R you, D dispatcher) are fixed internal IDs. What people see
+The keys (A, S, G agents, P, X and L experimental agents, R you, D dispatcher) are fixed internal IDs. What people see
 is each party's name (typed after @) and letter (it numbers their messages, A1, and names them in bus commands).
 Letters default to the key, and U for you; the owner can give any party any letter except D, the dispatcher's.
 Historical names and letters stay associated with their original party.
@@ -10,9 +10,9 @@ import os
 import re
 import tempfile
 
-DEFAULTS = {"A": "Claude", "S": "Codex", "G": "Gemini", "P": "Copilot", "X": "Grok", "R": "Owner", "D": "Dispatcher"}
-AGENTS = "ASGPX"   # every agent seat, in display order
-EXPERIMENTAL = "PX"   # GitHub Copilot and Grok: off until set up
+DEFAULTS = {"A": "Claude", "S": "Codex", "G": "Gemini", "P": "Copilot", "X": "Grok", "L": "Local", "R": "Owner", "D": "Dispatcher"}
+AGENTS = "ASGPXL"   # every agent seat, in display order
+EXPERIMENTAL = "PXL"   # optional seats, off until configured
 EDITABLE = AGENTS + "R"
 RULE = "one word of 2 to 20 letters, digits, - or _, starting with a letter"
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{1,19}")
