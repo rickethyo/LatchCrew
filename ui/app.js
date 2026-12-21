@@ -3928,6 +3928,26 @@
     `;
   }
 
+  function formatCompactTokens(n) {
+    const val = Number(n);
+    if (!Number.isFinite(val) || val <= 0) return "";
+    if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(val >= 10_000_000 ? 0 : 1)}M`;
+    if (val >= 1000) return `${(val / 1000).toFixed(val >= 100_000 ? 0 : 1)}k`;
+    return String(Math.round(val));
+  }
+
+  function formatCompactDurationMs(ms) {
+    const val = Number(ms);
+    if (!Number.isFinite(val) || val <= 0) return "";
+    if (val < 1000) return `${Math.round(val)}ms`;
+    const secs = val / 1000;
+    if (secs < 10) return `${secs.toFixed(1)}s`;
+    if (secs < 60) return `${Math.round(secs)}s`;
+    const mins = Math.floor(secs / 60);
+    const remSecs = Math.round(secs % 60);
+    return remSecs > 0 ? `${mins}m ${remSecs}s` : `${mins}m`;
+  }
+
   function renderCrewUsageRing(a, seatColor) {
     const u = a && a.usage;
     const cd = u && u.cooldown;
@@ -3945,6 +3965,16 @@
       const stroke = pct > 50 ? "var(--ok)" : (pct >= 20 ? "var(--warn)" : "var(--err)");
       const dash = Math.round((pct / 100) * circ * 10) / 10;
       ringSvg = `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="none" stroke="var(--surface-3)" stroke-width="3"/><circle cx="20" cy="20" r="18" fill="none" stroke="${stroke}" stroke-width="3" stroke-dasharray="${dash} ${circ}" transform="rotate(-90 20 20)" stroke-linecap="round"/></svg>`;
+    } else if (u && (u.provider === "local" || u.localStats)) {
+      const ls = u.localStats || {};
+      if (ls.reachable === true) {
+        const stroke = ls.modelAvailable === false ? "var(--warn)" : "var(--ok)";
+        ringSvg = `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="none" stroke="${stroke}" stroke-width="2.5"/></svg>`;
+      } else if (u.status === "unavailable") {
+        ringSvg = `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="none" stroke="var(--warn)" stroke-width="2.5" stroke-dasharray="3 4"/></svg>`;
+      } else {
+        ringSvg = `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="none" stroke="var(--hair-strong)" stroke-width="2.5"/></svg>`;
+      }
     } else {
       ringSvg = `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="none" stroke="var(--hair-strong)" stroke-width="2.5"/></svg>`;
     }
@@ -3977,7 +4007,74 @@
     let tone = "muted";
     let stale = false;
 
-    if (u && u.status === "ok" && u.primary) {
+    if (u && (u.provider === "local" || u.localStats)) {
+      const ls = u.localStats || {};
+      const modelShort = ls.modelShort || u.model || "";
+      const modelFull = ls.model || u.model || "";
+      stale = Boolean(u.stale);
+
+      if (modelShort) {
+        parts.push(`<span class="local-stat-model" title="${esc(`Configured model: ${modelFull}`)}">${esc(modelShort)}</span>`);
+      }
+      if (ls.reachable === true) {
+        if (ls.modelAvailable === false) {
+          tone = "warn";
+          parts.push(`<span class="local-stat-tag is-warn">missing</span>`);
+        } else if (ls.modelLoaded === true) {
+          tone = "ok";
+          parts.push(`<span class="local-stat-tag is-ok">loaded</span>`);
+        } else if (ls.modelLoaded === false) {
+          tone = "muted";
+          parts.push(`<span class="local-stat-tag is-muted">standby</span>`);
+        } else {
+          tone = "ok";
+          parts.push(`<span class="local-stat-tag is-ok">ready</span>`);
+        }
+      } else if (u.status === "loading" || u.refreshing) {
+        parts.push(`<span class="usage-label-muted">Checking API…</span>`);
+      } else if (u.status === "unavailable") {
+        tone = "warn";
+        parts.push(`<span class="local-stat-tag is-warn">offline</span>`);
+      }
+
+      if (Number(ls.lastTokens) > 0) {
+        const cachedNote = Number(ls.cachedTokens) > 0 ? ` (${Number(ls.cachedTokens).toLocaleString()} cached)` : "";
+        parts.push(`<span class="local-stat-pill" title="${esc(`Last run tokens: ${Number(ls.lastTokens).toLocaleString()}${cachedNote}`)}">${esc(formatCompactTokens(ls.lastTokens))} tok</span>`);
+      }
+      if (Number(ls.cachedTokens) > 0) {
+        parts.push(`<span class="local-stat-pill" title="Cached prompt tokens">${esc(formatCompactTokens(ls.cachedTokens))} cached</span>`);
+      }
+      if (Number(ls.tokensPerSecond) > 0) {
+        const tps = Number(ls.tokensPerSecond);
+        parts.push(`<span class="local-stat-pill" title="Approximate end-to-end completion rate">~${esc(tps.toFixed(tps >= 100 ? 0 : 1))} tok/s</span>`);
+      }
+      if (Number(ls.requestMs) > 0) {
+        parts.push(`<span class="local-stat-pill" title="Last API request timing">${esc(formatCompactDurationMs(ls.requestMs))}</span>`);
+      } else if (Number(ls.lastRunMs) > 0) {
+        parts.push(`<span class="local-stat-pill" title="Last completed run duration">last ${esc(formatCompactDurationMs(ls.lastRunMs))}</span>`);
+      } else if (Number(ls.pingMs) > 0) {
+        parts.push(`<span class="local-stat-pill" title="Local API /models response time">${esc(formatCompactDurationMs(ls.pingMs))}</span>`);
+      }
+
+      if (u.stale) {
+        parts.push(`<span class="usage-stale-tag" title="${esc(u.note || "Cached API stats may be stale")}">stale</span>`);
+      }
+
+      if (ls.backend) tipParts.push(ls.backend);
+      if (modelFull) {
+        const stateWord = ls.reachable === true
+          ? (ls.modelAvailable === false ? "not listed" : (ls.modelLoaded === true ? "loaded" : (ls.modelLoaded === false ? "standby" : "ready")))
+          : (u.status === "unavailable" ? "API offline" : "checking");
+        tipParts.push(`${modelFull} (${stateWord})`);
+      }
+      if (Number(ls.modelCount) > 0) tipParts.push(`${ls.modelCount} model${ls.modelCount === 1 ? "" : "s"}`);
+      if (Number(ls.pingMs) > 0) tipParts.push(`API ${formatCompactDurationMs(ls.pingMs)}`);
+      if (Number(ls.lastRunMs) > 0) tipParts.push(`Last run ${formatCompactDurationMs(ls.lastRunMs)}`);
+      if (Number(ls.lastTokens) > 0) tipParts.push(`${Number(ls.lastTokens).toLocaleString()} tokens`);
+      if (Number(ls.cachedTokens) > 0) tipParts.push(`${Number(ls.cachedTokens).toLocaleString()} cached`);
+      if (Number(ls.tokensPerSecond) > 0) tipParts.push(`~${Number(ls.tokensPerSecond).toFixed(1)} tok/s (approx)`);
+      if (u.note) tipParts.push(u.note);
+    } else if (u && u.status === "ok" && u.primary) {
       const p = u.primary;
       const pct = Math.max(0, Math.min(100, Number(p.remainingPct) || 0));
       tone = quotaTone(pct);
@@ -4010,8 +4107,14 @@
     }
 
     if (rc) {
-      parts.push(`<span class="runcap-pill${rc.reached ? " is-reached" : ""}" title="${esc(`LatchCrew run cap: ${rc.used} of ${rc.limit} runs in the last hour · timeout ${rc.timeoutMinutes}m`)}">${rc.used}/${rc.limit}h</span>`);
-      tipParts.push(`Run cap: ${rc.used}/${rc.limit}h`);
+      const isUnlimited = Number(rc.limit) === 0;
+      if (isUnlimited) {
+        parts.push(`<span class="runcap-pill is-unlimited" title="${esc(`LatchCrew run cap: unlimited (${rc.used} runs in the last hour) · timeout ${rc.timeoutMinutes}m`)}">${rc.used}/∞h</span>`);
+        tipParts.push(`Run cap: unlimited (${rc.used} in 1h)`);
+      } else {
+        parts.push(`<span class="runcap-pill${rc.reached ? " is-reached" : ""}" title="${esc(`LatchCrew run cap: ${rc.used} of ${rc.limit} runs in the last hour · timeout ${rc.timeoutMinutes}m`)}">${rc.used}/${rc.limit}h</span>`);
+        tipParts.push(`Run cap: ${rc.used}/${rc.limit}h`);
+      }
     }
 
     if (!parts.length) return "";
@@ -4033,10 +4136,16 @@
       const caps = agents.map((a) => a.usage && a.usage.runCap).filter(Boolean);
       if (caps.length) {
         const totalUsed = caps.reduce((acc, c) => acc + (Number(c.used) || 0), 0);
+        const hasUnlimited = caps.some((c) => Number(c.limit) === 0);
+        const allUnlimited = caps.every((c) => Number(c.limit) === 0);
         const limits = [...new Set(caps.map((c) => Number(c.limit) || 0).filter((n) => n > 0))];
-        const limitCopy = limits.length === 1
-          ? `${limits[0]} runs/hour each`
-          : (limits.length > 1 ? `Up to ${Math.max(...limits)} runs/hour` : "Run budget");
+        const limitCopy = allUnlimited
+          ? "Unlimited runs/hour"
+          : (hasUnlimited
+            ? "Mixed run caps"
+            : (limits.length === 1
+              ? `${limits[0]} runs/hour each`
+              : (limits.length > 1 ? `Up to ${Math.max(...limits)} runs/hour` : "Run budget")));
         budgetEl.textContent = `${limitCopy} · ${totalUsed} used this hour`;
       } else {
         budgetEl.textContent = `${agents.length} agent${agents.length === 1 ? "" : "s"} configured`;
@@ -4125,9 +4234,9 @@
           stateLine,
           a.branchStatus && a.branchStatus.branch ? `Branch: ${a.branchStatus.branch}` : "",
           agentClaims.length ? `Claims: ${agentClaims.map((c) => `${c.slug} (${(c.paths || []).join(", ")})`).join(" | ")}` : "",
-          u && u.status === "ok" && Array.isArray(u.buckets)
+          u && u.status === "ok" && Array.isArray(u.buckets) && u.buckets.length
             ? u.buckets.map((b) => `${b.name || b.label}: ${b.remainingPct}% left`).join(" · ")
-            : "",
+            : (u && u.localStats && u.summary ? u.summary : ""),
         ].filter(Boolean).join("\n");
 
         return `
@@ -4271,8 +4380,56 @@
       const cd = u.cooldown || { active: false, kind: "", until: "", untilLocal: "", reason: "" };
       const focused = state.usageFocusAgent && state.usageFocusAgent === a.letter;
 
+      const isLocal = u.provider === "local" || Boolean(u.localStats);
+      const sectionLabel = isLocal ? "Local API" : "Provider Quota";
       let providerHtml = "";
-      if (u.status === "ok" && Array.isArray(u.groups) && u.groups.length) {
+      if (isLocal) {
+        const ls = u.localStats || {};
+        const rows = [];
+        const statusText = ls.reachable === true
+          ? (ls.modelAvailable === false
+            ? "Reachable · model not listed"
+            : (ls.modelLoaded === true
+              ? "Reachable · model loaded"
+              : (ls.modelLoaded === false ? "Reachable · standby" : "Reachable")))
+          : (u.status === "loading" || u.refreshing ? "Checking Local API…" : "Offline / unreachable");
+        rows.push(["Status", statusText]);
+        if (ls.backend) rows.push(["Backend", ls.backend]);
+        if (ls.model || u.model) rows.push(["Model", ls.model || u.model]);
+        if (ls.loadedModel && ls.loadedModel !== (ls.model || u.model)) {
+          rows.push(["Loaded", ls.loadedModel]);
+        }
+        if (Number(ls.modelCount) > 0) rows.push(["Models", String(ls.modelCount)]);
+        if (Number(ls.contextLength) > 0) rows.push(["Context", `${Number(ls.contextLength).toLocaleString()} tok`]);
+        if (Number(ls.pingMs) > 0) rows.push(["API response", formatCompactDurationMs(ls.pingMs)]);
+        if (Number(ls.requestMs) > 0) rows.push(["Last request", formatCompactDurationMs(ls.requestMs)]);
+        if (Number(ls.lastRunMs) > 0) rows.push(["Last run", formatCompactDurationMs(ls.lastRunMs)]);
+        if (Number(ls.lastTokens) > 0) {
+          let tokCopy = Number(ls.lastTokens).toLocaleString();
+          if (Number(ls.promptTokens) > 0 && Number(ls.completionTokens) > 0) {
+            const cachedPart = Number(ls.cachedTokens) > 0 ? `, ${Number(ls.cachedTokens).toLocaleString()} cached` : "";
+            tokCopy += ` (${Number(ls.promptTokens).toLocaleString()} in${cachedPart} / ${Number(ls.completionTokens).toLocaleString()} out)`;
+          } else if (Number(ls.cachedTokens) > 0) {
+            tokCopy += ` (${Number(ls.cachedTokens).toLocaleString()} cached)`;
+          }
+          rows.push(["Last run tokens", tokCopy]);
+        } else if (Number(ls.cachedTokens) > 0) {
+          rows.push(["Cached tokens", Number(ls.cachedTokens).toLocaleString()]);
+        }
+        if (Number(ls.tokensLastHour) > 0) {
+          rows.push(["Tokens (1h)", Number(ls.tokensLastHour).toLocaleString()]);
+        }
+        if (Number(ls.tokensPerSecond) > 0) {
+          rows.push(["Est. rate", `~${Number(ls.tokensPerSecond).toFixed(1)} tok/s`]);
+        }
+        if (Number(ls.requests) > 1) {
+          rows.push(["Requests", String(ls.requests)]);
+        }
+        providerHtml = rows.map(([k, v]) => `<div class="usage-kv-row"><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("");
+        if (u.status === "unavailable" && u.note) {
+          providerHtml += `<div class="usage-note-box is-warn">${esc(u.note)}</div>`;
+        }
+      } else if (u.status === "ok" && Array.isArray(u.groups) && u.groups.length) {
         const groupBadgeLabel = u.model ? "Active model group" : "Primary quota";
         providerHtml = u.groups.map((g) => {
           const isSelected = u.groups.length > 1 && g.name && g.name === u.selectedGroup;
@@ -4310,7 +4467,11 @@
         ? `<div class="usage-inline-warn">${esc(u.note)}</div>`
         : "";
 
-      const runPct = rc.limit > 0 ? Math.min(100, Math.round((rc.used / rc.limit) * 100)) : 0;
+      const isUnlimitedCap = Number(rc.limit) === 0;
+      const runPct = !isUnlimitedCap && rc.limit > 0 ? Math.min(100, Math.round((rc.used / rc.limit) * 100)) : 0;
+      const runCapLabel = isUnlimitedCap
+        ? `${rc.used} runs · unlimited`
+        : `${rc.used} / ${rc.limit} runs · 1h`;
       const cooldownHtml = cd.active
         ? `
           <div class="usage-cooldown-box is-${cd.kind === "auth" ? "error" : "warn"}">
@@ -4340,7 +4501,7 @@
           </div>
 
           <div class="usage-section">
-            <div class="usage-section-label">Provider Quota</div>
+            <div class="usage-section-label">${esc(sectionLabel)}</div>
             ${providerHtml}
             ${creditsHtml}
             ${warnNoteHtml}
@@ -4351,11 +4512,11 @@
             <div class="usage-section usage-section-compact">
               <div class="usage-section-label">LatchCrew Run Cap</div>
               <div class="usage-runcap-row">
-                <span class="runcap-pill${rc.reached ? " is-reached" : ""}">${rc.used} / ${rc.limit} runs · 1h</span>
+                <span class="runcap-pill${isUnlimitedCap ? " is-unlimited" : (rc.reached ? " is-reached" : "")}">${esc(runCapLabel)}</span>
                 <span class="usage-timeout-meta">Timeout ${rc.timeoutMinutes}m</span>
               </div>
               <div class="usage-track usage-track-sm">
-                <div class="usage-fill is-${rc.reached ? "low" : (runPct >= 75 ? "warn" : "ok")}" style="width:${runPct}%"></div>
+                <div class="usage-fill is-${isUnlimitedCap ? "ok" : (rc.reached ? "low" : (runPct >= 75 ? "warn" : "ok"))}" style="width:${runPct}%"></div>
               </div>
             </div>
             <div class="usage-section usage-section-compact">

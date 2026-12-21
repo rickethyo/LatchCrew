@@ -5219,6 +5219,47 @@ html[data-theme="xp"] .settings-agent-limits { background: #FFFFFF; border-color
   color: var(--warn-amber);
   border-color: rgba(255, 162, 76, 0.45);
 }
+.runcap-pill.is-unlimited {
+  color: var(--text-muted);
+}
+
+/* Compact API-backed telemetry badges for the Local seat card */
+.local-stat-model {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-body);
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.local-stat-tag,
+.local-stat-pill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.local-stat-tag.is-ok {
+  background: rgba(52, 211, 153, 0.14);
+  color: var(--ok-green);
+  border-color: rgba(52, 211, 153, 0.32);
+}
+.local-stat-tag.is-warn {
+  background: rgba(255, 162, 76, 0.18);
+  color: var(--warn-amber);
+  border-color: rgba(255, 162, 76, 0.42);
+}
+.local-stat-tag.is-muted {
+  color: var(--text-muted);
+}
 
 /* ---- Usage & Limits Modal ---- */
 .usage-modal-body {
@@ -5503,13 +5544,24 @@ html[data-theme="light"] .usage-fill.is-warn { background: #C17600; }
 html[data-theme="light"] .usage-fill.is-low  { background: #C42B1C; }
 html[data-theme="light"] .usage-sec,
 html[data-theme="light"] .usage-win-badge,
-html[data-theme="light"] .runcap-pill {
+html[data-theme="light"] .runcap-pill,
+html[data-theme="light"] .local-stat-pill,
+html[data-theme="light"] .local-stat-tag.is-muted {
   background: rgba(0, 0, 0, 0.055);
   color: #424242;
   border-color: rgba(0, 0, 0, 0.10);
 }
+html[data-theme="light"] .local-stat-model {
+  color: #1F1F1F;
+}
+html[data-theme="light"] .local-stat-tag.is-ok {
+  background: #DFF6DD;
+  color: #0F7B0F;
+  border-color: rgba(15, 123, 15, 0.28);
+}
 html[data-theme="light"] .usage-stale-tag,
-html[data-theme="light"] .runcap-pill.is-reached {
+html[data-theme="light"] .runcap-pill.is-reached,
+html[data-theme="light"] .local-stat-tag.is-warn {
   background: #FFF4CE;
   color: #7A4700;
   border-color: rgba(157, 93, 0, 0.32);
@@ -5560,10 +5612,27 @@ html[data-theme="xp"] .usage-fill.is-warn { background: linear-gradient(180deg, 
 html[data-theme="xp"] .usage-fill.is-low  { background: linear-gradient(180deg, #EF4444, #B81F0B); }
 html[data-theme="xp"] .runcap-pill,
 html[data-theme="xp"] .usage-sec,
-html[data-theme="xp"] .usage-win-badge {
+html[data-theme="xp"] .usage-win-badge,
+html[data-theme="xp"] .local-stat-pill,
+html[data-theme="xp"] .local-stat-tag.is-muted {
   background: #ECE9D8;
   color: #1F2B44;
   border: 1px solid #ACA899;
+  border-radius: 3px;
+}
+html[data-theme="xp"] .local-stat-model {
+  color: #1F2B44;
+}
+html[data-theme="xp"] .local-stat-tag.is-ok {
+  background: #E6F4EA;
+  color: #1E7E22;
+  border: 1px solid #88C08B;
+  border-radius: 3px;
+}
+html[data-theme="xp"] .local-stat-tag.is-warn {
+  background: #FFF9DB;
+  color: #9A5500;
+  border: 1px solid #D97706;
   border-radius: 3px;
 }
 html[data-theme="xp"] .usage-card {
@@ -7997,9 +8066,14 @@ html[data-theme] .crew-usage-meta.seat-usage:hover {
 
 html[data-theme] .crew-usage-meta .runcap-pill,
 html[data-theme] .crew-usage-meta .usage-sec,
-html[data-theme] .crew-usage-meta .usage-stale-tag {
+html[data-theme] .crew-usage-meta .usage-stale-tag,
+html[data-theme] .crew-usage-meta .local-stat-pill,
+html[data-theme] .crew-usage-meta .local-stat-tag {
   border-color: transparent;
   box-shadow: none;
+}
+html[data-theme] .crew-usage-meta .local-stat-model {
+  color: var(--text-2);
 }
 
 html[data-theme="xp"] .work-col-heading .stat-asks,
