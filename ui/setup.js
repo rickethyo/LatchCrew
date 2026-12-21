@@ -665,7 +665,7 @@
               <div class="form-grid-2">
                 <div class="field">
                   <label class="form-label" for="maxruns-${letter}">Max Runs / Hour</label>
-                  <input type="number" id="maxruns-${letter}" class="form-control ag-maxruns" data-agent="${letter}" min="1" max="60" value="${cfg.max_runs_per_hour}" ${disabledAttr} />
+                  <input type="number" id="maxruns-${letter}" class="form-control ag-maxruns" data-agent="${letter}" min="0" max="60" title="0 = unlimited" value="${cfg.max_runs_per_hour}" ${disabledAttr} />
                 </div>
                 <div class="field">
                   <label class="form-label" for="timeout-${letter}">Timeout (minutes)</label>
@@ -756,7 +756,8 @@
     });
     container.querySelectorAll(".ag-maxruns").forEach((el) => {
       el.addEventListener("input", () => {
-        state.config.agents[el.dataset.agent].max_runs_per_hour = Math.max(1, parseInt(el.value, 10) || 12);
+        const runs = Number.parseInt(el.value, 10);
+        state.config.agents[el.dataset.agent].max_runs_per_hour = Math.max(0, Number.isFinite(runs) ? runs : 12);
         state.saved = false;
       });
     });

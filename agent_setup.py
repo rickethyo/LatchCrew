@@ -65,8 +65,10 @@ def validate_config(data, previous=None):
                                 "of it is; use Make worktree, choose a folder on that branch, or clear Git Branch")
         for key in ("max_runs_per_hour", "timeout_minutes"):
             value = agent.get(key, 1)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
-                problems.append(f"{letter}: {key} must be positive")
+            if (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+                    or (value < 0 if key == "max_runs_per_hour" else value <= 0)):
+                requirement = "nonnegative" if key == "max_runs_per_hour" else "positive"
+                problems.append(f"{letter}: {key} must be {requirement}")
     if not enabled: problems.append("enable at least one agent")
     problems += party_names.problems({**party_names.DEFAULTS, **config_names(data)})
     problems += party_names.prefix_problems(config_letters(data))

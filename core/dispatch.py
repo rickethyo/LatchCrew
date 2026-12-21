@@ -65,6 +65,10 @@ def prompt_for(letter, ids, cfg, also=()):
         context = " ".join(also)
         text += (f"\nOwner context only: {context}. Read with `python \"{bus_path}/bus.py\" show {context} --for {agent}`. "
                  "These IDs are background. Leave unrelated requests queued for their own run.")
+    text += (f"\nDuring work: run `python \"{bus_path}/bus.py\" check {agent}` after at most three tool calls "
+             "and at least once a minute between completed operations. Check before editing, after tests, and before handoff. "
+             f"If check reports new messages, run `python \"{bus_path}/bus.py\" inbox {agent}` immediately and handle scoped updates "
+             "before continuing. Check reports new messages but does not read them. A long-running tool may finish before checking.")
     text += (f"\nSign-off: report the result, release your claims, run `python \"{bus_path}/bus.py\" status {agent} \"<final result or blocker>\"`, "
              f"then `python \"{bus_path}/bus.py\" check {agent}` and `python \"{bus_path}/bus.py\" bye {agent}`. "
              "If bye surfaces a message, handle it, refresh your final status, and repeat check and bye. "
@@ -476,10 +480,11 @@ def main():
             if len(retries) == len(ids) and time.time() - ended.get(letter, 0) < cfg.get("retry_seconds", RETRY_SECONDS):
                 continue
             first_seen.setdefault(letter, time.time())
-            if time.time() - first_seen[letter] < debounce: continue   # batch a burst into one run
+            # Local calls the API directly and can start on the first eligible poll.
+            if letter != "L" and time.time() - first_seen[letter] < debounce: continue
             recent = [t for t in starts.get(letter, []) if time.time() - t < 3600]
             per_hour = acfg.get("max_runs_per_hour", 12)
-            if len(recent) >= per_hour:
+            if per_hour > 0 and len(recent) >= per_hour:
                 if recent[-1] != starts.get(f"{letter}-warned"):
                     log(f"{bus.NAMES[letter]} hourly run limit reached ({len(recent)} of {per_hour} runs in the last hour); waiting")
                     starts[f"{letter}-warned"] = recent[-1]
