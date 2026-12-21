@@ -476,10 +476,11 @@ def main():
             if len(retries) == len(ids) and time.time() - ended.get(letter, 0) < cfg.get("retry_seconds", RETRY_SECONDS):
                 continue
             first_seen.setdefault(letter, time.time())
-            if time.time() - first_seen[letter] < debounce: continue   # batch a burst into one run
+            # Local calls the API directly and can start on the first eligible poll.
+            if letter != "L" and time.time() - first_seen[letter] < debounce: continue
             recent = [t for t in starts.get(letter, []) if time.time() - t < 3600]
             per_hour = acfg.get("max_runs_per_hour", 12)
-            if len(recent) >= per_hour:
+            if per_hour > 0 and len(recent) >= per_hour:
                 if recent[-1] != starts.get(f"{letter}-warned"):
                     log(f"{bus.NAMES[letter]} hourly run limit reached ({len(recent)} of {per_hour} runs in the last hour); waiting")
                     starts[f"{letter}-warned"] = recent[-1]

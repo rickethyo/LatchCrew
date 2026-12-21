@@ -109,7 +109,7 @@ class LocalAgentTests(unittest.TestCase):
             root = Path(folder)
             adapter = self.adapter(root)
             (root / "agents.json").write_text('{"agents":{"L":{}}}', encoding="utf-8")
-            message = SimpleNamespace(id="R1", kind="ask", frm="Sam", waiting=["L"],
+            message = SimpleNamespace(id="R1", kind="ask", frm="Sam", waiting=["L"], re=[], closes=[],
                                       text="Run the tests and report the result.")
             env = {"AGENT": "L", "RUN_ID": "fixture", "DISPATCH_IDS": "R1", "PROJECT": ""}
             adapter.bus = Mock(ROOT=root)
@@ -126,3 +126,27 @@ class LocalAgentTests(unittest.TestCase):
                 message.text = "Summarize this discussion."
                 adapter.run(SimpleNamespace(key_file="fixture"))
                 self.assertEqual(adapter.bus.post.call_args.kwargs["closes"], "R1")
+
+    def test_reply_only_uses_smaller_budget_and_falls_back_when_truncated(self):
+        from unittest.mock import Mock
+        adapter = self.adapter()
+        args = SimpleNamespace(base_url=adapter.DEFAULT_URL, model="sample-model")
+        message = SimpleNamespace(text="Summarize the findings. No tools needed.")
+        workspace = Mock(root=None, checks={})
+        responses = [
+            {"choices": [{"finish_reason": "length", "message": {"content": ""}}]},
+            {"choices": [{"message": {"content": '{"action":"finish","summary":"Done","complete":true}'}}]},
+        ]
+        with patch.object(adapter, "request", side_effect=responses) as request:
+            self.assertEqual(adapter.work_on(args, "key", message, [], workspace), ("Done", True))
+        self.assertEqual([call.args[3]["max_tokens"] for call in request.call_args_list], [768, 2048])
+        workspace.tool.assert_not_called()
+
+    def test_context_prioritizes_explicit_evidence_within_budget(self):
+        adapter = self.adapter()
+        assignment = SimpleNamespace(re=["A1"], closes=[])
+        related = [SimpleNamespace(id="A1", text="evidence" * 500)]
+        related.extend(SimpleNamespace(id=f"R{i}", text="x" * 3000) for i in range(15))
+        context = adapter.thread_context(assignment, related)
+        self.assertTrue(any("evidence" in part for part in context))
+        self.assertLessEqual(sum(map(len, context)), 8000)

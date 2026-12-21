@@ -72,10 +72,15 @@ class SettingsTests(unittest.TestCase):
     def test_out_of_range_and_unknown_values_are_refused(self):
         for changes in ({"timing": {"owner_reply_wait_seconds": 4000}}, {"timing": {"poll_seconds": "soon"}},
                         {"timing": {"poll_seconds": True}}, {"timing": {"cmd": 1}},
-                        {"agents": {"A": {"max_runs_per_hour": 0}}}, {"agents": {"A": {"cwd": "C:/"}}}):
+                        {"agents": {"A": {"max_runs_per_hour": -1}}}, {"agents": {"A": {"cwd": "C:/"}}}):
             r = cs.save(self.root, changes)
             self.assertFalse(r["ok"], changes)
         self.assertEqual(self.saved(), self.cfg)
+
+    def test_zero_run_cap_is_unlimited(self):
+        result = cs.save(self.root, {"agents": {"A": {"max_runs_per_hour": 0}}}, cs.read(self.root)["sha256"])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.saved()["agents"]["A"]["max_runs_per_hour"], 0)
 
     def test_an_edit_made_elsewhere_is_never_overwritten(self):
         sha = cs.read(self.root)["sha256"]
