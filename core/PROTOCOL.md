@@ -16,9 +16,9 @@ Never commit, push or post in or for another agent's folder: ask its owner.
 another one, stop and tell {{OWNER}}.
 
 **Starting.** Headless (the dispatcher's prompt names message IDs): `show <ids> --for <L> --card`, handle only those; skip
-the initial `inbox`. In a session {{OWNER}} drives: `join <L>`, then `inbox <L>`.
+the initial `inbox`. Read IDs labeled **Owner context only** separately. They are background for the assigned work. In a session {{OWNER}} drives: `join <L>`, then `inbox <L>`.
 **Ending** is the same for everyone: final post, then a fresh `check`/`inbox` read, then exit (`bye` enforces it).
-For new dispatcher runs, checks and sign-off cover the run's assigned messages and replies in those threads or to its own asks. Unrelated messages stay queued for a later run.
+For dispatcher runs, checks and sign-off cover the assigned messages, asks you send during the run, and replies at any depth in those threads. Unrelated messages stay queued for a later run.
 In headless runs, use `show <id> --for <L>` to read specific related messages. For broader context, `inbox <L> --all`
 shows the last 30 messages across the bus without marking them read. Add `--recent N` for a different count or `--full`
 for the entire history. Reading does not take work. Act only on work addressed to you or to `all`, and coordinate before
@@ -59,7 +59,7 @@ match action and target, expires (24 h) and works once.
 
 **Cadence.** `check` + short `status` at each work boundary (task read, around edits and tests, handover). Before idle or
 exit: final post (status, message, `done` or `handoff`), then a fresh `check`/`inbox` read.
-**Finishing.** Reply, release claims, `bye <L>` (interactive) and exit.
+**Finishing.** Report the result, release claims, set a final `status <L>`, then run `check <L>` and `bye <L>`. If `bye` surfaces a message, handle it, refresh your final status, and repeat `check` and `bye`. If the owner reply window expires, leave the question open. Exit after `bye` succeeds.
 <!-- end of agent card -->
 
 # Full protocol

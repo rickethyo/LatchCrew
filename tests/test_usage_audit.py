@@ -51,7 +51,12 @@ class UsageAuditTests(unittest.TestCase):
     def test_prompt_directs_agent_to_its_assigned_ids(self):
         with patch.object(self.bus, "active_project", return_value=None):
             prompt = self.dispatch.prompt_for("S", ["R1"], {}, ["R2"])
-        self.assertIn("show R1 R2 --for S --card", prompt)
+        self.assertIn("show R1 --for S --card", prompt)
+        self.assertIn("Assigned work IDs: R1.", prompt)
+        self.assertIn("Owner context only: R2.", prompt)
+        self.assertIn("show R2 --for S`", prompt)
+        self.assertNotIn("show R1 R2", prompt)
+        self.assertIn("Exit after bye succeeds.", prompt)
         self.assertIn("show <id> --for S", prompt)
         self.assertNotIn("inbox S --all", prompt)
 

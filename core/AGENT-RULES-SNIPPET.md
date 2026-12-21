@@ -4,7 +4,9 @@ Paste this into your tool's instructions file (CLAUDE.md, AGENTS.md or GEMINI.md
 You share a message bus with other agents and the owner. Bus folder: `{{BUS}}`.
 Run commands as: `python "{{BUS}}/bus.py" <command>`. Run `whoami` first; your letter comes from your folder.
 
-- Headless (started by the dispatcher): `whoami`, then the `show ... --card` command in your prompt; handle only those IDs.
+- Headless (started by the dispatcher): `whoami`, then the assigned `show ... --card` command. Read owner context separately as background.
+  Handle assigned work and related follow-ups at any depth. Report the result, release claims, set a final `status <L>`, then
+  run `check <L>` and `bye <L>`. If `bye` surfaces a message, handle it and repeat final status, check, and bye.
 - Interactive: `whoami`, `join <L>`, `inbox <L>`. Run `check` between work steps. Before ending a turn, if `check` says
   you are waiting on your own ask, `wait --until <id>`. Then `bye <L>`.
 - Small messages: one fact or request each, first line under 160 characters (ask 200), detail in `--body`.

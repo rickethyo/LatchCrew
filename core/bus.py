@@ -698,6 +698,25 @@ def c_take(a):
     touch(x); working(x); print("taken: " + " ".join(a.ids))
 
 
+def reply_children(msgs):
+    children = {}
+    for message in msgs:
+        for parent in (*message.re, *message.closes):
+            children.setdefault(parent, []).append(message.id)
+    return children
+
+
+def reply_scope(roots, children):
+    scope = set(roots)
+    pending = list(scope)
+    while pending:
+        for child in children.get(pending.pop(), ()):
+            if child not in scope:
+                scope.add(child)
+                pending.append(child)
+    return scope
+
+
 def dispatch_scope(letter, msgs):
     """Assigned headless messages and this run's ask threads. Interactive sessions see the full inbox."""
     assigned = set(ids_in(env("DISPATCH_IDS")))
@@ -706,7 +725,7 @@ def dispatch_scope(letter, msgs):
         return None
     roots = assigned | {m.id for m in msgs if m.kind == "ask" and sent_by(m, letter)
                         and m.t >= parse_t(started) and in_project(m, env("PROJECT"))}
-    return roots | {m.id for m in msgs if roots.intersection([*m.re, *m.closes])}
+    return reply_scope(roots, reply_children(msgs))
 
 
 def unread(letter, msgs=None):
@@ -1126,7 +1145,9 @@ def wait_for_owner_before_idle(letter):
         scope = dispatch_scope(letter, msgs)
         asks = [m for m in open_asks(msgs) if sent_by(m, letter) and "R" in m.waiting
                 and (scope is None or m.id in scope)]
-        pending = [m for m in asks if not any(sent_by(n, "R") and m.id in n.re for n in msgs)]
+        owner_replies = {m.id for m in msgs if sent_by(m, "R") and for_me(m, letter)}
+        children = reply_children(msgs)
+        pending = [m for m in asks if owner_replies.isdisjoint(reply_scope([m.id], children))]
         remaining = max((maximum - (datetime.now(timezone.utc) - m.t).total_seconds() for m in pending), default=0)
         if remaining <= 0: return
         touch(letter)

@@ -62,6 +62,15 @@ class ReplyWaitTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "handle them"):
                 self.bus.wait_for_owner_before_idle("S")
 
+    def test_nested_owner_reply_ends_the_wait(self):
+        mid = self.ask()
+        with contextlib.redirect_stdout(io.StringIO()):
+            follow_up = self.bus.post("S", "R", "fyi", "Both options build successfully", re_=mid)
+            self.bus.post("R", "S", "fyi", "Use the first option", re_=follow_up)
+        with patch.object(self.bus.time, "sleep") as sleep:
+            self.bus.wait_for_owner_before_idle("S")
+        sleep.assert_not_called()
+
     def test_other_agent_question_does_not_block_idle(self):
         self.ask("A")
         with patch.object(self.bus.time, "sleep") as sleep: self.bus.wait_for_owner_before_idle("S")
