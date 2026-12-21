@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.3.1", (
+        'Local can claim and edit files in its configured checkout, run named checks, and close asks it completes.',
+    )),
     ("10.3.0", (
         'Add an experimental Local agent for a local OpenAI-compatible API.',
         'Headless agents see assigned work separately from owner context, follow nested replies, and have clearer sign-off steps.',
