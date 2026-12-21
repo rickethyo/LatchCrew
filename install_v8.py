@@ -15,7 +15,7 @@ import uuid
 
 CORE_FILES = ("updater.py", "party_names.py", "receipt_store.py", "work_evidence.py", "bus.py", "dispatch.py",
               "doctor.py", "align.py", "limits.py", "tasks.json",
-              "PROTOCOL.md", "AGENT-RULES-SNIPPET.md", "busui.py", "busui_actions.py", "busui_theme.py", "busui.tcss", "bus_actions.py", "sync.py")
+              "PROTOCOL.md", "AGENT-RULES-SNIPPET.md", "busui.py", "busui_actions.py", "busui_theme.py", "busui.tcss", "bus_actions.py", "sync.py", "local_agent.py")
 
 
 # Shipped files a person may edit; an upgrade leaves their copy alone.
