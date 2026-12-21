@@ -149,3 +149,22 @@ class LocalAgentTests(unittest.TestCase):
         context = adapter.thread_context(assignment, related)
         self.assertTrue(any("evidence" in part for part in context))
         self.assertLessEqual(sum(map(len, context)), 8000)
+
+    def test_metrics_store_only_counts_model_and_timing(self):
+        from unittest.mock import Mock
+        adapter = self.adapter()
+        adapter.bus = Mock()
+        adapter.bus.env.return_value = "L"
+        adapter.bus.D = {"state": "state"}
+        adapter.bus.rd.return_value = '{"requests":2}'
+        adapter.bus.file_lock.return_value = contextlib.nullcontext()
+        adapter.record_api_metrics({"model":"sample-model", "messages":[{"content":"private prompt"}]},
+                                   {"usage":{"total_tokens":30,"prompt_tokens":10,"completion_tokens":20,
+                                             "prompt_tokens_details":{"cached_tokens":4}},
+                                    "choices":[{"message":{"reasoning_content":"private reasoning"}}]}, 2.0)
+        saved = json.loads(adapter.bus.wr.call_args.args[1])
+        self.assertEqual(saved["requests"], 3)
+        self.assertEqual(saved["request_ms"], 2000)
+        self.assertEqual(saved["tokens_per_second"], 10.0)
+        self.assertEqual(saved["cached_tokens"], 4)
+        self.assertNotIn("private", adapter.bus.wr.call_args.args[1])

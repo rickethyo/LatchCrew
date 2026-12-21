@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 from types import SimpleNamespace
+from datetime import datetime, timezone
 from itertools import islice
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -49,6 +50,36 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def record_api_metrics(payload, result, elapsed):
+    """Publish only usage counters and timings for the real Local seat."""
+    if bus.env("AGENT") != SEAT:
+        return
+    usage = result.get("usage") if isinstance(result, dict) else None
+    metrics = {"observed_at": datetime.now(timezone.utc).isoformat(),
+               "model": payload.get("model", ""), "request_ms": max(1, round(elapsed * 1000))}
+    if isinstance(usage, dict):
+        details = usage.get("prompt_tokens_details")
+        values = {key: usage.get(key) for key in ("total_tokens", "prompt_tokens", "completion_tokens")}
+        values["cached_tokens"] = details.get("cached_tokens") if isinstance(details, dict) else None
+        for key, value in values.items():
+            if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 10**12:
+                metrics[key] = value
+        if elapsed > 0 and metrics.get("completion_tokens", 0) > 0:
+            metrics["tokens_per_second"] = round(metrics["completion_tokens"] / elapsed, 2)
+    try:
+        path = os.path.join(bus.D["state"], "L.metrics.json")
+        with bus.file_lock("local-metrics"):
+            try:
+                previous = json.loads(bus.rd(path, "{}"))
+                count = previous.get("requests", 0) if isinstance(previous, dict) else 0
+            except (ValueError, TypeError):
+                count = 0
+            metrics["requests"] = (count if isinstance(count, int) and 0 <= count < 10**12 else 0) + 1
+            bus.wr(path, json.dumps(metrics))
+    except (OSError, ValueError, TimeoutError):
+        print("Local request metrics could not be saved.", file=sys.stderr)
+
+
 def request(base, key, route, payload=None):
     url = urlsplit(base)
     if (url.scheme != "http" or url.hostname not in ("127.0.0.1", "::1", "localhost")
@@ -59,8 +90,12 @@ def request(base, key, route, payload=None):
     req = Request(base.rstrip("/") + route, data=data, headers={
         "Authorization": "Bearer " + key, "Content-Type": "application/json"})
     try:
+        started = time.monotonic()
         with opener.open(req, timeout=180) as response:
-            return json.loads(response.read(2_000_000))
+            result = json.loads(response.read(2_000_000))
+        if route == "/chat/completions" and isinstance(payload, dict):
+            record_api_metrics(payload, result, time.monotonic() - started)
+        return result
     except HTTPError as error:
         raise ValueError(f"Local API returned HTTP {error.code}.") from None
     except (URLError, TimeoutError):
