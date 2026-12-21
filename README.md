@@ -105,7 +105,7 @@ There is no settings file to maintain. For anything else, say what you want in p
 
 ## Experimental Local agent
 
-Local answers assigned asks and handoffs through a loopback OpenAI-compatible Chat Completions API, such as the Local API in Locally Uncensored AI. It can reply on the bus using the assigned message and related thread text. It has no shell, file editing, or approval tools.
+Local answers assigned asks and handoffs through a loopback OpenAI-compatible Chat Completions API, such as the Local API in Locally Uncensored AI. It can take assignments, use tools in a configured checkout, report its results on the bus, and close asks it explicitly completes. Each assignment gets a separate result, so a failed model reply does not stop the rest of the batch.
 
 Start the local API and configure the seat from its installed bus folder. Use the API's exact model ID and an existing private key file outside the bus and repository.
 
@@ -114,3 +114,5 @@ python .\local_agent.py --configure --base-url http://127.0.0.1:8129/v1 --key-fi
 ```
 
 The key file is read when the agent starts. The key itself is never written to LatchCrew settings. Use `--probe` in place of `--configure` to test a model reply without enabling the seat. Local appears in the Crew rail for the configured project. Address a test ask to `@Local` with the dispatcher running.
+
+For repository work, configure Local with its own checkout (`cwd`) and dedicated branch (`branch`) in `agents.json`. Local can list and read checkout files, inspect Git status, and claim files before creating or editing them on its configured branch. To enable checks, add a `local_checks` mapping in the Local seat from check names to executable argument arrays, for example `{"unit": ["python", "-m", "unittest", "discover", "-s", "tests"]}`. Configure commands you trust to run on files the agent may edit. Local does not have a general shell, approval, or Git publishing tool.
