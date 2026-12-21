@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -679,6 +681,263 @@ class BridgeUsageIntegrationTests(unittest.TestCase):
             time.sleep(0.01)
         self.assertIn("agy", probes)
 
+    def test_local_seat_stats_merge_api_probe_dispatch_log_and_unlimited_cap(self):
+        key_file = self.tmp / "local.key"
+        secret = "fixture-secret-token-should-never-leak"
+        key_file.write_text(secret + "\n", encoding="utf-8")
+        cfg_path = self.tmp / "agents.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        cfg["agents"]["L"] = {
+            "enabled": True,
+            "cwd": str(self.tmp),
+            "cmd": [
+                "python",
+                "core/local_agent.py",
+                "--base-url",
+                "http://127.0.0.1:8080/v1",
+                "--key-file",
+                str(key_file),
+                "--model",
+                "local/test-model-9b",
+            ],
+            "max_runs_per_hour": 0,
+            "timeout_minutes": 15,
+        }
+        cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+
+        now_ts = time.time()
+        t_start = time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime(now_ts - 90))
+        t_exit = time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime(now_ts - 45))
+        (self.tmp / "logs" / "dispatch.log").write_text(
+            f"{t_start} started Local (pid 101) for R1\n"
+            f"{t_exit} Local exited (0)\n"
+            f'{t_exit} run usage {{"agent": "Local", "ids": ["R1"], "tokens": 1420, "prompt_tokens": 980, "completion_tokens": 440, "tokens_per_second": 41.2, "request_ms": 620, "cost_usd": null}}\n',
+            encoding="utf-8",
+        )
+
+        def fake_probe(provider, cmd):
+            if provider == "local":
+                return agent_usage.parse_local_api_status(
+                    {"data": [{"id": "local/test-model-9b", "owned_by": "Local Engine"}, {"id": "local/other-7b", "owned_by": "Local Engine"}]},
+                    {"ok": True, "lanes": {"local": {"label": "Local Engine", "loaded": "local/test-model-9b", "models": 2}}},
+                    model="local/test-model-9b",
+                    latency_ms=135.4,
+                    observed_at="2026-12-18T05:00:00Z",
+                )
+            return agent_usage._unsupported(provider)
+
+        self.bridge._usage = agent_usage.UsageTracker(probe_fn=fake_probe)
+        res = self.bridge.refresh_usage("L", force=True)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["started"], ["local"])
+        deadline = time.time() + 3
+        while self.bridge._usage.is_refreshing() and time.time() < deadline:
+            time.sleep(0.01)
+
+        snap = self.bridge.get_snapshot()
+        raw_snap = json.dumps(snap)
+        self.assertNotIn(secret, raw_snap)
+        self.assertNotIn(str(key_file), raw_snap)
+
+        by_letter = {a["letter"]: a for a in snap["agents"]}
+        loc = by_letter["L"]["usage"]
+        self.assertEqual(loc["provider"], "local")
+        self.assertEqual(loc["status"], "ok")
+        self.assertEqual(loc["runCap"], {"used": 1, "limit": 0, "timeoutMinutes": 15, "reached": False})
+        ls = loc["localStats"]
+        self.assertTrue(ls["reachable"])
+        self.assertEqual(ls["model"], "local/test-model-9b")
+        self.assertEqual(ls["modelShort"], "test-model-9b")
+        self.assertTrue(ls["modelAvailable"])
+        self.assertTrue(ls["modelLoaded"])
+        self.assertEqual(ls["modelCount"], 2)
+        self.assertEqual(ls["backend"], "Local Engine")
+        self.assertEqual(ls["pingMs"], 135)
+        self.assertEqual(ls["lastRunMs"], 45000)
+        self.assertEqual(ls["lastTokens"], 1420)
+        self.assertEqual(ls["promptTokens"], 980)
+        self.assertEqual(ls["completionTokens"], 440)
+        self.assertEqual(ls["tokensLastHour"], 1420)
+        self.assertEqual(ls["tokensPerSecond"], 41.2)
+        self.assertEqual(ls["requestMs"], 620)
+
+        # Adapter snapshot file (state/L.metrics.json) surfaces cached tokens and drops reasoning/secret fields.
+        (self.tmp / "state" / "L.metrics.json").write_text(
+            json.dumps({
+                "observed_at": "2026-12-18T05:01:00Z",
+                "model": "local/test-model-9b",
+                "prompt_tokens": 1100,
+                "completion_tokens": 500,
+                "total_tokens": 1600,
+                "prompt_tokens_details": {"cached_tokens": 256},
+                "request_ms": 840,
+                "tokens_per_second": 48.5,
+                "requests": 3,
+                "reasoning_content": "private-chain-of-thought-never-expose",
+                "api_key": "never-expose-this-key",
+            }),
+            encoding="utf-8",
+        )
+        snap2 = self.bridge.get_snapshot()
+        raw_snap2 = json.dumps(snap2)
+        self.assertNotIn("private-chain-of-thought-never-expose", raw_snap2)
+        self.assertNotIn("never-expose-this-key", raw_snap2)
+        ls2 = {a["letter"]: a for a in snap2["agents"]}["L"]["usage"]["localStats"]
+        self.assertEqual(ls2["lastTokens"], 1600)
+        self.assertEqual(ls2["promptTokens"], 1100)
+        self.assertEqual(ls2["completionTokens"], 500)
+        self.assertEqual(ls2["cachedTokens"], 256)
+        self.assertEqual(ls2["requestMs"], 840)
+        self.assertEqual(ls2["tokensPerSecond"], 48.5)
+        self.assertEqual(ls2["requests"], 3)
+        self.assertEqual(ls2["lastRunMs"], 45000)
+
+        # Zero cached tokens are omitted so UI never renders noisy "0 cached" pills.
+        (self.tmp / "state" / "L.metrics.json").write_text(
+            json.dumps({"observed_at": "2026-12-18T05:02:00Z", "total_tokens": 900, "cached_tokens": 0}),
+            encoding="utf-8",
+        )
+        snap3 = self.bridge.get_snapshot()
+        ls3 = {a["letter"]: a for a in snap3["agents"]}["L"]["usage"]["localStats"]
+        self.assertEqual(ls3["lastTokens"], 900)
+        self.assertNotIn("cachedTokens", ls3)
+
+
+class LocalApiProbeTests(unittest.TestCase):
+    def test_parse_local_api_status_generic_models_and_health_variants(self):
+        generic = agent_usage.parse_local_api_status(
+            {"data": [{"id": "local/test-model-9b", "owned_by": "OpenAI-Compat", "context_length": 32768}]},
+            None,
+            model="local/test-model-9b",
+            latency_ms=42.7,
+            observed_at="2026-12-18T05:00:00Z",
+        )
+        self.assertEqual(generic["status"], "ok")
+        self.assertEqual(generic["source"], "local API /models")
+        ls = generic["localStats"]
+        self.assertTrue(ls["reachable"])
+        self.assertTrue(ls["modelAvailable"])
+        self.assertNotIn("modelLoaded", ls)
+        self.assertEqual(ls["contextLength"], 32768)
+        self.assertEqual(ls["pingMs"], 43)
+
+        standby = agent_usage.parse_local_api_status(
+            {"data": [{"id": "local/test-model-9b"}, {"id": "local/other-7b"}]},
+            {"ok": True, "lanes": {"local": {"label": "Local Engine", "loaded": "local/other-7b", "models": 2}}},
+            model="local/test-model-9b",
+            latency_ms=110,
+            observed_at="2026-12-18T05:00:00Z",
+        )
+        self.assertEqual(standby["source"], "local API /models + /lu/v1/health")
+        self.assertFalse(standby["localStats"]["modelLoaded"])
+        self.assertEqual(standby["localStats"]["loadedModel"], "local/other-7b")
+
+        missing = agent_usage.parse_local_api_status(
+            {"data": [{"id": "local/other-7b"}]},
+            None,
+            model="local/test-model-9b",
+            observed_at="2026-12-18T05:00:00Z",
+        )
+        self.assertFalse(missing["localStats"]["modelAvailable"])
+        self.assertIn("not returned by /models", missing["note"])
+
+    def test_probe_local_loopback_auth_health_and_secret_redaction(self):
+        secret = "unit-test-bearer-secret-999"
+        seen_auth: list[str] = []
+        state = {"require_auth": True, "serve_health": True}
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_GET(self):
+                auth = self.headers.get("Authorization", "")
+                seen_auth.append(auth)
+                if state["require_auth"] and auth != f"Bearer {secret}":
+                    self.send_response(401)
+                    self.end_headers()
+                    self.wfile.write(b'{"error":{"message":"invalid_api_key"}}')
+                    return
+                if self.path == "/v1/models":
+                    payload = {"object": "list", "data": [{"id": "local/test-model-9b", "owned_by": "Local Engine"}]}
+                    body = json.dumps(payload).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if self.path == "/lu/v1/health" and state["serve_health"]:
+                    payload = {"ok": True, "lanes": {"local": {"label": "Local Engine", "loaded": "local/test-model-9b", "models": 1}}}
+                    body = json.dumps(payload).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_response(404)
+                self.end_headers()
+                self.wfile.write(b'{"error":{"message":"not found"}}')
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                key_path = Path(tmpdir) / "api.key"
+                key_path.write_text(secret + "\n", encoding="utf-8")
+                cmd = [
+                    "python", "core/local_agent.py",
+                    "--base-url", f"http://127.0.0.1:{port}/v1",
+                    "--key-file", str(key_path),
+                    "--model", "local/test-model-9b",
+                ]
+                obs = agent_usage.probe_local(cmd, timeout=5)
+                raw = json.dumps(obs)
+                self.assertEqual(obs["status"], "ok")
+                self.assertTrue(obs["localStats"]["modelLoaded"])
+                self.assertEqual(obs["localStats"]["modelCount"], 1)
+                self.assertNotIn(secret, raw)
+                self.assertNotIn(str(key_path), raw)
+                self.assertTrue(all(h == f"Bearer {secret}" for h in seen_auth))
+
+                # Generic OpenAI-compatible server without /lu/v1/health still succeeds.
+                state["serve_health"] = False
+                obs_generic = agent_usage.probe_local(cmd, timeout=5)
+                self.assertEqual(obs_generic["status"], "ok")
+                self.assertEqual(obs_generic["source"], "local API /models")
+                self.assertNotIn("modelLoaded", obs_generic["localStats"])
+
+                # Auth failure never leaks key or key-file path.
+                bad_key = Path(tmpdir) / "bad.key"
+                bad_key.write_text("wrong-secret-token\n", encoding="utf-8")
+                bad_cmd = [
+                    "python", "core/local_agent.py",
+                    "--base-url", f"http://127.0.0.1:{port}/v1",
+                    "--key-file", str(bad_key),
+                    "--model", "local/test-model-9b",
+                ]
+                obs_401 = agent_usage.probe_local(bad_cmd, timeout=5)
+                raw_401 = json.dumps(obs_401)
+                self.assertEqual(obs_401["status"], "unavailable")
+                self.assertIn("401", obs_401["note"])
+                self.assertNotIn("wrong-secret-token", raw_401)
+                self.assertNotIn(str(bad_key), raw_401)
+
+                # Non-loopback URL is rejected before any HTTP call.
+                remote_obs = agent_usage.probe_local([
+                    "python", "core/local_agent.py",
+                    "--base-url", "http://example.com/v1",
+                    "--key-file", str(key_path),
+                    "--model", "local/test-model-9b",
+                ], timeout=5)
+                self.assertEqual(remote_obs["status"], "unavailable")
+                self.assertIn("loopback", remote_obs["note"].lower())
+                self.assertNotIn(secret, json.dumps(remote_obs))
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 NODE_USAGE_HARNESS = r"""
 const fs = require("fs");
@@ -756,14 +1015,15 @@ const staticSnap = {
   readonly: false,
   dispatcher: { running: true, paused: false, warn: "" },
   updater: { configured: true, current_version: "9.1.1", phase: "up_to_date" },
-  usageMeta: { refreshing: false, auto: true, supportedProviders: ["claude", "codex", "agy", "copilot"] },
-  shownAgents: ["A", "S", "G", "P"],
+  usageMeta: { refreshing: false, auto: true, supportedProviders: ["claude", "codex", "agy", "copilot", "local"] },
+  shownAgents: ["A", "S", "G", "P", "L"],
   parties: {
     A: { name: "Ann", color: "#F59E0B", icon: "◆" },
     S: { name: "Ben", color: "#38BDF8", icon: "▲" },
     G: { name: "Gem", color: "#A855F7", icon: "●" },
     P: { name: "Copilot", color: "#EC4899", icon: "■" },
     X: { name: "Grok", color: "#64748B", icon: "✚" },
+    L: { name: "Local", color: "#64748B", icon: "◉" },
     R: { name: "Sam", color: "#22C55E", icon: "★" },
     D: { name: "Dispatcher", color: "#94A3B8", icon: "◇" },
   },
@@ -832,6 +1092,27 @@ const staticSnap = {
         buckets: [{ id: "copilot-chat", label: "plan", name: "Chat plan quota", window: "plan", remainingPct: 80, usedPct: 20, resetsAt: "2027-01-01T00:00:00Z" }],
         groups: [{ name: "Chat", buckets: [{ id: "copilot-chat", label: "plan", name: "Chat plan quota", window: "plan", remainingPct: 80, usedPct: 20, resetsAt: "2027-01-01T00:00:00Z", description: "40/200 AI credits used" }] }],
         runCap: { used: 0, limit: 12, timeoutMinutes: 30, reached: false },
+        cooldown: { active: false, kind: "", until: "", untilLocal: "", reason: "" },
+      },
+    },
+    {
+      letter: "L", name: "Local", role: "Local API (experimental)", color: "#64748B", icon: "◉",
+      running: false, state: "idle", stateLabel: "SEEN 3m", session: "cli",
+      status: "Answered 1 of 1 assigned items", alert: "", alertKind: "", minsAgo: 3,
+      usage: {
+        provider: "local", status: "ok", source: "local API /models + /lu/v1/health",
+        observedAt: "2026-12-18T05:00:00Z", stale: false, refreshing: false,
+        model: "local/test-model-9b", selectedGroup: "Local Engine",
+        primary: null, buckets: [], groups: [],
+        summary: "test-model-9b loaded · 6 models", note: "",
+        localStats: {
+          reachable: true, model: "local/test-model-9b", modelShort: "test-model-9b",
+          modelAvailable: true, modelLoaded: true, loadedModel: "local/test-model-9b",
+          modelCount: 6, backend: "Local Engine", pingMs: 140,
+          lastRunMs: 45000, lastTokens: 1420, promptTokens: 980, completionTokens: 440,
+          cachedTokens: 256, tokensLastHour: 2800, tokensPerSecond: 41.2, requests: 2,
+        },
+        runCap: { used: 6, limit: 0, timeoutMinutes: 15, reached: false },
         cooldown: { active: false, kind: "", until: "", untilLocal: "", reason: "" },
       },
     },
@@ -927,10 +1208,25 @@ class UsageUiTests(unittest.TestCase):
         self.assertIn("6/6h", grid)
         self.assertIn("is-reached", grid)
         self.assertIn("3/12h", grid)
+        # Local card shows compact API-backed stats and renders zero run cap as unlimited.
+        self.assertIn("test-model-9b", grid)
+        self.assertIn("local-stat-tag is-ok\">loaded<", grid)
+        self.assertIn("1.4k tok", grid)
+        self.assertIn("256 cached", grid)
+        self.assertIn("~41.2 tok/s", grid)
+        self.assertIn("last 45s", grid)
+        self.assertIn("6/∞h", grid)
+        self.assertIn("is-unlimited", grid)
 
         self.assertFalse(data["modalHidden"])
         modal = data["modalHtml"]
         self.assertIn("Provider Quota", modal)
+        self.assertIn("Local API", modal)
+        self.assertIn("Reachable · model loaded", modal)
+        self.assertIn("Local Engine", modal)
+        self.assertIn("256 cached", modal)
+        self.assertIn("~41.2 tok/s", modal)
+        self.assertIn("6 runs · unlimited", modal)
         self.assertIn("LatchCrew Run Cap", modal)
         self.assertIn("Dispatcher Cooldown", modal)
         self.assertIn("Plus", modal)
