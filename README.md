@@ -113,7 +113,7 @@ Start the local API and configure the seat from its installed bus folder. Use th
 python .\local_agent.py --configure --base-url http://127.0.0.1:8129/v1 --key-file '<private key file>' --model '<model ID>'
 ```
 
-The key file is read when the agent starts. The key itself is never written to LatchCrew settings. Use `--probe` in place of `--configure` to test a model reply without enabling the seat. Local appears in the Crew rail for the configured project. Address a test ask to `@Local` with the dispatcher running.
+The key file is read when the agent starts. The key itself is never written to LatchCrew settings. Use `--probe` in place of `--configure` to test a model reply without enabling the seat. Local appears in the Crew rail for the configured project. Address a test ask to `@Local` with the dispatcher running. If Local returns an empty response, its ask stays open in Work. Open **Runs > Local** to inspect the error. The dispatcher automatically retries unanswered asks up to three attempts, with a delay between attempts.
 
 For repository work, configure Local with its own checkout (`cwd`) and dedicated branch (`branch`) in `agents.json`. Local can list and read checkout files, inspect Git status, and claim files before creating or editing them on its configured branch. To enable checks, add a `local_checks` mapping in the Local seat from check names to executable argument arrays, for example `{"unit": ["python", "-m", "unittest", "discover", "-s", "tests"]}`. Configure commands you trust to run on files the agent may edit. Local does not have a general shell, approval, or Git publishing tool.
 
