@@ -2,9 +2,11 @@
 import argparse
 import json
 import os
+import re
 import sys
 import subprocess
 import tempfile
+import time
 from types import SimpleNamespace
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -16,6 +18,14 @@ import align
 
 SEAT = "L"
 DEFAULT_URL = "http://127.0.0.1:8129/v1"
+VERIFICATION_REQUEST = re.compile(
+    r"\b(?:run|pass|passes|passed|execute|rerun)\b[^.!?\n]{0,55}\b(?:tests?|checks?|lint|build|typecheck|pytest|unittest)\b"
+    r"|\b(?:verify|validate|test)\s+(?:that|the|it|this|whether|by)\b"
+    r"|\b(?:checks?|tests?|lint|build)\s+must\s+pass\b"
+    r"|\b(?:requires?|needs?)\s+verification\b",
+    re.IGNORECASE,
+)
+
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -91,6 +101,49 @@ class Workspace:
         self.checks = config.get("local_checks", {})
         self.claims = {}
         self.message_id = message_id.lower()
+        self.revision = 0
+        self.check_results = {}
+
+    def check_policy(self, assignment):
+        """Return requested named checks and whether an actual check is required."""
+        requested = {
+            name for name in self.checks if re.search(
+                rf"\b(?:run|rerun|execute|pass)\s+(?:(?:the|configured|named)\s+)*[`\"']?"
+                rf"{re.escape(name)}[`\"']?(?![\w-])", assignment, re.IGNORECASE)
+        }
+        return requested, bool(requested or self.revision or VERIFICATION_REQUEST.search(assignment))
+
+    def record_check(self, name, status, exit_code, started):
+        record = {"assignment": self.message_id.upper(), "check": name, "status": status,
+                  "exit_code": exit_code, "revision": self.revision,
+                  "elapsed_ms": round((time.monotonic() - started) * 1000)}
+        print("Local check: " + json.dumps(record), flush=True)
+        self.check_results[name] = record
+
+    def completion_evidence(self, assignment):
+        requested, required = self.check_policy(assignment)
+        current = {name: record for name, record in self.check_results.items()
+                   if record["revision"] == self.revision}
+        passed = {name for name, record in current.items() if record["status"] == "passed"}
+        missing = requested - passed
+        if missing:
+            return "Required checks need a passing result after the last edit: " + ", ".join(sorted(missing))
+        if required and not passed:
+            return "A passing configured check is required after the last edit."
+        failed = current.keys() - passed
+        if failed:
+            return "Checks need a successful rerun: " + ", ".join(sorted(failed))
+        return ""
+
+    def check_summary(self):
+        rows = []
+        for name, record in self.check_results.items():
+            exit_code = record["exit_code"]
+            status = record["status"] if exit_code is None else f"{record['status']} (exit {exit_code})"
+            stale = ", before last edit" if record["revision"] != self.revision else ""
+            rows.append(f"{name}: {status}{stale}")
+        return "; ".join(rows)
+
 
     def path(self, value):
         if not self.root:
@@ -156,6 +209,7 @@ class Workspace:
             relative = self.claim(path)
             with self.path(relative).open("x", encoding="utf-8", newline="") as handle:
                 handle.write(content)
+            self.revision += 1
             return f"Created {relative}."
         if action == "git_status":
             self.path(".")
@@ -189,7 +243,9 @@ class Workspace:
                 with path.open(encoding="utf-8", newline="") as handle:
                     if handle.read() != text:
                         raise ValueError("The file changed while editing. Read it again before replacing text.")
-                os.replace(temp_path, path)
+                if replacement != text:
+                    os.replace(temp_path, path)
+                    self.revision += 1
             finally:
                 if temp_path:
                     temp_path.unlink(missing_ok=True)
@@ -203,8 +259,18 @@ class Workspace:
                 raise ValueError("Configure an executable and arguments, rather than a shell script.")
             env = {k: v for k, v in os.environ.items() if not k.startswith(("LATCHCREW_", "AGENTBUS_"))}
             with tempfile.TemporaryFile() as output:
-                result = subprocess.run(command, cwd=self.root, env=env, stdin=subprocess.DEVNULL,
-                                        stdout=output, stderr=subprocess.STDOUT, timeout=90)
+                started = time.monotonic()
+                try:
+                    result = subprocess.run(command, cwd=self.root, env=env, stdin=subprocess.DEVNULL,
+                                            stdout=output, stderr=subprocess.STDOUT, timeout=90)
+                except subprocess.TimeoutExpired:
+                    self.record_check(args["name"], "timed out", None, started)
+                    raise
+                except OSError:
+                    self.record_check(args["name"], "could not start", None, started)
+                    raise
+                self.record_check(args["name"], "passed" if result.returncode == 0 else "failed",
+                                  result.returncode, started)
                 output.seek(0)
                 return f"Exit code: {result.returncode}\n" + output.read(16_000).decode("utf-8", errors="replace")
         raise ValueError("Unknown workspace action.")
@@ -221,6 +287,7 @@ def work_on(args, key, message, thread, workspace):
               'For a tool use {"action":"read","args":{"path":"README.md"}}. '
               'When done use {"action":"finish","summary":"result and checks","complete":true}. '
               "Use complete:false if blocked or work remains. Describe only actions confirmed by tool results. "
+              "For edits or requested verification, run the named checks after the last edit before finishing. "
               f"Tools: {actions}. Checks available: {', '.join(workspace.checks) or 'none'}. "
               f"Workspace configured: {workspace.root is not None}.")
     messages = [{"role": "system", "content": system}, {"role": "user", "content": json.dumps(
@@ -276,7 +343,14 @@ def run(args):
             workspace = Workspace(config, message.id)
             bus.mark_taken(SEAT, [message.id])
             reply, complete = work_on(args, key, message, thread, workspace)
-            body = "\n".join(reply[:3000].splitlines()[:15])
+            blocker = workspace.completion_evidence(message.text) if complete else ""
+            notes = []
+            if blocker:
+                complete = False
+                notes.append(f"Left open for verification. {blocker}")
+            if checks := workspace.check_summary():
+                notes.append(f"Recorded checks: {checks}")
+            body = "\n".join(notes + reply[:3000].splitlines()[:15 - len(notes)])
             closes = message.id if (complete and message.kind == "ask"
                                     and any(m.id == message.id and SEAT in m.waiting
                                             for m in bus.open_asks(bus.load()))) else None

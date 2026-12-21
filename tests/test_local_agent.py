@@ -1,4 +1,7 @@
+import contextlib
 import importlib.util
+import io
+import json
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -72,3 +75,54 @@ class LocalAgentTests(unittest.TestCase):
             adapter.bus.c_claim.assert_called_once()
             workspace.release()
             adapter.bus.c_release.assert_called_once()
+
+    def test_actual_check_results_gate_named_verification_and_stale_edits(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            adapter = self.adapter(root / "bus")
+            adapter.align = SimpleNamespace(link_problem=lambda path: None, branch_problem=lambda path, branch: None)
+            workspace = adapter.Workspace({"cwd": str(root), "branch": "local/main", "local_checks": {
+                "docs": [sys.executable, "-c", "print('test output')"],
+                "unit": [sys.executable, "-c", "raise SystemExit(3)"],
+            }}, "R1")
+            log = io.StringIO()
+            with contextlib.redirect_stdout(log):
+                self.assertIn("Exit code: 0", workspace.tool("check", {"name": "docs"}))
+                self.assertEqual(workspace.completion_evidence("Run the configured docs check."), "")
+                self.assertIn("unit", workspace.completion_evidence("Run the unit check."))
+                self.assertIn("Exit code: 3", workspace.tool("check", {"name": "unit"}))
+                self.assertIn("unit", workspace.completion_evidence("Run the configured docs check."))
+                workspace.revision += 1
+                self.assertIn("docs", workspace.completion_evidence("Run the configured docs check."))
+                self.assertIn("passing", workspace.completion_evidence("Update the file."))
+                workspace.tool("check", {"name": "docs"})
+                self.assertEqual(workspace.completion_evidence("Run the docs check."), "")
+            events = [json.loads(line.removeprefix("Local check: ")) for line in log.getvalue().splitlines()]
+            self.assertEqual([(r["check"], r["exit_code"], r["revision"]) for r in events],
+                             [("docs", 0, 0), ("unit", 3, 0), ("docs", 0, 1)])
+            self.assertNotIn("test output", log.getvalue())
+            self.assertIn("before last edit", workspace.check_summary())
+
+    def test_model_claim_alone_leaves_verification_ask_open(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            adapter = self.adapter(root)
+            (root / "agents.json").write_text('{"agents":{"L":{}}}', encoding="utf-8")
+            message = SimpleNamespace(id="R1", kind="ask", frm="Sam", waiting=["L"],
+                                      text="Run the tests and report the result.")
+            env = {"AGENT": "L", "RUN_ID": "fixture", "DISPATCH_IDS": "R1", "PROJECT": ""}
+            adapter.bus = Mock(ROOT=root)
+            adapter.bus.env.side_effect = env.get
+            adapter.bus.ids_in.return_value = ["R1"]
+            adapter.bus.load.return_value = [message]
+            adapter.bus.history.return_value = []
+            adapter.bus.open_asks.return_value = [message]
+            with patch.object(adapter, "read_key", return_value="fixture-key"), patch.object(
+                    adapter, "work_on", return_value=("Everything passed.", True)):
+                adapter.run(SimpleNamespace(key_file="fixture"))
+                self.assertIsNone(adapter.bus.post.call_args.kwargs["closes"])
+                self.assertIn("Left open for verification", adapter.bus.post.call_args.kwargs["body"])
+                message.text = "Summarize this discussion."
+                adapter.run(SimpleNamespace(key_file="fixture"))
+                self.assertEqual(adapter.bus.post.call_args.kwargs["closes"], "R1")
