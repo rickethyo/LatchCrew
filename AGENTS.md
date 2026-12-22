@@ -9,7 +9,7 @@ through a shared file-based message bus. This is a **public** repository.
 - `ui/`: the console and setup screens. `installer/latchcrew.iss`: the installer. `tests/`: unit and opt-in frozen-package tests.
 
 ## Commands
-- Tests: `python -m unittest discover -s tests` (Python 3.12; dependencies in `requirements-build.txt`).
+- Tests: `python -m unittest discover -s tests` (Python 3.12; dependencies in `requirements-build.txt`). `tests/hermetic.py` removes inherited `LATCHCREW_*`, `AGENTBUS_*` and `GIT_CONFIG_*` variables, so the suite gives the same result inside an agent session; a test that needs one sets it itself.
 - Build: `python build_exe.py --mode onedir` and `--mode onefile`, each into a fresh `dist/`. Commit first: the build records the source hashes.
 - Packaging checks: `RUN_FROZEN_PACKAGING=1 python -m unittest discover -s tests -p test_frozen_packaging.py` (needs both builds).
 - Installer: `ISCC /DPayloadDir=<dist\v8-onedir\LatchCrew> installer\latchcrew.iss` (Inno Setup 7).
