@@ -86,11 +86,16 @@ def _path(bus_dir): return Path(bus_dir) / FILE
 
 
 def load(bus_dir):
+    """The saved list, or an empty one when none was saved yet. ValueError if it can't be read: treating a damaged
+    file as empty would let the next save replace every project in it."""
     try:
         data = json.loads(_path(bus_dir).read_text(encoding="utf-8-sig"))
         if isinstance(data, dict) and isinstance(data.get("projects"), list): return data
-    except (OSError, ValueError): pass
-    return {"version": 1, "active": None, "projects": []}
+        why = "it isn't a project list"
+    except FileNotFoundError: return {"version": 1, "active": None, "projects": []}
+    except (OSError, ValueError) as error: why = str(error)
+    raise ValueError(f"The project list ({FILE} in the data folder) can't be read, so nothing was changed. "
+                     f"Repair it, or rename it to start a new list. Details: {why}")
 
 
 def save(bus_dir, data):

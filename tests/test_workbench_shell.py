@@ -320,6 +320,7 @@ assert(elements.get("work-pane-runs").hidden === true, "Runs pane must start hid
 assert(elements.get("work-pane-releases").hidden === true, "Releases pane must start hidden");
 assert(elements.get("work-col-title").textContent === "Work", "Work column title should start as Work");
 assert(elements.get("work-col-meta").textContent === "1 active · 1 done", "Work meta should separate active and done counts: " + elements.get("work-col-meta").textContent);
+assert(elements.get("work-tab-count").textContent === "1" && elements.get("work-tab-count").hidden === false, "Work tab count should show active items only");
 assert(elements.get("work-stage-filters").innerHTML.includes('data-work-stage="done"'), "Work stage filters must include Done chip");
 const initialWorkHtml = elements.get("work-list").innerHTML;
 assert(initialWorkHtml.includes("Build workbench shell layout"), "Work list should render derived work item");

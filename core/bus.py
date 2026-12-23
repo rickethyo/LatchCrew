@@ -567,6 +567,13 @@ def approval_fields(line, extra=None):
     return fields
 
 
+def lock_owner(path):
+    """The process id a lock file names, or None if its content can't be read as a lock."""
+    try: pid = json.loads(rd(path))["pid"]
+    except (ValueError, KeyError, TypeError): return None
+    return pid if type(pid) is int and pid > 0 else None
+
+
 @contextlib.contextmanager
 def file_lock(name, timeout=10, stale=120):
     """Serialize cooperating processes. Recover old locks only after their owner has exited."""
@@ -585,13 +592,15 @@ def file_lock(name, timeout=10, stale=120):
             try:
                 with recovery_lock(path + ".reaper"):
                     age = time.time() - os.path.getmtime(path)
-                    data = json.loads(rd(path))
+                    pid = lock_owner(path)
                     import dispatch
-                    if age > stale and not dispatch.alive(int(data["pid"])):
+                    # An owner writes its details straight after creating the file, so a lock that is still unreadable
+                    # this long after was left by a crash.
+                    if age > stale and (pid is None or not dispatch.alive(pid)):
                         os.remove(path)
                         continue
             except FileNotFoundError: continue
-            except (ValueError, KeyError, TypeError, BlockingIOError): pass  # incomplete/invalid locks fail closed
+            except BlockingIOError: pass   # another process is checking it
             if time.monotonic() >= deadline: sys.exit(f"timed out waiting for {name} lock")
             time.sleep(0.05)
     try: yield
@@ -1520,7 +1529,8 @@ def c_open(a):
 
 def render(a=None, quiet=False):
     msgs = load(); t = datetime.now(timezone.utc)
-    mine = [m for m in msgs if OWNER in m.to and m.id not in read_ids("R")]
+    seen = read_ids("R")   # once: each call reads the whole receipt log
+    mine = [m for m in msgs if OWNER in m.to and m.id not in seen]
     mine += [m for m in open_asks(msgs) if "all" in m.to and m not in mine]
     o = ["# LatchCrew (generated; do not edit)", "", f"Rendered {now()}. {len(msgs)} messages.", "", f"## For {OWNER}", ""]
     o += [f"- **{m.id}** {m.frm} ({m.kind}): {m.first}" for m in mine] or ["- Nothing."]
@@ -1667,6 +1677,7 @@ LOCAL_STEPS = {"status_report": local_status_report, "sync": local_sync, "close_
 C = {NAMES["A"]: "\033[38;5;208m", NAMES["S"]: "\033[36m", NAMES["G"]: "\033[34m", OWNER: "\033[32m"}
 DIM, B, X, Y = "\033[2m", "\033[1m", "\033[0m", "\033[33m"
 HELP = """Type to post as __R__. Chain commands: a ; b runs both, a && b stops at the first failure.
+Inside a message, ; and && stay as text unless a /command, @agent, !fyi or ? follows.
   text                       FYI to all          @__s__ text     ASK __S__
   !fyi @__s__ text           FYI to __S__         @all text       ASK everyone for their answer (same as /ask-all)
   @__s__ @__a__ text           ASK both (also @__s__,__a__ or @__a__:__s__; any number of agents, each answers)
@@ -1706,9 +1717,19 @@ def show(m, full):
     print()
 
 CHAIN = re.compile(r"\s+(;|&&)\s+")
+STARTS_COMMAND = re.compile(r"/[a-z][\w-]*(?=\s|$)|@[\w,:@-]+(?=\s|$)|!fyi\s|\?", re.I)
+MESSAGE_COMMANDS = ("/reply", "/ask-all", "/approve", "/checklist", "/task")   # the rest of the line is text for people
 def split_chain(line):
+    """(commands, separators). In a message, ; and && are often just text ("run npm install && npm test"), so they
+    end it only when a command follows: /name, @agent, !fyi or ?. After any other /command they always do."""
     parts = CHAIN.split(line.strip())
-    return parts[0::2], parts[1::2]
+    cmds, seps = [parts[0]], []
+    for sep, text in zip(parts[1::2], parts[2::2]):
+        first = cmds[-1].split(" ", 1)[0].lower()
+        message = not first.startswith("/") or first in MESSAGE_COMMANDS
+        if message and not STARTS_COMMAND.match(text): cmds[-1] += f" {sep} {text}"
+        else: cmds.append(text); seps.append(sep)
+    return cmds, seps
 
 def console_log(cmd, result):
     try:
@@ -1743,7 +1764,8 @@ def c_console(a):
     vis = lambda m: (not st.topic or m.topic == st.topic) and m.frm[0] not in st.mute
     msgs = load(); seen = {m.id for m in msgs}
     for m in [m for m in msgs if vis(m)][-a.last:]: show(m, st.full)
-    mark_read("R", [m.id for m in msgs if m.id not in read_ids("R")], how="console", visible=sys.stdout.isatty())
+    read = read_ids("R")
+    mark_read("R", [m.id for m in msgs if m.id not in read], how="console", visible=sys.stdout.isatty())
     print(f"{DIM}--- /help for commands, /tasks for the Tasks menu ---{X}\n"); c_who(); print()
     lock = threading.Lock(); last_status = {}
     def tick():
