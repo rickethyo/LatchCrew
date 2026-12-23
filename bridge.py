@@ -188,11 +188,12 @@ class BusBridge:
     def _dispatcher_on(self) -> bool:
         return self._lifecycle.status()["running"]
 
-    def _running_map(self) -> dict[str, bool]:
+    def _running_map(self, dispatched_ids: dict[str, set[str]] | None = None) -> dict[str, bool]:
         if not self._dispatcher_on():
             return {x: False for x in AGENTS}
         states = {x: False for x in AGENTS}
         pids = {}
+        logged_ids = {}
         log = self._bus.rd(self._log("dispatch.log")).splitlines()
         for line in log:
             msg = line[21:]
@@ -204,11 +205,14 @@ class BusBridge:
                 for x in AGENTS:
                     name = self._bus.NAMES[x]
                     if msg.startswith(f"started {name} "):
-                        match = re.search(r"\(pid (\d+)\)", msg)
+                        match = re.search(r"\(pid (\d+)\)(?: for ([^[]+))?", msg)
                         pids[x] = int(match.group(1)) if match else None
+                        if dispatched_ids is not None:
+                            logged_ids[x] = (pids[x], self._bus.ids_in(match.group(2))) if match else (None, ())
                         states[x] = True
                     elif msg.startswith(f"{name} exited"):
                         pids.pop(x, None)
+                        logged_ids.pop(x, None)
                         states[x] = False
         for x, pid in pids.items():
             states[x] = isinstance(pid, int) and self._dispatch.alive(pid)
@@ -218,6 +222,11 @@ class BusBridge:
             pid = session.get("pid") if session else None
             if isinstance(pid, int) and pid > 0 and self._dispatch.alive(pid):
                 states[x] = True
+                pids[x] = pid
+        if dispatched_ids is not None:
+            for x, (pid, ids) in logged_ids.items():
+                if ids and states[x] and pids.get(x) == pid:
+                    dispatched_ids[x] = set(ids)
         return states
 
     def _sync_progress(self) -> dict:
@@ -844,7 +853,8 @@ class BusBridge:
             open_asks = self._bus.open_asks(msgs)
             open_ids = {m.id for m in open_asks}
             revoked = self._bus.revoked_ids(msgs)
-            running = self._running_map()
+            running_ids: dict[str, set[str]] = {}
+            running = self._running_map(running_ids)
 
             # Polling marks nothing read: see mark_visible_read.
             try:
@@ -860,7 +870,7 @@ class BusBridge:
             workitems = work_items.build_work_items(
                 msgs, self._bus.links, open_asks, running, self._letter_of, iso=self._iso,
                 projects=self._bus.known_projects() if hasattr(self._bus, "known_projects") else (),
-                stage_cache=self._work_stages)
+                stage_cache=self._work_stages, running_ids=running_ids)
             # Hide resolved work using the same reversible history preferences.
             # Open questions always remain visible, just as in Conversation.
             workitems = [item for item in workitems

@@ -82,13 +82,27 @@ def _revision(group):
     return revision
 
 
+def _completion(group, assignment, links):
+    """Find a completion for the current assignment without taking a late mini for an old handoff."""
+    for m in reversed(group):
+        if m is assignment:
+            break
+        if m.kind in ("mini", "done"):
+            if assignment is None or assignment.id in links(m):
+                return m
+    return None
+
+
 def build_work_items(msgs, links, open_asks, running, letter, iso=lambda s: s, owner="R",
-                     projects=(), stage_cache=None):
+                     projects=(), stage_cache=None, running_ids=None):
     """workItems[] for the snapshot: one per thread that carries work (a handoff, mini or approval, or a person's ask).
 
-    letter maps a message's sender or recipient name to its letter ("D" for the dispatcher, "" if unknown)."""
+    letter maps a message's sender or recipient name to its letter ("D" for the dispatcher, "" if unknown).
+    running_ids maps live agent letters to the message IDs assigned to their dispatcher runs."""
     open_ids = {m.id for m in open_asks}
-    _, groups = thread_groups(msgs, with_cited_links(msgs, links, letter))
+    active_ids = {mid for agent, mids in (running_ids or {}).items() if running.get(agent) for mid in mids}
+    thread_links = with_cited_links(msgs, links, letter)
+    _, groups = thread_groups(msgs, thread_links)
     items = []
     subjects = {}
     by_project = {p["id"]: p for p in projects}
@@ -126,32 +140,30 @@ def build_work_items(msgs, links, open_asks, running, letter, iso=lambda s: s, o
         if reviews:
             stage = "review"
 
-        owner_letters = [letter(t) for t in (work[-1].to if work else ())]
-        owner_letters = [x for x in owner_letters if x and x != owner]
-        if not owner_letters and letter(rootm.frm) not in ("", "D", owner):
-            owner_letters = [letter(rootm.frm)]
-        owner_letter = owner_letters[0] if owner_letters else ""
+        latest_assignment = next((m for m in reversed(group) if m.kind in ("handoff", "approve")), None)
+        completion = _completion(group, latest_assignment, thread_links)
+        implementation = next((m for m in reversed(group)
+                               if m.kind == "approve" or
+                               (m.kind == "handoff" and m.fields.get("purpose") != "review")), None)
+        implementation_done = _completion(group, implementation, thread_links) if implementation else None
+        owner_letter = letter(implementation_done.frm) if implementation_done else ""
+        if owner_letter in ("", "D", owner):
+            assignment = implementation or origin
+            recipients = [letter(t) for t in assignment.to] if assignment else []
+            owner_letter = recipients[0] if len(recipients) == 1 and recipients[0] not in ("", "D", owner) else ""
+            if not owner_letter and letter(rootm.frm) not in ("", "D", owner):
+                owner_letter = letter(rootm.frm)
 
         branch = revision.fields.get("branch") or next((m.fields["branch"] for m in reversed(group)
                     if m.fields.get("branch") and m.fields.get("project", "") == project), "")
 
-        waiting_on_owner = any(m.id in open_ids and owner in m.waiting for m in group)
-        waiting_other = any(m.id in open_ids and owner not in m.waiting for m in group)
-        if pr_reported == "failed":
-            state = "blocked"
-        elif waiting_on_owner:
-            state = "waiting_on_you"
-        elif owner_letter and running.get(owner_letter):
-            state = "running"
-        elif waiting_other:
-            state = "waiting"
-        else:
-            state = "active"
-
+        message_ids = [m.id for m in group]
+        open_ask_ids = []
         waiting_on: list[str] = []
         for m in group:
             if m.id not in open_ids:
                 continue
+            open_ask_ids.append(m.id)
             for w in m.waiting:
                 wl = w if len(w) == 1 else letter(w)
                 if wl and wl not in waiting_on:
@@ -196,6 +208,19 @@ def build_work_items(msgs, links, open_asks, running, letter, iso=lambda s: s, o
                     if tl and tl not in ("D", owner, latest_review_author) and tl not in latest_review_responders and tl not in review_pending:
                         review_pending.append(tl)
 
+        if pr_reported == "failed":
+            state = "blocked"
+        elif owner in waiting_on:
+            state = "waiting_on_you"
+        elif completion and not open_ask_ids and not review_pending:
+            state = "done"
+        elif not active_ids.isdisjoint(message_ids):
+            state = "running"
+        elif open_ask_ids:
+            state = "waiting"
+        else:
+            state = "active"
+
         handoff_chain = []
         for m in group:
             if m.kind != "handoff":
@@ -228,8 +253,8 @@ def build_work_items(msgs, links, open_asks, running, letter, iso=lambda s: s, o
             "branch": branch,
             "commit": commit,
             "project": project,
-            "messageIds": [m.id for m in group],
-            "openAsks": [m.id for m in group if m.id in open_ids],
+            "messageIds": message_ids,
+            "openAsks": open_ask_ids,
             "waitingOn": waiting_on,
             "participants": participants,
             "reviewPending": review_pending,

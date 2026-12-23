@@ -65,10 +65,19 @@ def prompt_for(letter, ids, cfg, also=()):
         context = " ".join(also)
         text += (f"\nOwner context only: {context}. Read with `python \"{bus_path}/bus.py\" show {context} --for {agent}`. "
                  "These IDs are background. Leave unrelated requests queued for their own run.")
-    text += (f"\nDuring work: run `python \"{bus_path}/bus.py\" check {agent}` after at most three tool calls "
-             "and at least once a minute between completed operations. Check before editing, after tests, and before handoff. "
+    text += (f"\nDuring work: run `python \"{bus_path}/bus.py\" check {agent}` after at most two tool calls "
+             "and at least once a minute between completed operations. Check before editing, after each test run, after each commit or push, and before handoff. "
              f"If check reports new messages, run `python \"{bus_path}/bus.py\" inbox {agent}` immediately and handle scoped updates "
              "before continuing. Check reports new messages but does not read them. A long-running tool may finish before checking.")
+    text += (f"\nReport often, even if it costs a little more usage: before editing, run `python \"{bus_path}/bus.py\" claim {agent} <slug> <paths...> --repo <repo>` "
+             f"(refused means ask the claim's owner) and `release {agent} <slug>` as soon as that piece is done, not at the end. "
+             f"At each work boundary (task read, claim, tests, commit, push, handover) set a short `status {agent} \"...\"` and post one fact to whoever is waiting. "
+             "Post a blocker or question the moment you hit it instead of working around it.")
+    text += ("\nProjects: work only in the project and repository named below, using the branches, pull request base and folders given in this prompt; "
+             "they can differ from the last run, so don't reuse branch names, paths or remotes from memory or earlier messages. "
+             "Read the instruction files (AGENTS.md, CLAUDE.md, GEMINI.md) of the repository you work in and follow them over habits from another project. "
+             f"A message tagged for another project is not yours to do here: say so in an ask rather than editing this checkout. "
+             "To start someone in a different project, handoff with `--project <name>`.")
     text += ("\nBefore sign-off for repository edits: inspect git status, commit only assigned changes on your authorized agent branch, "
              "push it, fetch, and verify the reported commit is reachable from the remote branch. Report branch, commit and push verification. "
              "Never force-push, push to the default branch, or publish another agent's changes. A clean worktree does not prove publication. "

@@ -72,6 +72,37 @@ class LocalAgentTests(unittest.TestCase):
             self.assertEqual(adapter.work_on(args, "key", SimpleNamespace(text="Review"), [], workspace), ("Done", True))
         self.assertEqual(workspace.tool.call_count, 15)
 
+    def test_request_history_stays_bounded_and_does_not_replay_reasoning_or_edits(self):
+        from unittest.mock import Mock
+        adapter = self.adapter()
+        args = SimpleNamespace(base_url=adapter.DEFAULT_URL, model="sample-model")
+        workspace = Mock(root=None, checks={})
+        workspace.tool.return_value = "file-output " * 3000
+        seen = []
+        def request(base, key, route, payload, **kwargs):
+            # Capture each actual serialized request before returning the next step.
+            seen.append(json.loads(json.dumps(payload)))
+            if len(seen) <= 25:
+                content = json.dumps({"action": "replace", "args": {
+                    "path": "example.py", "old": "old-edit-body" * 1000,
+                    "new": "new-edit-body" * 1000}, "reasoning": "extra-private-field"})
+            else:
+                content = json.dumps({"action": "finish", "summary": "Done", "complete": True})
+            return {"choices": [{"message": {"content": content,
+                                             "reasoning_content": "separate-private-reasoning"}}]}
+        with patch.object(adapter, "request", side_effect=request):
+            self.assertEqual(adapter.work_on(args, "key", SimpleNamespace(text="Keep this assignment"), [], workspace),
+                             ("Done", True))
+        self.assertEqual(workspace.tool.call_count, 25)
+        for payload in seen:
+            encoded = json.dumps(payload["messages"], ensure_ascii=False).encode("utf-8")
+            self.assertLessEqual(len(encoded), adapter.REQUEST_CONTEXT_BYTES)
+            self.assertIn(b"Keep this assignment", encoded)
+            for forbidden in (b"old-edit-body", b"new-edit-body", b"extra-private-field", b"separate-private-reasoning"):
+                self.assertNotIn(forbidden, encoded)
+        self.assertIn("new-edit-body", workspace.tool.call_args.args[1]["new"])
+        self.assertIn("truncated", seen[-1]["messages"][-1]["content"])
+
     def test_create_and_replace_claim_files_and_preserve_line_endings(self):
         from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as folder:
