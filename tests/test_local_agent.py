@@ -241,6 +241,24 @@ class LocalAgentTests(unittest.TestCase):
                     workspace.tool("git_publish", {"message": "Update note"})
                 self.assertEqual(git("rev-parse", "origin/local/main"), baseline)
 
+    def test_owner_handoff_can_resume_only_exact_reviewed_contents(self):
+        import hashlib
+        for changed in (False, True):
+            with self.subTest(changed=changed), self.publishing_workspace() as (workspace, git, checkout):
+                (checkout / "note.txt").write_text("prior Local edit")
+                workspace.config["local_publish_handoff"] = {
+                    "assignment": "R1", "branch": "local/main", "head": git("rev-parse", "HEAD"),
+                    "files": {"note.txt": hashlib.sha256((checkout / "note.txt").read_bytes()).hexdigest()}}
+                workspace.check_results["docs"] = {"revision": 0, "status": "passed", "exit_code": 0}
+                self.assertIn("push", workspace.completion_evidence("Resume"))
+                if changed:
+                    (checkout / "note.txt").write_text("unexpected edit")
+                    with self.assertRaisesRegex(ValueError, "contents changed"):
+                        workspace.tool("git_publish", {"message": "Resume edit"})
+                else:
+                    workspace.tool("git_publish", {"message": "Resume edit"})
+                    self.assertEqual(git("rev-parse", "HEAD"), git("rev-parse", "origin/local/main"))
+
     def test_git_publish_can_retry_rejected_push_without_another_commit(self):
         with self.publishing_workspace() as (workspace, git, checkout):
             workspace.tool("replace", {"path": "note.txt", "old": "before", "new": "after"})

@@ -182,6 +182,7 @@ class Workspace:
     """Tools share the configured checkout and use the normal bus path claims."""
 
     def __init__(self, config, message_id):
+        self.config = config
         self.root = Path(config["cwd"]).resolve(strict=True) if config.get("cwd") else None
         self.branch = config.get("branch")
         self.checks = config.get("local_checks", {})
@@ -227,7 +228,7 @@ class Workspace:
         failed = current.keys() - passed
         if failed:
             return "Checks need a successful rerun: " + ", ".join(sorted(failed))
-        if self.edit_baselines and self.published_revision != self.revision:
+        if (self.edit_baselines or self.owner_publish_handoff()) and self.published_revision != self.revision:
             return "Edits need a verified Git push before completion."
         return ""
 
@@ -304,6 +305,33 @@ class Workspace:
         if self.publish_head is None:
             self.publish_head = head
 
+    def owner_publish_handoff(self):
+        # Only owner configuration can authorize resuming exact edits from an interrupted run.
+        config = self.config
+        path = Path(bus.ROOT) / "agents.json"
+        if path.is_file():
+            config = json.loads(path.read_text(encoding="utf-8-sig"))["agents"][SEAT]
+        handoff = config.get("local_publish_handoff")
+        if isinstance(handoff, dict) and str(handoff.get("assignment", "")).lower() == self.message_id:
+            return handoff
+        return None
+
+    def adopt_publish_handoff(self):
+        handoff = self.owner_publish_handoff()
+        if not handoff:
+            return
+        files = handoff.get("files", {})
+        if (handoff.get("branch") != self.branch or not isinstance(files, dict) or not files
+                or self.git("rev-parse", "HEAD") != handoff.get("head")
+                or self.edit_baselines.keys() - files.keys()):
+            raise ValueError("Owner publishing handoff does not match this checkout.")
+        for relative, digest in files.items():
+            if hashlib.sha256(self.path(relative).read_bytes()).hexdigest() != digest:
+                raise ValueError("Owner-approved contents changed; request a fresh review before publishing.")
+        self.edit_baselines = dict.fromkeys(files, "")
+        self.edit_hashes = dict(files)
+        self.publish_head = handoff["head"]
+
     def publish(self, message):
         self.writable()
         if not self.branch.startswith("local/"):
@@ -311,6 +339,8 @@ class Workspace:
         self.git("check-ref-format", "--branch", self.branch)
         if not isinstance(message, str) or not message.strip() or len(message) > 200 or "\n" in message:
             raise ValueError("Provide a single commit message of at most 200 characters.")
+        if self.published_revision != self.revision and not self.pending_commit:
+            self.adopt_publish_handoff()
         if not self.edit_baselines or any(self.edit_baselines.values()):
             raise ValueError("Publish only files that were clean before this assignment edited them.")
         if self.published_revision == self.revision:
@@ -331,7 +361,7 @@ class Workspace:
             raise ValueError("Unrelated staged files must be handled by their owner first.")
         paths = sorted(self.edit_baselines)
         for path in paths:
-            self.path(path)
+            self.claim(self.path(path))
         for path in paths:
             if hashlib.sha256(self.path(path).read_bytes()).hexdigest() != self.edit_hashes.get(path):
                 raise ValueError("A file changed outside Local's edit; read and coordinate before publishing.")
@@ -590,7 +620,10 @@ def work_on(args, key, message, thread, workspace):
         except (Exception, SystemExit) as error:
             result_text = f"Tool failed: {error}"
             tool_status = "failed"
+            diagnostic = str(error) if isinstance(error, ValueError) else type(error).__name__
         print(f"Local tool {tool_status}: {label} ({round(time.monotonic() - tool_started, 2)}s)", flush=True)
+        if tool_status == "failed":
+            print("Local tool error: " + clip_context(diagnostic, 400), flush=True)
         tool_args = step.get("args", {})
         receipt = action_receipt(action, tool_args if isinstance(tool_args, dict) else {})
         history.extend([{"role": "assistant", "content": receipt},
