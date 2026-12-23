@@ -554,8 +554,11 @@ def work_on(args, key, message, thread, workspace):
         content = completion_content(result)
         try:
             step = json.loads(content)
-        except ValueError:
+        except ValueError as error:
             step = None
+            parse_problem = f"{error.msg} at character {error.pos}"
+        else:
+            parse_problem = "Top-level JSON must be an object"
         if not isinstance(step, dict):
             if corrections >= 2:
                 return "Invalid JSON persisted after two corrective retries; no action was executed from invalid output.", False
@@ -563,10 +566,11 @@ def work_on(args, key, message, thread, workspace):
             print(f"Local response format retry: {corrections}/2", flush=True)
             # Never replay, extract or execute malformed output, including embedded JSON.
             history.extend([{"role": "assistant", "content": '{"protocol_error":"invalid JSON object"}'},
-                            {"role": "user", "content": "Return exactly one JSON object with no surrounding prose or fences. "
+                            {"role": "user", "content": f"Parser: {parse_problem}. Return exactly one JSON object with no surrounding prose or fences. "
                              'Use {"action":"finish","summary":"result","complete":false} if blocked.'}])
             history = bounded_messages(base, history)[len(base):]
             continue
+        corrections = 0
         action = step.get("action")
         if action == "finish" and isinstance(step.get("summary"), str) and step["summary"].strip():
             return step["summary"].strip(), step.get("complete") is True

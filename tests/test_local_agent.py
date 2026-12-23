@@ -117,6 +117,18 @@ class LocalAgentTests(unittest.TestCase):
             workspace.tool.assert_called_once_with("git_status", {})
             self.assertNotIn("invalid-output-marker", json.dumps(request.call_args.args[3]))
 
+    def test_valid_action_resets_the_consecutive_format_retry_budget(self):
+        from unittest.mock import Mock
+        adapter = self.adapter()
+        workspace = Mock(root=None, checks={})
+        contents = ['bad', '[]', '{"action":"git_status"}', 'bad again', '[]',
+                    '{"action":"finish","summary":"Done","complete":true}']
+        replies = [{"choices": [{"message": {"content": c}}]} for c in contents]
+        with patch.object(adapter, "request", side_effect=replies):
+            self.assertEqual(adapter.work_on(SimpleNamespace(base_url=adapter.DEFAULT_URL, model="sample-model"),
+                "key", SimpleNamespace(text="Review"), [], workspace), ("Done", True))
+            workspace.tool.assert_called_once_with("git_status", {})
+
     def test_invalid_json_retries_are_bounded_including_reply_only(self):
         from unittest.mock import Mock
         for assignment in ("Review", "No tools needed. Identify yourself."):
