@@ -425,6 +425,11 @@ class Workspace:
             relative = self.claim(path)
             with path.open(encoding="utf-8", newline="") as handle:
                 text = handle.read()
+            # Models commonly encode LF in JSON even when a Windows checkout uses CRLF.
+            # Normalize only uniform CRLF files; retain exact-once matching otherwise.
+            if "\r\n" in text and "\n" not in text.replace("\r\n", ""):
+                old = old.replace("\r\n", "\n").replace("\n", "\r\n")
+                new = new.replace("\r\n", "\n").replace("\n", "\r\n")
             if text.count(old) != 1:
                 raise ValueError("The exact text must appear once in the file.")
             replacement = text.replace(old, new, 1)

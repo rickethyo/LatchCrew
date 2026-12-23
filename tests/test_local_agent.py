@@ -273,6 +273,8 @@ class LocalAgentTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 workspace.tool("create", {"path": "note.txt", "content": "overwrite"})
             self.assertEqual((root / "note.txt").read_bytes(), b"new\r\n")
+            workspace.tool("replace", {"path": "note.txt", "old": "new\n", "new": "updated\n\n"})
+            self.assertEqual((root / "note.txt").read_bytes(), b"updated\r\n\r\n")
             adapter.bus.c_claim.assert_called_once()
             workspace.release()
             adapter.bus.c_release.assert_called_once()
@@ -327,6 +329,10 @@ class LocalAgentTests(unittest.TestCase):
                 message.text = "Summarize this discussion."
                 adapter.run(SimpleNamespace(key_file="fixture"))
                 self.assertEqual(adapter.bus.post.call_args.kwargs["closes"], "R1")
+                message.kind = "handoff"
+                adapter.run(SimpleNamespace(key_file="fixture"))
+                self.assertEqual(adapter.bus.post.call_args.args[2], "mini")
+                self.assertIn("completed", adapter.bus.post.call_args.args[3])
 
     def test_reply_only_uses_server_generation_budget_and_never_calls_tools(self):
         from unittest.mock import Mock
