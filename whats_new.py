@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 
 CHANGES = (
-    ("10.4.1", (
+    ("10.4.2", (
+        'Local retries when its model returns a malformed reply, and names its configured model correctly.',
         'Sending messages stays fast as your message history grows.',
         'Text after ; or && in a message stays in that message unless a command follows it.',
         'Posting recovers after a crash leaves a damaged lock file, and Doctor lists leftover locks.',
