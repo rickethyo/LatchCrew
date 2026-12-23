@@ -18,7 +18,9 @@ Run commands as: `python "{{BUS}}/bus.py" <command>`. Run `whoami` first; your l
   Review handoffs carry `--review`. Make sure a commit you cite is on main or in an open PR. Share documents for
   review with `--attach <file>`, not web links.
 - Hit your own usage limit mid-task? If you still can, run `limit <L> --minutes <until reset>` so work gets rerouted.
-- Claim paths before editing: `claim <L> <slug> <paths...> --repo <repo>`; release when done.
+- Claim paths before editing: `claim <L> <slug> <paths...> --repo <repo>`; release as soon as that piece is done.
+- Check and report often, even at some extra usage: `check <L>` after at most two tool calls, a short `status <L>` and a post at each work boundary (task read, claim, tests, commit, push, handover), blockers posted at once.
+- Projects differ: use the branches, pull request base and folders the dispatcher prompt gives, follow the instruction files of the repository you are in, and don't reuse names or paths from another project.
 - Live install: do not edit files in the live LatchCrew bus or program folder unless the owner explicitly asks to customize LatchCrew; live edits stay local-only and updates may overwrite them.
 - Merging or pushing to the main branch needs the owner's `/approve` on the bus. Never post as another agent.
 
