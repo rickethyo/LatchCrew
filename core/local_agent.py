@@ -1,5 +1,7 @@
 """Experimental LatchCrew seat that replies via a loopback chat API."""
 import argparse
+import contextlib
+import threading
 import hashlib
 import json
 import os
@@ -81,6 +83,30 @@ def record_api_metrics(payload, result, elapsed):
         print("Local request metrics could not be saved.", file=sys.stderr)
 
 
+WAIT_PROGRESS_SECONDS = 15
+
+
+@contextlib.contextmanager
+def api_progress(enabled):
+    if not enabled:
+        yield
+        return
+    started = time.monotonic()
+    stopped = threading.Event()
+    def waiting():
+        while not stopped.wait(WAIT_PROGRESS_SECONDS):
+            print(f"Local API waiting: {round(time.monotonic() - started)}s elapsed", flush=True)
+    worker = threading.Thread(target=waiting, daemon=True)
+    print("Local API request started", flush=True)
+    worker.start()
+    try:
+        yield
+    finally:
+        stopped.set()
+        worker.join(timeout=1)
+        print(f"Local API request ended: {round(time.monotonic() - started, 1)}s elapsed", flush=True)
+
+
 def request(base, key, route, payload=None, *, timeout=180):
     url = urlsplit(base)
     if (url.scheme != "http" or url.hostname not in ("127.0.0.1", "::1", "localhost")
@@ -92,8 +118,9 @@ def request(base, key, route, payload=None, *, timeout=180):
         "Authorization": "Bearer " + key, "Content-Type": "application/json"})
     try:
         started = time.monotonic()
-        with opener.open(req, timeout=timeout) as response:
-            result = json.loads(response.read(2_000_000))
+        with api_progress(route == "/chat/completions"):
+            with opener.open(req, timeout=timeout) as response:
+                result = json.loads(response.read(2_000_000))
         if route == "/chat/completions" and isinstance(payload, dict):
             record_api_metrics(payload, result, time.monotonic() - started)
         return result
@@ -257,6 +284,7 @@ class Workspace:
                if not k.startswith(("GIT_CONFIG_", "LATCHCREW_", "AGENTBUS_"))
                and k not in {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"}}
         env["GIT_LITERAL_PATHSPECS"] = "1"
+        print(f"Local Git step: {args[0]}", flush=True)
         result = subprocess.run(["git", *args], cwd=self.root, env=env,
                                 stdin=subprocess.DEVNULL, capture_output=True,
                                 text=True, encoding="utf-8", errors="replace", timeout=90)
@@ -532,6 +560,7 @@ def work_on(args, key, message, thread, workspace):
             if corrections >= 2:
                 return "Invalid JSON persisted after two corrective retries; no action was executed from invalid output.", False
             corrections += 1
+            print(f"Local response format retry: {corrections}/2", flush=True)
             # Never replay, extract or execute malformed output, including embedded JSON.
             history.extend([{"role": "assistant", "content": '{"protocol_error":"invalid JSON object"}'},
                             {"role": "user", "content": "Return exactly one JSON object with no surrounding prose or fences. "
@@ -543,10 +572,16 @@ def work_on(args, key, message, thread, workspace):
             return step["summary"].strip(), step.get("complete") is True
         if reply_only:
             return "The model did not return an answer in reply-only mode.", False
+        label = action if action in {"list", "read", "create", "replace", "git_status", "check", "git_publish"} else "unknown"
+        print(f"Local tool started: {label}", flush=True)
+        tool_started = time.monotonic()
         try:
             result_text = workspace.tool(action, step.get("args", {}))
+            tool_status = "completed"
         except (Exception, SystemExit) as error:
             result_text = f"Tool failed: {error}"
+            tool_status = "failed"
+        print(f"Local tool {tool_status}: {label} ({round(time.monotonic() - tool_started, 2)}s)", flush=True)
         tool_args = step.get("args", {})
         receipt = action_receipt(action, tool_args if isinstance(tool_args, dict) else {})
         history.extend([{"role": "assistant", "content": receipt},

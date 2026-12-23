@@ -133,6 +133,43 @@ class LocalAgentTests(unittest.TestCase):
                     self.assertIn("sample-model", request.call_args.args[3]["messages"][0]["content"])
                     self.assertIn("two corrective retries", result)
 
+    def test_api_wait_progress_stops_after_success_or_error(self):
+        import time
+        adapter = self.adapter()
+        for fail in (False, True):
+            output = io.StringIO()
+            with patch.object(adapter, "WAIT_PROGRESS_SECONDS", 0.01), contextlib.redirect_stdout(output):
+                try:
+                    with adapter.api_progress(True):
+                        time.sleep(0.03)
+                        if fail:
+                            raise ValueError("fixture error")
+                except ValueError:
+                    pass
+                finished = output.getvalue()
+                time.sleep(0.03)
+                self.assertEqual(output.getvalue(), finished)
+            self.assertIn("Local API request started", finished)
+            self.assertIn("Local API waiting:", finished)
+            self.assertIn("Local API request ended:", finished)
+            self.assertNotIn("fixture error", finished)
+
+    def test_tool_progress_does_not_log_contents(self):
+        from unittest.mock import Mock
+        adapter = self.adapter()
+        workspace = Mock(root=None, checks={})
+        workspace.tool.return_value = "private-file-output"
+        replies = [{"choices": [{"message": {"content": c}}]} for c in (
+            '{"action":"read","args":{"path":"README.md"}}',
+            '{"action":"finish","summary":"Done","complete":true}')]
+        output = io.StringIO()
+        with patch.object(adapter, "request", side_effect=replies), contextlib.redirect_stdout(output):
+            adapter.work_on(SimpleNamespace(base_url=adapter.DEFAULT_URL, model="sample-model"),
+                "key", SimpleNamespace(text="Review"), [], workspace)
+        self.assertIn("Local tool started: read", output.getvalue())
+        self.assertIn("Local tool completed: read", output.getvalue())
+        self.assertNotIn("private-file-output", output.getvalue())
+
     @contextlib.contextmanager
     def publishing_workspace(self):
         import subprocess
