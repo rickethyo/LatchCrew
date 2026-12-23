@@ -9,6 +9,7 @@ _RANK = {s: n for n, s in enumerate(STAGES)}
 _PR_NOTE = re.compile(r"^(?:FYI:\s*)?PR #([1-9]\d{0,9})\s+(ready|failed|merged|open|closed)(?::.*)?$", re.I)
 _PREFIX = re.compile(r"^(ASK|FYI|APPROVE|MINI\s+HANDOFF|HANDOFF|DONE):\s*", re.I)
 _ALIGN = re.compile(r"^(AHEAD|LEVEL|UPDATED):\s*(\S+)\s")
+_CITED = re.compile(r"\b[A-Z][1-9]\d{0,5}\b")
 _AHEAD = re.compile(r"\bis (\d+) ahead, (\d+) behind\b")
 
 
@@ -35,6 +36,23 @@ def thread_groups(msgs, links):
     for m in msgs:
         groups.setdefault(find(m.id), []).append(m)
     return find, groups
+
+
+def with_cited_links(msgs, links, letter):
+    """links(m) plus one soft link for an agent's message that has no link of its own.
+
+    Agents often post a follow-up ("R232 received: ...") without --re. When such an ask, fyi, mini or handoff
+    names exactly one earlier message id in its first line, it joins that message's thread. A line that names
+    several ids is background, not a reply, so it stays unlinked."""
+    known = {m.id for m in msgs}
+
+    def inferred(m):
+        hard = set(links(m))
+        if hard or m.kind not in ("ask", "fyi", "mini", "handoff") or letter(m.frm) in ("", "D", "R"):
+            return hard
+        cited = {i for i in _CITED.findall(m.first or "") if i in known and i != m.id}
+        return cited if len(cited) == 1 else hard
+    return inferred
 
 
 def _title(m):
@@ -70,7 +88,7 @@ def build_work_items(msgs, links, open_asks, running, letter, iso=lambda s: s, o
 
     letter maps a message's sender or recipient name to its letter ("D" for the dispatcher, "" if unknown)."""
     open_ids = {m.id for m in open_asks}
-    _, groups = thread_groups(msgs, links)
+    _, groups = thread_groups(msgs, with_cited_links(msgs, links, letter))
     items = []
     subjects = {}
     by_project = {p["id"]: p for p in projects}
