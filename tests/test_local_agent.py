@@ -103,6 +103,36 @@ class LocalAgentTests(unittest.TestCase):
         self.assertIn("new-edit-body", workspace.tool.call_args.args[1]["new"])
         self.assertIn("truncated", seen[-1]["messages"][-1]["content"])
 
+    def test_invalid_json_recovers_without_executing_embedded_action(self):
+        from unittest.mock import Mock
+        adapter = self.adapter()
+        workspace = Mock(root=None, checks={})
+        workspace.tool.return_value = "ok"
+        contents = ['invalid-output-marker {"action":"replace"}', '{"action":"git_status"}',
+                    '{"action":"finish","summary":"Done","complete":true}']
+        replies = [{"choices": [{"message": {"content": c}}]} for c in contents]
+        with patch.object(adapter, "request", side_effect=replies) as request:
+            self.assertEqual(adapter.work_on(SimpleNamespace(base_url=adapter.DEFAULT_URL, model="sample-model"),
+                "key", SimpleNamespace(text="Review"), [], workspace), ("Done", True))
+            workspace.tool.assert_called_once_with("git_status", {})
+            self.assertNotIn("invalid-output-marker", json.dumps(request.call_args.args[3]))
+
+    def test_invalid_json_retries_are_bounded_including_reply_only(self):
+        from unittest.mock import Mock
+        for assignment in ("Review", "No tools needed. Identify yourself."):
+            for content in ("malformed", "[]", '"text"', "```json\n{}\n```"):
+                adapter = self.adapter()
+                workspace = Mock(root=None, checks={})
+                reply = {"choices": [{"message": {"content": content}}]}
+                with patch.object(adapter, "request", return_value=reply) as request:
+                    result, complete = adapter.work_on(SimpleNamespace(base_url=adapter.DEFAULT_URL, model="sample-model"),
+                        "key", SimpleNamespace(text=assignment), [], workspace)
+                    self.assertFalse(complete)
+                    self.assertEqual(request.call_count, 3)
+                    workspace.tool.assert_not_called()
+                    self.assertIn("sample-model", request.call_args.args[3]["messages"][0]["content"])
+                    self.assertIn("two corrective retries", result)
+
     def test_create_and_replace_claim_files_and_preserve_line_endings(self):
         from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as folder:
