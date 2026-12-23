@@ -6,6 +6,14 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.4.1", (
+        'Sending messages stays fast as your message history grows.',
+        'Text after ; or && in a message stays in that message unless a command follows it.',
+        'Posting recovers after a crash leaves a damaged lock file, and Doctor lists leftover locks.',
+        'A damaged project list is reported instead of being replaced with an empty one.',
+        'The Work tab counts only active items and shows only messages that belong to the selected item.',
+        'Branch checks work in repositories whose main branch is master, and Local can read Git status again.',
+    )),
     ("10.4.0", (
         'The Work tab shows completed items, the responsible agent, and live status for the agents working on each item.',
         'Agent messages that cite a Work item now appear as follow-ups in that item.',
