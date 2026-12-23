@@ -52,6 +52,8 @@ Click any agent's quota line in the Crew rail, press **◔** in the Crew header,
 
 Select an unassigned item, choose an enabled **Team leader** in the Inspector, and click **Assign**. This creates a named work handoff, closes the previous open questions in that thread, and shows the selected agent as its owner. **Reassign** transfers leadership with another handoff. Assigning a resolved item restores it to the active list. Existing running agents are not stopped automatically.
 
+Work shows **Running** for the items a live dispatcher run was assigned. A completion reply can mark an item **Done** once its open questions and pending reviews are clear. Done records completion in the conversation. Merge and release stages still use repository verification.
+
 ## Resolving Work items
 
 Select a Work card and choose **Resolve** in the Inspector: **Released**, **Not pursuing**, or **Informational only**. It moves out of the normal work views into **Resolved**, where **Reopen** restores it. Messages and evidence stay intact; Released is an owner decision, not a substitute for verified GitHub release evidence. Open questions require confirmation before they are closed. Resolving does not stop a running agent; a new open question in the thread brings it back into active work. Reopening restores the card without re-dispatching its old questions.

@@ -82,6 +82,8 @@ Run `/sync` or choose Sync now. A compact panel above the workspace shows discov
 
 ## Resolving work
 
+Work marks a completed handoff **Done** when its conversation has no open questions or pending reviews. **Running** follows the items assigned to the live dispatcher run.
+
 Choose a card, select Released, Not pursuing or Informational only in the Inspector, then Resolve. The Resolved filter keeps these cards available with Reopen; no message history is deleted. Open questions ask for confirmation before closing. Owner release decisions remain separate from verified release evidence.
 
 Choose an enabled Team leader in the Work Inspector and Assign to hand that item to one agent. Reassign changes the leader. This is a real work handoff, not only a display label.
