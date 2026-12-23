@@ -192,19 +192,26 @@ class BusBridge:
         if not self._dispatcher_on():
             return {x: False for x in AGENTS}
         states = {x: False for x in AGENTS}
+        pids = {}
         log = self._bus.rd(self._log("dispatch.log")).splitlines()
         for line in log:
             msg = line[21:]
             if msg.startswith("dispatcher up"):
+                pids.clear()
                 for x in AGENTS:
                     states[x] = False
             else:
                 for x in AGENTS:
                     name = self._bus.NAMES[x]
                     if msg.startswith(f"started {name} "):
+                        match = re.search(r"\(pid (\d+)\)", msg)
+                        pids[x] = int(match.group(1)) if match else None
                         states[x] = True
                     elif msg.startswith(f"{name} exited"):
+                        pids.pop(x, None)
                         states[x] = False
+        for x, pid in pids.items():
+            states[x] = isinstance(pid, int) and self._dispatch.alive(pid)
         # Dispatcher restarts can leave a CLI alive without a new start event.
         for x in AGENTS:
             session = self._bus.active_session(x)

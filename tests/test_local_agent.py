@@ -60,6 +60,18 @@ class LocalAgentTests(unittest.TestCase):
             self.assertEqual(set(call.args[3]), {"model", "messages"})
             self.assertEqual(call.kwargs, {"timeout": None})
 
+    def test_more_than_twelve_tools_can_finish(self):
+        from unittest.mock import Mock
+        adapter = self.adapter()
+        args = SimpleNamespace(base_url=adapter.DEFAULT_URL, model="sample-model")
+        workspace = Mock(root=None, checks={})
+        workspace.tool.return_value = "ok"
+        replies = [{"choices": [{"message": {"content": json.dumps({"action": "git_status"})}}]} for _ in range(15)]
+        replies.append({"choices": [{"message": {"content": json.dumps({"action": "finish", "summary": "Done", "complete": True})}}]})
+        with patch.object(adapter, "request", side_effect=replies):
+            self.assertEqual(adapter.work_on(args, "key", SimpleNamespace(text="Review"), [], workspace), ("Done", True))
+        self.assertEqual(workspace.tool.call_count, 15)
+
     def test_create_and_replace_claim_files_and_preserve_line_endings(self):
         from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as folder:
