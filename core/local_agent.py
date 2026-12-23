@@ -354,6 +354,17 @@ def work_on(args, key, message, thread, workspace):
               "Use complete:false if blocked or work remains. Describe only actions confirmed by tool results. "
               "For edits or requested verification, run the named checks after the last edit before finishing. "
               "Use read line ranges for large files. "
+              "Coding rules: (1) Output exactly one JSON object per turn and nothing else; one tool call per turn. "
+              "(2) Read a file before you change it; list first if you do not know the path. "
+              "(3) For replace, copy old verbatim from the latest read, with enough surrounding lines to match exactly once; "
+              "keep edits small and change only what the assignment asks. After a failed replace, read the file again. "
+              "(4) Other agents share this repository: touch only files the assignment names or needs, "
+              "never undo or reformat their work, and if a file changed unexpectedly, re-read and report it. "
+              "(5) Follow existing code style; for API or interface edits keep names, parameters and return shapes "
+              "unless told to change them, and check callers before renaming. "
+              "(6) Never invent file contents, results or test output; report only what tools returned. "
+              "(7) Finish with a short summary: files changed, checks run and their result, anything not tested. "
+              'Example edit step: {"action":"replace","args":{"path":"api/client.py","old":"timeout=5","new":"timeout=30"}}. '
               f"Tools: {actions}. Checks available: {', '.join(workspace.checks) or 'none'}. "
               f"Workspace configured: {workspace.root is not None}.")
     reply_only = bool(re.search(r"\b(?:no tools (?:or edits )?(?:are )?needed|do not use (?:any )?tools)\b", message.text, re.I))
