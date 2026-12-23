@@ -133,6 +133,82 @@ class LocalAgentTests(unittest.TestCase):
                     self.assertIn("sample-model", request.call_args.args[3]["messages"][0]["content"])
                     self.assertIn("two corrective retries", result)
 
+    @contextlib.contextmanager
+    def publishing_workspace(self):
+        import subprocess
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            checkout, remote = root / "checkout", root / "remote.git"
+            def git(*args, cwd=checkout):
+                return subprocess.check_output(["git", *args], cwd=cwd, stderr=subprocess.DEVNULL, text=True).strip()
+            git("init", "--bare", str(remote), cwd=root)
+            git("init", "-b", "local/main", str(checkout), cwd=root)
+            git("config", "user.name", "Test Agent")
+            git("config", "user.email", "test@example.invalid")
+            (checkout / "note.txt").write_text("before")
+            git("add", "note.txt")
+            git("commit", "-m", "baseline")
+            git("remote", "add", "origin", str(remote))
+            git("push", "-u", "origin", "local/main")
+            adapter = self.adapter(root / "bus")
+            adapter.bus.NAMES = {"L": "Local"}
+            adapter.bus.c_claim = Mock()
+            adapter.bus.c_release = Mock()
+            adapter.align = SimpleNamespace(link_problem=lambda path: None, branch_problem=lambda path, branch: None)
+            workspace = adapter.Workspace({"cwd": str(checkout), "branch": "local/main"}, "R1")
+            yield workspace, git, checkout
+
+    def test_git_publish_checks_commits_and_verifies_remote(self):
+        with self.publishing_workspace() as (workspace, git, checkout):
+            workspace.tool("replace", {"path": "note.txt", "old": "before", "new": "after"})
+            with self.assertRaisesRegex(ValueError, "passing"):
+                workspace.tool("git_publish", {"message": "Update note"})
+            workspace.check_results["docs"] = {"revision": 1, "status": "passed", "exit_code": 0}
+            self.assertIn("push", workspace.completion_evidence("Edit note"))
+            result = workspace.tool("git_publish", {"message": "Update note"})
+            self.assertIn("remote reachability verified", result)
+            self.assertEqual(git("rev-parse", "HEAD"), git("rev-parse", "origin/local/main"))
+            self.assertEqual(workspace.completion_evidence("Edit note"), "")
+            self.assertEqual(git("status", "--porcelain"), "")
+            self.assertIn("Already pushed", workspace.tool("git_publish", {"message": "Update note"}))
+
+    def test_git_publish_refuses_preexisting_edits_unrelated_staging_and_external_changes(self):
+        for reason in ("preexisting", "staged", "external", "branch"):
+            with self.subTest(reason=reason), self.publishing_workspace() as (workspace, git, checkout):
+                baseline = git("rev-parse", "HEAD")
+                if reason == "preexisting":
+                    (checkout / "note.txt").write_text("before unrelated")
+                workspace.tool("replace", {"path": "note.txt", "old": "before", "new": "after"})
+                workspace.check_results["docs"] = {"revision": 1, "status": "passed", "exit_code": 0}
+                if reason == "staged":
+                    (checkout / "other.txt").write_text("someone else")
+                    git("add", "other.txt")
+                elif reason == "external":
+                    (checkout / "note.txt").write_text("someone else edited it")
+                elif reason == "branch":
+                    workspace.branch = "master"
+                with self.assertRaises(ValueError):
+                    workspace.tool("git_publish", {"message": "Update note"})
+                self.assertEqual(git("rev-parse", "origin/local/main"), baseline)
+
+    def test_git_publish_can_retry_rejected_push_without_another_commit(self):
+        with self.publishing_workspace() as (workspace, git, checkout):
+            workspace.tool("replace", {"path": "note.txt", "old": "before", "new": "after"})
+            workspace.check_results["docs"] = {"revision": 1, "status": "passed", "exit_code": 0}
+            original = workspace.git
+            def reject_push(*args):
+                if args[0] == "push":
+                    raise ValueError("Push rejected")
+                return original(*args)
+            with patch.object(workspace, "git", side_effect=reject_push), self.assertRaisesRegex(ValueError, "rejected"):
+                workspace.tool("git_publish", {"message": "Update note"})
+            commit = git("rev-parse", "HEAD")
+            self.assertIn("push", workspace.completion_evidence("Edit note"))
+            workspace.tool("git_publish", {"message": "Update note"})
+            self.assertEqual(git("rev-parse", "HEAD"), commit)
+            self.assertEqual(git("rev-parse", "origin/local/main"), commit)
+
     def test_create_and_replace_claim_files_and_preserve_line_endings(self):
         from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as folder:
