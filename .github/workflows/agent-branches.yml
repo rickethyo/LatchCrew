@@ -1,0 +1,31 @@
+name: Agent branch maintenance
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: agent-branch-maintenance
+  cancel-in-progress: false
+
+jobs:
+  synchronize:
+    # GitHub-hosted Ubuntu runners ship both `gh` and `python3`; the script needs nothing else.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Fast-forward idle agent branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          command -v gh python3
+          python3 tools/sync_agent_branches.py
