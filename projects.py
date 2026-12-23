@@ -118,6 +118,23 @@ def default_branches(agents, base):
     return out
 
 
+def with_defaults(project, agents):
+    """A copy of the project where every enabled agent has a branch. An agent added after the project (or one the
+    list never named) gets <program>/<base>, and that branch joins the allowed list so switching creates it."""
+    out = {**project, "branches": dict(project.get("branches") or {}), "allowedBranches": list(project.get("allowedBranches") or [])}
+    if out.get("layout") != "worktrees": return out
+    base = out.get("baseBranch") or "main"
+    taken = {b for b in out["branches"].values() if b}
+    for letter, agent in agents.items():
+        if not agent.get("enabled", True) or out["branches"].get(letter): continue
+        wanted = default_branches({letter: agent}, base)[letter]
+        if wanted in taken: wanted = f"{letter.lower()}/{base}"
+        out["branches"][letter] = wanted
+        taken.add(wanted)
+        if wanted not in out["allowedBranches"]: out["allowedBranches"].append(wanted)
+    return out
+
+
 def new_project(path, agents, info=None):
     info = info or describe(path)
     top = info["top"] or str(Path(path))
@@ -234,6 +251,7 @@ def worktree_folder(repo, name, trees=None):
 
 def plan(project, agents, names):
     """Where each enabled agent will work: {letter: {cwd, branch, action, note}}. Changes nothing."""
+    project = with_defaults(project, agents)
     repo, out = project["path"], {}
     trees = worktrees(repo) if project.get("layout") == "worktrees" else []
     for letter, agent in agents.items():
@@ -287,9 +305,10 @@ def activate(bus_dir, pid, busy=lambda letter: False, lock=None):
     project = _find(data, pid)
     if project is None: return {"ok": False, "message": "No such project.", "problems": []}
     if not Path(project["path"]).is_dir(): return {"ok": False, "message": f"Folder not found: {project['path']}", "problems": []}
+    agents = agent_setup.read_config(bus_dir)["config"].get("agents", {})
+    project = with_defaults(project, agents)   # saved below once the switch succeeds
     problems = settings_problems(project)
     if problems: return {"ok": False, "message": "Fix the project settings first.", "problems": problems}
-    agents = agent_setup.read_config(bus_dir)["config"].get("agents", {})
     refused = _busy_result(bus_dir, agents, busy)
     if refused: return refused
     placed = plan(project, agents, party_names.load(bus_dir))
@@ -311,7 +330,10 @@ def activate(bus_dir, pid, busy=lambda letter: False, lock=None):
         result = _write(bus_dir, project, placed, busy)
     if not result["ok"]: return result
     data = load(bus_dir)   # reread: worktree creation may have taken a while
-    project = _find(data, pid) or project
+    stored = _find(data, pid)
+    if stored is not None:
+        stored["branches"], stored["allowedBranches"] = project["branches"], project["allowedBranches"]
+        project = stored
     project["lastUsed"] = time.time()
     data["active"] = pid
     save(bus_dir, data)

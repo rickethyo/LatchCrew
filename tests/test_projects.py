@@ -71,6 +71,17 @@ class ProjectTests(unittest.TestCase):
         self.assertTrue(projects.activate(self.bus, p["id"])["ok"])
         self.assertEqual(projects.plan(p, cfg["agents"], {})["A"]["action"], "reuse")
 
+    def test_switch_creates_branch_and_worktree_for_agent_without_one(self):
+        p = projects.add(self.bus, str(self.repo), self.config["agents"])
+        self.config["agents"]["P"] = {"enabled": True, "cwd": str(self.repo.parent), "cmd": ["copilot", "-p", "{prompt}"]}
+        (self.bus / "agents.json").write_text(json.dumps(self.config))
+        self.assertEqual(projects.plan(p, self.config["agents"], {})["P"]["action"], "create")
+        self.assertTrue(projects.activate(self.bus, p["id"])["ok"])
+        self.assertIn("copilot/main", {t["branch"] for t in projects.worktrees(self.repo)})
+        saved = projects.load(self.bus)["projects"][0]
+        self.assertEqual(saved["branches"]["P"], "copilot/main")
+        self.assertIn("copilot/main", saved["allowedBranches"])
+
     def test_activate_refuses_while_an_agent_works(self):
         p = projects.add(self.bus, str(self.repo), self.config["agents"])
         result = projects.activate(self.bus, p["id"], busy=lambda x: x == "S")

@@ -1733,6 +1733,7 @@ class BusBridge:
             agents = self._agents_cfg()
             names = {x: self._bus.NAMES.get(x, x) for x in AGENTS}
             for p in data["projects"]:
+                p.update(projects.with_defaults(p, agents))   # what a switch will create, so the pickers show it
                 p["plan"] = projects.plan(p, agents, names) if p["found"] else {}
             return {"ok": True, "readonly": self.readonly, **data,
                     "agents": [{"letter": x, "name": names.get(x, x), "enabled": a.get("enabled", True),
