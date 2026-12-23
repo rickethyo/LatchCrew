@@ -243,6 +243,12 @@ const snap = {
   ],
   workItems: [
     {
+      id: "R15", title: "Finished shell polish", owner: "A", originAsk: "R15",
+      stage: "working", state: "done", pr: null, prReported: "",
+      branch: "claude/main", commit: "def5678", merged: "unknown", released: "unknown",
+      messageIds: ["R15"], openAsks: [], startedAt: nowIso, updatedAt: nowIso,
+    },
+    {
       id: "R12", title: "Build workbench shell layout", owner: "S", originAsk: "R12",
       stage: "working", state: "running", pr: 14, prReported: "ready",
       branch: "codex/main", commit: "abc1234", merged: "unknown", released: "unknown",
@@ -313,7 +319,13 @@ assert(elements.get("work-pane-conversation").hidden === true, "Conversation pan
 assert(elements.get("work-pane-runs").hidden === true, "Runs pane must start hidden");
 assert(elements.get("work-pane-releases").hidden === true, "Releases pane must start hidden");
 assert(elements.get("work-col-title").textContent === "Work", "Work column title should start as Work");
-assert(elements.get("work-list").innerHTML.includes("Build workbench shell layout"), "Work list should render derived work item");
+assert(elements.get("work-col-meta").textContent === "1 active · 1 done", "Work meta should separate active and done counts: " + elements.get("work-col-meta").textContent);
+assert(elements.get("work-stage-filters").innerHTML.includes('data-work-stage="done"'), "Work stage filters must include Done chip");
+const initialWorkHtml = elements.get("work-list").innerHTML;
+assert(initialWorkHtml.includes("Build workbench shell layout"), "Work list should render derived work item");
+assert(initialWorkHtml.includes("work-chip is-done") && initialWorkHtml.includes("Done"), "Work list should render Done badge");
+assert(initialWorkHtml.indexOf("Build workbench shell layout") < initialWorkHtml.indexOf("Finished shell polish"),
+  "Done items must sort below active items in the Work list");
 
 // 2. Topbar keeps #btn-updates hidden when up to date
 assert(elements.get("btn-updates").hidden === true, "Topbar Updates pill should stay hidden when current");

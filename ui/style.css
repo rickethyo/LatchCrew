@@ -8855,6 +8855,19 @@ html.is-booting *::after {
   box-shadow: inset 3px 0 0 var(--row-accent, var(--accent));
 }
 
+.work-row.is-done {
+  opacity: 0.78;
+}
+
+.work-row.is-done:hover,
+.work-row.is-done.is-selected {
+  opacity: 1;
+}
+
+.work-row.is-done .work-row-title {
+  color: var(--text-2);
+}
+
 .work-row-main {
   min-width: 0;
   display: flex;
@@ -9046,6 +9059,12 @@ html.is-booting *::after {
 .work-chip.is-acc {
   background: var(--accent-bg);
   color: var(--accent);
+}
+
+.work-chip.is-done {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border: 1px solid color-mix(in srgb, var(--ok) 28%, transparent);
 }
 
 .work-shipped-fold {
@@ -9423,6 +9442,30 @@ button.insp-meta-pill:hover {
 .insp-tl-id:hover {
   color: var(--text-1);
   text-decoration: underline;
+}
+
+.insp-tl-row.is-soft-linked::before {
+  width: 0;
+  background: transparent;
+  border-left: 2px dashed var(--hair-strong);
+}
+
+.insp-tl-soft {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--info-soft);
+  color: var(--info);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+}
+
+.msg-card.is-soft-linked {
+  border-left-style: dashed;
 }
 
 .insp-tl-time {

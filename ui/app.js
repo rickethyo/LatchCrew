@@ -29,11 +29,16 @@
     inspComposerPurpose: "",
     visibleWorkIds: [],
     workDetailCache: new Map(),
+    workMessageCache: new Map(),
     workDetailPending: new Set(),
+    workDetailAttempted: new Set(),
     projectsData: null,
     lastWorkSig: "",
     lastWorkOverviewSig: "",
     lastInspectorSig: "",
+    lastMessageFp: "",
+    refreshSeq: 0,
+    appliedRefreshSeq: 0,
     activeSideTab: "asks",
     activeRunAgent: "A",
     inspectorOpen: false,
@@ -1465,6 +1470,30 @@
     merged: "Merged",
     released: "Released",
   };
+  const WORK_STAGE_FILTER_CHIPS = [
+    { key: "", label: "All" },
+    { key: "active", label: "Active" },
+    { key: "needs", label: "Waiting on you" },
+    { key: "merged", label: "Not released" },
+    { key: "blocked", label: "Blocked" },
+    { key: "done", label: "Done" },
+    { key: "shipped", label: "Shipped" },
+    { key: "resolved", label: "Resolved" },
+  ];
+  const CITED_MSG_ID_RE = /\b[A-Z][1-9]\d{0,5}\b/g;
+  const SOFT_LINK_KINDS = new Set(["ask", "fyi", "mini", "handoff"]);
+
+  function isWorkItemDone(item) {
+    return Boolean(item && item.state === "done");
+  }
+
+  function snapshotMessageFingerprint(snap) {
+    if (!snap) return "";
+    const msgs = Array.isArray(snap.messages) ? snap.messages : [];
+    const lastMsg = msgs.length ? msgs[msgs.length - 1] : null;
+    const total = Number(snap.totalMessages || msgs.length || 0);
+    return `${total}:${msgs.length}:${lastMsg ? lastMsg.id : ""}:${lastMsg ? (lastMsg.when || "") : ""}`;
+  }
   const EVIDENCE_SPECS = [
     { key: "tests", label: "Unit tests" },
     { key: "ci", label: "GitHub CI" },
@@ -1569,28 +1598,122 @@
 
   function collectWorkItemMessages(item, snap) {
     if (!item || !snap) return [];
-    const wanted = new Set(Array.isArray(item.messageIds) ? item.messageIds : [item.id]);
-    const byId = new Map();
-    const addMsg = (m) => {
-      if (m && m.id && (wanted.has(m.id) || m.id === item.id)) byId.set(m.id, m);
+    const baseIds = Array.isArray(item.messageIds) && item.messageIds.length ? item.messageIds : [item.id];
+    const wanted = new Set(baseIds.filter(Boolean));
+    if (item.id) wanted.add(item.id);
+    const allKnown = new Map();
+    const recordMsg = (m) => {
+      if (m && m.id && !allKnown.has(m.id)) allKnown.set(m.id, m);
     };
-    (snap.messages || []).forEach(addMsg);
+    (snap.messages || []).forEach(recordMsg);
     (snap.threads || []).forEach((t) => {
       if (!t) return;
-      if (t.root) addMsg(t.root);
-      (t.messages || []).forEach(addMsg);
+      if (t.root) recordMsg(t.root);
+      (t.messages || []).forEach(recordMsg);
     });
     const cached = state.workDetailCache.get(item.id);
-    if (Array.isArray(cached)) cached.forEach(addMsg);
+    if (Array.isArray(cached)) cached.forEach(recordMsg);
+    for (const m of state.workMessageCache.values()) recordMsg(m);
+
+    const byId = new Map();
+    for (const id of wanted) {
+      if (allKnown.has(id)) byId.set(id, allKnown.get(id));
+    }
+
+    // Also include unlinked agent follow-ups in snap that cite exactly one message ID in this item.
+    const knownIds = new Set(allKnown.keys());
+    for (const id of wanted) knownIds.add(id);
+    for (const w of (snap.workItems || [])) {
+      if (!w) continue;
+      if (w.id) knownIds.add(w.id);
+      for (const mid of (Array.isArray(w.messageIds) ? w.messageIds : [])) {
+        if (mid) knownIds.add(mid);
+      }
+    }
+    const extraSoft = [];
+    for (const m of allKnown.values()) {
+      if (!m || !m.id || byId.has(m.id)) continue;
+      const hasHardLinks = (Array.isArray(m.re) && m.re.length > 0) || (Array.isArray(m.closes) && m.closes.length > 0);
+      if (hasHardLinks) continue;
+      if (!SOFT_LINK_KINDS.has(String(m.kind || "").toLowerCase())) continue;
+      if (!AGENT_LETTERS.includes(m.letter)) continue;
+      const cited = new Set();
+      const matches = String(m.subject || "").match(CITED_MSG_ID_RE) || [];
+      for (const cid of matches) {
+        if (cid !== m.id && knownIds.has(cid)) cited.add(cid);
+      }
+      if (cited.size === 1) {
+        const [only] = cited;
+        if (wanted.has(only)) {
+          byId.set(m.id, m);
+          extraSoft.push(m);
+        }
+      }
+    }
 
     const ordered = [];
-    for (const id of (Array.isArray(item.messageIds) ? item.messageIds : [item.id])) {
-      if (byId.has(id)) ordered.push(byId.get(id));
+    const seen = new Set();
+    for (const id of baseIds) {
+      if (byId.has(id) && !seen.has(id)) {
+        ordered.push(byId.get(id));
+        seen.add(id);
+      }
+    }
+    if (extraSoft.length) {
+      extraSoft.sort((a, b) => String(a.when || "").localeCompare(String(b.when || "")));
+      for (const m of extraSoft) {
+        if (!seen.has(m.id)) {
+          ordered.push(m);
+          seen.add(m.id);
+        }
+      }
     }
     if (!ordered.length && byId.size) {
       return Array.from(byId.values());
     }
     return ordered;
+  }
+
+  function softLinkedMessageIds(item, msgs) {
+    const soft = new Set();
+    if (!Array.isArray(msgs) || msgs.length <= 1) return soft;
+    const byId = new Map();
+    for (const m of msgs) {
+      if (m && m.id) byId.set(m.id, m);
+    }
+    const rootId = (item && item.id) || (msgs[0] && msgs[0].id);
+    if (!rootId) return soft;
+    const adj = new Map();
+    const link = (a, b) => {
+      if (!a || !b || a === b) return;
+      if (!byId.has(a) && a !== rootId) return;
+      if (!byId.has(b) && b !== rootId) return;
+      if (!adj.has(a)) adj.set(a, new Set());
+      if (!adj.has(b)) adj.set(b, new Set());
+      adj.get(a).add(b);
+      adj.get(b).add(a);
+    };
+    for (const m of msgs) {
+      if (!m || !m.id) continue;
+      for (const ref of (Array.isArray(m.re) ? m.re : [])) link(m.id, ref);
+      for (const ref of (Array.isArray(m.closes) ? m.closes : [])) link(m.id, ref);
+    }
+    const startId = (byId.has(rootId) || adj.has(rootId)) ? rootId : (msgs[0] && msgs[0].id);
+    const hardConnected = new Set([startId]);
+    const queue = [startId];
+    while (queue.length) {
+      const cur = queue.shift();
+      for (const nxt of (adj.get(cur) || [])) {
+        if (!hardConnected.has(nxt)) {
+          hardConnected.add(nxt);
+          queue.push(nxt);
+        }
+      }
+    }
+    for (const m of msgs) {
+      if (m && m.id && !hardConnected.has(m.id)) soft.add(m.id);
+    }
+    return soft;
   }
 
   function resolveWorkClaimsAndRuns(item, snap) {
@@ -1639,7 +1762,7 @@
       });
     }
 
-    const isDone = item && (item.stage === "merged" || item.stage === "released");
+    const isDone = item && (isWorkItemDone(item) || item.stage === "merged" || item.stage === "released");
     const conflictingClaims = isDone ? [] : allClaims.filter((cl) => {
       if (!cl || matchedClaims.includes(cl)) return false;
       if (!sameRepoClaim(cl)) return false;
@@ -1685,11 +1808,12 @@
     if (item && item.resolution && item.resolution.outcome) {
       const released = item.resolution.outcome === "released";
       return { stage: released ? "released" : item.stage, label: item.resolution.label || "Resolved",
-               cls: released ? "is-ok" : "", blocked: false, running: false };
+               cls: released ? "is-ok" : "", blocked: false, running: false, done: false };
     }
     const agents = Array.isArray(snap && snap.agents) ? snap.agents : [];
     const ownerAgent = item && item.owner ? agents.find((a) => a.letter === item.owner) : null;
     const stage = WORK_STAGES.includes(item && item.stage) ? item.stage : "asked";
+    const done = isWorkItemDone(item);
     const ownerLimited = Boolean(
       ownerAgent && (
         ownerAgent.state === "limited"
@@ -1700,37 +1824,40 @@
     const ownerBlocked = Boolean(ownerAgent && (ownerAgent.state === "blocked" || ownerAgent.state === "auth"));
 
     if (stage === "released" || (item && item.released === "verified")) {
-      return { stage: "released", label: "Shipped", cls: "is-ok", blocked: false, running: false };
+      return { stage: "released", label: "Shipped", cls: "is-ok", blocked: false, running: false, done };
     }
     if (stage === "merged" || (item && item.merged === "verified")) {
-      return { stage: "merged", label: "Not released", cls: "is-warn", blocked: false, running: false };
+      return { stage: "merged", label: "Not released", cls: "is-warn", blocked: false, running: false, done };
+    }
+    if (done) {
+      return { stage, label: "Done", cls: "is-done", blocked: false, running: false, done: true };
     }
     if (item && (item.state === "blocked" || item.prReported === "failed")) {
-      if (ownerLimited) return { stage, label: "Usage limit", cls: "is-err", blocked: true, running: false };
-      return { stage, label: "Blocked", cls: "is-err", blocked: true, running: false };
+      if (ownerLimited) return { stage, label: "Usage limit", cls: "is-err", blocked: true, running: false, done: false };
+      return { stage, label: "Blocked", cls: "is-err", blocked: true, running: false, done: false };
     }
     if (ownerLimited && item && item.state !== "waiting_on_you") {
-      return { stage, label: "Usage limit", cls: "is-err", blocked: true, running: false };
+      return { stage, label: "Usage limit", cls: "is-err", blocked: true, running: false, done: false };
     }
     if (ownerBlocked) {
-      return { stage, label: "Blocked", cls: "is-err", blocked: true, running: false };
+      return { stage, label: "Blocked", cls: "is-err", blocked: true, running: false, done: false };
     }
     if (overlap && overlap.concurrentRuns && overlap.concurrentRuns.length > 1) {
-      return { stage, label: `${overlap.concurrentRuns.length} running`, cls: "is-warn", blocked: false, running: true };
+      return { stage, label: `${overlap.concurrentRuns.length} running`, cls: "is-warn", blocked: false, running: true, done: false };
     }
     if (item && item.state === "waiting_on_you") {
-      return { stage, label: "Waiting on you", cls: "is-acc", blocked: false, running: false };
+      return { stage, label: "Waiting on you", cls: "is-acc", blocked: false, running: false, done: false };
     }
     if ((item && item.state === "running") || (overlap && overlap.concurrentRuns && overlap.concurrentRuns.length === 1)) {
-      return { stage, label: "Running", cls: "is-info", blocked: false, running: true };
+      return { stage, label: "Running", cls: "is-info", blocked: false, running: true, done: false };
     }
     if (overlap && overlap.isBroadcast) {
-      return { stage, label: "No owner", cls: "is-warn", blocked: false, running: false };
+      return { stage, label: "No owner", cls: "is-warn", blocked: false, running: false, done: false };
     }
     if (item && item.state === "waiting") {
-      return { stage, label: "Waiting", cls: "", blocked: false, running: false };
+      return { stage, label: "Waiting", cls: "", blocked: false, running: false, done: false };
     }
-    return { stage, label: "Active", cls: "", blocked: false, running: false };
+    return { stage, label: "Active", cls: "", blocked: false, running: false, done: false };
   }
 
   function filteredWorkItems(snap, opts = {}) {
@@ -1738,7 +1865,7 @@
     const q = state.workSearch.trim().toLowerCase();
     const filterAgentLower = state.filterAgent.trim().toLowerCase();
     const ignoreStageFilter = Boolean(opts && opts.ignoreStageFilter);
-    return all.filter((item) => {
+    const matched = all.filter((item) => {
       if (!item) return false;
       const resolved = Boolean(item.resolution && item.resolution.outcome);
       if (state.workStageFilter === "resolved" ? !resolved : resolved) return false;
@@ -1752,11 +1879,13 @@
       const meta = workItemStateMeta(item, snap, overlap);
       if (!ignoreStageFilter) {
         if (state.workStageFilter === "active") {
-          if (meta.stage === "released") return false;
+          if (meta.stage === "released" || meta.done) return false;
         } else if (state.workStageFilter === "needs") {
           if (item.state !== "waiting_on_you") return false;
         } else if (state.workStageFilter === "blocked") {
           if (!meta.blocked) return false;
+        } else if (state.workStageFilter === "done") {
+          if (!meta.done) return false;
         } else if (state.workStageFilter === "shipped") {
           if (meta.stage !== "released") return false;
         } else if (WORK_STAGES.includes(state.workStageFilter)) {
@@ -1770,6 +1899,14 @@
       }
       return true;
     });
+    if (state.workStageFilter === "resolved") return matched;
+    const active = [];
+    const done = [];
+    for (const item of matched) {
+      if (isWorkItemDone(item)) done.push(item);
+      else active.push(item);
+    }
+    return active.concat(done);
   }
 
   function renderWorkRowHtml(item, snap, nowMs) {
@@ -1813,7 +1950,7 @@
       if (idx < stageIdx) cls += " is-done";
       else if (idx === stageIdx) {
         if (meta.blocked) cls += " is-blk";
-        else if (meta.stage === "merged" || meta.stage === "released") cls += " is-ok";
+        else if (meta.done || meta.stage === "merged" || meta.stage === "released") cls += " is-ok";
         else cls += " is-now";
         if (meta.running) cls += " is-running";
       }
@@ -1828,7 +1965,7 @@
     }).join("");
 
     return `
-      <div class="work-row${isSel ? " is-selected" : ""}" role="option" tabindex="-1" aria-selected="${isSel ? "true" : "false"}" data-work-id="${esc(item.id)}" style="--row-accent:${ownerColor}">
+      <div class="work-row${isSel ? " is-selected" : ""}${meta.done ? " is-done" : ""}" role="option" tabindex="-1" aria-selected="${isSel ? "true" : "false"}" data-work-id="${esc(item.id)}" style="--row-accent:${ownerColor}">
         <div class="work-row-main">
           <div class="work-row-title">${esc(item.title || item.id)}</div>
           <div class="work-row-sub">
@@ -1933,7 +2070,7 @@
     const slugLow = String(cl.slug || "").trim().toLowerCase();
     const slugWords = slugLow.replace(/[-_]+/g, " ").trim();
     const ownerL = claimOwnerLetter(cl, snap);
-    const activeSameRepo = items.filter((w) => w && w.stage !== "released" && w.released !== "verified" && claimMatchesWorkRepo(cl, w, snap));
+    const activeSameRepo = items.filter((w) => w && !isWorkItemDone(w) && w.stage !== "released" && w.released !== "verified" && claimMatchesWorkRepo(cl, w, snap));
     if (!activeSameRepo.length) return null;
 
     const explicitMatch = (w) => {
@@ -1975,6 +2112,7 @@
     if (state.snap) {
       renderAgents(state.snap);
       renderWorkList(state.snap, true);
+      renderWorkInspector(state.snap, true);
       renderFeed(state.snap, true);
     }
   }
@@ -1982,9 +2120,27 @@
   function syncWorkStageFilterUi() {
     const stageFilters = $("work-stage-filters");
     if (stageFilters) {
-      stageFilters.querySelectorAll(".chip[data-work-stage]").forEach((c) => {
-        c.classList.toggle("active", (c.dataset.workStage || "") === state.workStageFilter);
-      });
+      const renderChipsHtml = () => WORK_STAGE_FILTER_CHIPS.map(({ key, label }) => {
+        const on = key === state.workStageFilter;
+        return `<button type="button" class="chip${on ? " active" : ""}" data-work-stage="${esc(key)}" aria-pressed="${on ? "true" : "false"}">${esc(label)}</button>`;
+      }).join("");
+      if (stageFilters.dataset.filtersReady !== "1") {
+        stageFilters.innerHTML = renderChipsHtml();
+        stageFilters.dataset.filtersReady = "1";
+        stageFilters.dataset.renderedFilter = state.workStageFilter;
+      } else {
+        const btns = stageFilters.querySelectorAll(".chip[data-work-stage]");
+        if (btns && btns.length) {
+          btns.forEach((c) => {
+            const on = (c.dataset.workStage || "") === state.workStageFilter;
+            c.classList.toggle("active", on);
+            c.setAttribute("aria-pressed", on ? "true" : "false");
+          });
+        } else if (stageFilters.dataset.renderedFilter !== state.workStageFilter) {
+          stageFilters.innerHTML = renderChipsHtml();
+          stageFilters.dataset.renderedFilter = state.workStageFilter;
+        }
+      }
     }
     const stagePill = $("work-stage-pill");
     if (stagePill) {
@@ -2011,6 +2167,7 @@
       active: "active",
       needs: "needs",
       blocked: "blocked",
+      done: "done",
       shipped: "shipped",
       resolved: "resolved",
     };
@@ -2018,7 +2175,10 @@
     const allowToggle = opts.toggle !== false;
     state.workStageFilter = (allowToggle && state.workStageFilter === next && next !== "") ? "" : next;
     syncWorkStageFilterUi();
-    if (state.snap) renderWorkList(state.snap, true);
+    if (state.snap) {
+      renderWorkList(state.snap, true);
+      renderWorkInspector(state.snap, true);
+    }
   }
 
   function renderWorkClaimsBar(snap, nowMs) {
@@ -2132,7 +2292,7 @@
     const baseBranch = (activeProj && activeProj.baseBranch) || "main";
 
     const items = Array.isArray(matched) ? matched : [];
-    const unassignedItems = items.filter((w) => w && !w.owner && w.stage !== "released" && w.released !== "verified");
+    const unassignedItems = items.filter((w) => w && !w.owner && !isWorkItemDone(w) && w.stage !== "released" && w.released !== "verified");
 
     const lanes = agents.map((a) => {
       const bs = a.branchStatus || {};
@@ -2140,8 +2300,8 @@
         || (activeProj && activeProj.branches && activeProj.branches[a.letter])
         || `${String(a.role || a.name || a.letter).toLowerCase().split(/\s+/)[0]}/main`;
       const owned = items.filter((w) => w && w.owner === a.letter);
-      const activeOwned = owned.filter((w) => w.stage !== "released" && w.released !== "verified");
-      const recentShipped = owned.filter((w) => w.stage === "released" || w.released === "verified").slice(0, 1);
+      const activeOwned = owned.filter((w) => !isWorkItemDone(w) && w.stage !== "released" && w.released !== "verified");
+      const recentShipped = owned.filter((w) => isWorkItemDone(w) || w.stage === "released" || w.released === "verified").slice(0, 1);
       const laneItems = activeOwned.slice(0, 4).concat(activeOwned.length < 3 ? recentShipped : []);
       const agentClaims = claimsForAgent(a.letter, a.name, claims);
       return {
@@ -2382,7 +2542,7 @@
         fill = "var(--err)";
         stroke = "var(--err)";
         glyph = "!";
-      } else if (meta.stage === "merged" || meta.stage === "released") {
+      } else if (meta.done || meta.stage === "merged" || meta.stage === "released") {
         fill = "var(--ok)";
         stroke = "var(--ok)";
         glyph = "✓";
@@ -2447,7 +2607,7 @@
     if (!matEl) return;
 
     const allItems = Array.isArray(snap && snap.workItems) ? snap.workItems : [];
-    const activeItems = (Array.isArray(matched) ? matched : allItems).filter((w) => w && w.stage !== "released" && w.released !== "verified");
+    const activeItems = (Array.isArray(matched) ? matched : allItems).filter((w) => w && w.stage !== "released" && w.released !== "verified" && !(isWorkItemDone(w) && w.stage !== "merged"));
     const activeWorkIds = new Set(activeItems.map((w) => w.id));
     const agents = (Array.isArray(snap && snap.agents) ? snap.agents : []).filter((a) => a && AGENT_LETTERS.includes(a.letter));
     const claims = Array.isArray(snap && snap.claims) ? snap.claims : [];
@@ -2800,8 +2960,9 @@
     }
 
     if (metaEl) {
-      const activeTotal = ribbonItems.length - totals.released;
-      metaEl.textContent = `${activeTotal} in pipeline · ${totals.released} shipped`;
+      const doneTotal = ribbonItems.filter((w) => isWorkItemDone(w) && w.stage !== "released" && w.released !== "verified").length;
+      const activeTotal = Math.max(0, ribbonItems.length - totals.released - doneTotal);
+      metaEl.textContent = `${activeTotal} in pipeline${doneTotal ? ` · ${doneTotal} done` : ""} · ${totals.released} shipped`;
     }
 
     if (ribbonEl) {
@@ -2852,7 +3013,7 @@
         else if (cellItems.some((w) => w.state === "waiting_on_you")) cellCls = "is-acc";
         else if (metas.some((m) => m.running)) cellCls = "is-info";
         else if (st === "merged" || row.key === "UNASSIGNED") cellCls = "is-warn";
-        else if (st === "released") cellCls = "is-ok";
+        else if (st === "released" || metas.every((m) => m.done)) cellCls = "is-ok";
         const tip = cellItems.map((w) => `${w.id}${w.pr ? ` (#${w.pr})` : ""}: ${w.title}`).join("\n");
         const singleId = cellItems.length === 1 ? cellItems[0].id : "";
         return `
@@ -3009,11 +3170,12 @@
       state.workSearch,
       state.workStageFilter,
       projData.active,
+      snapshotMessageFingerprint(snap),
       (snap.claims || []).map((c) => `${c.owner}:${c.slug}:${c.repo || ""}:${(c.paths || []).join(",")}:${c.since || ""}`),
       (snap.needs || []).map((n) => `${n.key}:${n.badge}:${n.severity}`),
       (snap.openAsks || []).map((o) => `${o.id}:${(o.waiting || []).join(",")}`),
       (snap.agents || []).map((a) => `${a.letter}:${a.running}:${a.state}:${a.status}:${a.branchStatus ? `${a.branchStatus.branch}:${a.branchStatus.ahead}:${a.branchStatus.behind}:${a.branchStatus.result}` : ""}`),
-      matched.map((it) => `${it.id}:${it.stage}:${it.state}:${it.owner}:${it.pr}:${it.merged}:${it.released}:${(it.openAsks || []).join(",")}:${(it.waitingOn || []).join(",")}:${(it.reviewPending || []).join(",")}:${(it.reviewedBy || []).join(",")}`),
+      matched.map((it) => `${it.id}:${it.title || ""}:${it.stage}:${it.state}:${it.owner}:${it.pr}:${it.prReported || ""}:${it.updatedAt || ""}:${it.merged}:${it.released}:${(it.messageIds || []).join(",")}:${(it.openAsks || []).join(",")}:${(it.waitingOn || []).join(",")}:${(it.reviewPending || []).join(",")}:${(it.reviewedBy || []).join(",")}:${(it.handoffs || []).map((h) => h && h.id).join(",")}:${(it.resolution && it.resolution.outcome) || ""}`),
     ]);
     if (!force && sig === state.lastWorkOverviewSig) return;
     state.lastWorkOverviewSig = sig;
@@ -3046,7 +3208,7 @@
     syncWorkStageFilterUi();
     const nowMs = Date.now();
     const matched = filteredWorkItems(snap);
-    const showFoldedInline = state.workStageFilter === "shipped";
+    const showFoldedInline = state.workStageFilter === "shipped" || state.workStageFilter === "done";
     const primary = [];
     const olderShipped = [];
     for (const item of matched) {
@@ -3076,9 +3238,10 @@
       state.workSearch,
       state.workStageFilter,
       state.showOlderShipped,
+      snapshotMessageFingerprint(snap),
       (snap.claims || []).map((c) => `${c.owner}:${c.slug}:${(c.paths || []).length}`),
       (snap.agents || []).map((a) => `${a.letter}:${a.running}:${a.state}:${a.status}`),
-      matched.map((it) => `${it.id}:${it.stage}:${it.state}:${it.owner}:${it.pr}:${it.updatedAt}:${it.merged}:${it.released}`),
+      matched.map((it) => `${it.id}:${it.title || ""}:${it.stage}:${it.state}:${it.owner}:${it.pr}:${it.prReported || ""}:${it.updatedAt || ""}:${it.merged}:${it.released}:${(it.openAsks || []).join(",")}:${(it.messageIds || []).join(",")}:${(it.resolution && it.resolution.outcome) || ""}`),
     ]);
     if (!force && sig === state.lastWorkSig) return;
     state.lastWorkSig = sig;
@@ -3197,22 +3360,34 @@
   function ensureWorkDetailLoaded(item) {
     if (!item || !item.id || window.__STATIC_SNAPSHOT__) return;
     if (!api() || typeof api().get_detail !== "function") return;
-    if (state.workDetailPending.has(item.id) || state.workDetailCache.has(item.id)) return;
-    const expectedIds = Array.isArray(item.messageIds) ? item.messageIds : [];
+    const expectedIds = Array.isArray(item.messageIds) && item.messageIds.length ? item.messageIds : [item.id];
     const haveIds = new Set(collectWorkItemMessages(item, state.snap).map((m) => m.id));
-    const missing = expectedIds.some((id) => !haveIds.has(id));
-    if (!missing) return;
-    state.workDetailPending.add(item.id);
-    api().get_detail(`msg:${item.id}`).then((detail) => {
-      state.workDetailPending.delete(item.id);
-      if (detail && Array.isArray(detail.history)) {
-        state.workDetailCache.set(item.id, detail.history);
-        if (state.snap && state.selectedWorkId === item.id) {
-          renderWorkInspector(state.snap, true);
-        }
+    const missingIds = expectedIds.filter((id) =>
+      id && !haveIds.has(id) && !state.workDetailPending.has(id) && !state.workDetailAttempted.has(id)
+    );
+    if (!missingIds.length) return;
+    const toFetch = missingIds.slice(0, 8);
+    toFetch.forEach((id) => state.workDetailPending.add(id));
+    Promise.all(toFetch.map((id) =>
+      Promise.resolve(api().get_detail(`msg:${id}`))
+        .then((detail) => {
+          state.workDetailPending.delete(id);
+          state.workDetailAttempted.add(id);
+          if (detail && Array.isArray(detail.history)) {
+            for (const m of detail.history) {
+              if (m && m.id) state.workMessageCache.set(m.id, m);
+            }
+            if (id === item.id) state.workDetailCache.set(item.id, detail.history);
+          }
+        })
+        .catch(() => {
+          state.workDetailPending.delete(id);
+          state.workDetailAttempted.add(id);
+        })
+    )).then(() => {
+      if (state.snap && state.selectedWorkId === item.id) {
+        renderWorkInspector(state.snap, true);
       }
-    }).catch(() => {
-      state.workDetailPending.delete(item.id);
     });
   }
 
@@ -3414,9 +3589,11 @@
     ensureWorkDetailLoaded(item);
 
     const sig = JSON.stringify([
-      item.id, item.title, item.stage, item.state, item.owner, item.pr, item.commit, item.branch, item.resolution,
+      item.id, item.title, item.stage, item.state, item.owner, item.pr, item.prReported, item.commit, item.branch,
       item.merged, item.released, item.stageVerification, item.evidence, item.resolution,
-      branches, overlap, msgs.map((m) => m.id),
+      item.openAsks, item.waitingOn, item.updatedAt, item.messageIds,
+      snapshotMessageFingerprint(snap),
+      branches, overlap, msgs.map((m) => `${m.id}:${m.when || ""}:${m.kind || ""}:${m.subject || ""}`),
       state.inspComposerKind, state.inspComposerTo, state.inspComposerItemId, state.inspComposerPurpose,
     ]);
     if (!force && sig === state.lastInspectorSig) return;
@@ -3443,8 +3620,11 @@
     const chipsEl = $("insp-chips");
     if (chipsEl) {
       const stageChipLbl = meta.blocked ? "Blocked" : WORK_STAGE_LABELS[meta.stage];
-      const stageChipCls = meta.blocked ? "is-err" : ((meta.stage === "merged" || meta.stage === "released") ? "is-ok" : "is-acc");
+      const stageChipCls = meta.blocked ? "is-err" : ((meta.done || meta.stage === "merged" || meta.stage === "released") ? "is-ok" : "is-acc");
       const chips = [`<span class="work-chip ${stageChipCls}">${esc(stageChipLbl)}</span>`];
+      if (meta.done && meta.stage !== "released") {
+        chips.push(`<span class="work-chip is-done">Done</span>`);
+      }
       if (meta.stage === "merged") {
         chips.push(`<span class="work-chip is-warn">Not released</span>`);
       } else if (meta.stage === "released" && item.stageVerification && item.stageVerification.release && item.stageVerification.release.version) {
@@ -3534,7 +3714,7 @@
       }
 
       if (!blocks.length) {
-        blocks.push(`<div class="insp-overlap-quiet">${meta.stage === "merged" || meta.stage === "released" ? "No active claims or runs (item complete)." : "No active file claims or concurrent runs recorded."}</div>`);
+        blocks.push(`<div class="insp-overlap-quiet">${meta.done || meta.stage === "merged" || meta.stage === "released" ? "No active claims or runs (item complete)." : "No active file claims or concurrent runs recorded."}</div>`);
       }
       overlapBox.innerHTML = blocks.join("");
 
@@ -3591,19 +3771,21 @@
       if (!msgs.length) {
         tlEl.innerHTML = `<div class="insp-overlap-quiet">Loading thread events…</div>`;
       } else {
+        const softIds = softLinkedMessageIds(item, msgs);
         tlEl.innerHTML = msgs.map((m) => {
           const quiet = isSystemMessage(m);
+          const soft = softIds.has(m.id);
           const mColor = quiet ? "var(--surface-3)" : identityColor(m.letter || m.frm, m.color);
           const initial = quiet ? "⟲" : (m.frm ? m.frm.charAt(0).toUpperCase() : "?");
           const kindTag = m.kind === "mini" ? `mini ${m.id}` : m.id;
           const timeTxt = formatEastern(m.when || m.timeShort);
           const subj = String(m.subject || "").slice(0, 140);
           return `
-            <div class="insp-tl-row${quiet ? " is-quiet" : ""}" data-tl-msg="${esc(m.id)}">
+            <div class="insp-tl-row${quiet ? " is-quiet" : ""}${soft ? " is-soft-linked" : ""}" data-tl-msg="${esc(m.id)}"${soft ? ' data-soft-linked="1"' : ""}>
               <span class="insp-tl-ava" style="${quiet ? "" : `background:${mColor}`}">${esc(initial)}</span>
               <div class="insp-tl-text">
                 ${quiet ? "" : `<strong>${esc(m.frm)}</strong> `}${esc(subj)}
-                <button type="button" class="insp-tl-id" data-copy-raw="${esc(m.id)}" data-copy-label="Copied ${esc(m.id)}" title="Click to copy ${esc(m.id)}">${esc(kindTag)}</button>
+                <button type="button" class="insp-tl-id" data-copy-raw="${esc(m.id)}" data-copy-label="Copied ${esc(m.id)}" title="Click to copy ${esc(m.id)}">${esc(kindTag)}</button>${soft ? `<span class="insp-tl-soft" title="Soft-linked follow-up (cited message ID without --re)">follow-up</span>` : ""}
               </div>
               <time class="insp-tl-time">${esc(timeTxt)}</time>
             </div>
@@ -3678,8 +3860,9 @@
 
   function renderWorkTabChrome(snap) {
     const workItems = (Array.isArray(snap && snap.workItems) ? snap.workItems : []).filter((i) => !(i.resolution && i.resolution.outcome));
-    const activeCount = workItems.filter((w) => w && w.stage !== "released" && w.released !== "verified").length;
-    const shippedCount = workItems.length - activeCount;
+    const shippedCount = workItems.filter((w) => w && (w.stage === "released" || w.released === "verified")).length;
+    const doneCount = workItems.filter((w) => isWorkItemDone(w) && w.stage !== "released" && w.released !== "verified").length;
+    const activeCount = Math.max(0, workItems.length - shippedCount - doneCount);
     const workCountEl = $("work-tab-count");
     if (workCountEl) {
       workCountEl.textContent = String(activeCount || workItems.length);
@@ -3697,9 +3880,10 @@
     if (titleEl) titleEl.textContent = tabTitles[state.activeWorkTab] || "Work";
     if (metaEl && snap) {
       if (state.activeWorkTab === "work") {
-        metaEl.textContent = shippedCount > 0
-          ? `${activeCount} active · ${shippedCount} shipped`
-          : `${activeCount} active`;
+        const parts = [`${activeCount} active`];
+        if (doneCount > 0) parts.push(`${doneCount} done`);
+        if (shippedCount > 0) parts.push(`${shippedCount} shipped`);
+        metaEl.textContent = parts.join(" · ");
       } else if (state.activeWorkTab === "runs") {
         const running = (snap.agents || []).filter((a) => a.running).length;
         metaEl.textContent = running ? `${running} active` : "idle";
@@ -5444,19 +5628,72 @@
     $("detail-title").textContent = d.title || key;
     $("detail-sub").textContent = d.subtitle || "";
 
+    let history = Array.isArray(d.history) ? d.history.slice() : [];
+    let softIds = new Set();
+    if (String(key || "").startsWith("msg:") && state.snap) {
+      const msgId = String(key).slice(4);
+      const workItem = (state.snap.workItems || []).find((w) =>
+        w && (w.id === msgId || (Array.isArray(w.messageIds) && w.messageIds.includes(msgId)))
+      );
+      if (workItem) {
+        const byId = new Map();
+        for (const m of history) {
+          if (m && m.id) {
+            byId.set(m.id, m);
+            state.workMessageCache.set(m.id, m);
+          }
+        }
+        for (const m of collectWorkItemMessages(workItem, state.snap)) {
+          if (m && m.id && !byId.has(m.id)) byId.set(m.id, m);
+        }
+        const expected = Array.isArray(workItem.messageIds) ? workItem.messageIds : [];
+        const missing = expected.filter((id) => id && !byId.has(id)).slice(0, 8);
+        if (missing.length && api() && typeof api().get_detail === "function") {
+          await Promise.all(missing.map((id) =>
+            Promise.resolve(api().get_detail(`msg:${id}`))
+              .then((extra) => {
+                if (extra && Array.isArray(extra.history)) {
+                  for (const m of extra.history) {
+                    if (m && m.id) {
+                      state.workMessageCache.set(m.id, m);
+                      if (!byId.has(m.id)) byId.set(m.id, m);
+                    }
+                  }
+                }
+              })
+              .catch(() => {})
+          ));
+        }
+        const merged = [];
+        const seen = new Set();
+        for (const id of expected) {
+          if (byId.has(id) && !seen.has(id)) {
+            merged.push(byId.get(id));
+            seen.add(id);
+          }
+        }
+        const rest = Array.from(byId.values())
+          .filter((m) => m && m.id && !seen.has(m.id))
+          .sort((a, b) => String(a.when || "").localeCompare(String(b.when || "")));
+        history = merged.concat(rest);
+        softIds = softLinkedMessageIds(workItem, history);
+      }
+    }
+
     const histEl = $("detail-history");
-    if (d.history && d.history.length) {
+    if (history.length) {
       const knownIds = knownMessageIdSet();
-      histEl.innerHTML = d.history.map((m) => {
+      histEl.innerHTML = history.map((m) => {
         const mColor = identityColor(m.letter || m.frm, m.color);
+        const soft = softIds.has(m.id);
         return `
-        <div class="msg-card" style="--card-accent:${mColor};cursor:default">
+        <div class="msg-card${soft ? " is-soft-linked" : ""}" style="--card-accent:${mColor};cursor:default"${soft ? ' data-soft-linked="1"' : ""}>
           <div class="msg-head">
             <button type="button" class="msg-id msg-id-btn" data-copy-raw="${esc(m.id)}" data-copy-label="Copied ${esc(m.id)}" title="Click to copy ID ${esc(m.id)}">${esc(m.id)}</button>
             <span class="msg-sender" style="color:${mColor}">${m.icon} ${esc(m.frm)}</span>
             <span class="msg-arrow">→</span>
             <span class="msg-to">${esc(m.to.join(", "))}</span>
-            <div class="msg-head-right">${kindPillHtml(m)}<span class="msg-time">${esc(formatEastern(m.when || m.dateShort, { date: true }))}</span></div>
+            <div class="msg-head-right">${soft ? `<span class="insp-tl-soft" title="Soft-linked follow-up (cited message ID without --re)">follow-up</span>` : ""}${kindPillHtml(m)}<span class="msg-time">${esc(formatEastern(m.when || m.dateShort, { date: true }))}</span></div>
           </div>
           <div class="msg-subject">${state.richFormat ? formatInlineDevText(m.subject, knownIds) : esc(m.subject)}</div>
           ${renderDevMetaBar(m)}
@@ -6309,10 +6546,20 @@
   // ---- Refresh Loop ----
   async function refresh(forceFeed = false) {
     if (!api()) return;
+    const seq = ++state.refreshSeq;
     try {
       const snap = await api().get_snapshot(100);
+      if (seq < state.appliedRefreshSeq || !snap) return;
+      state.appliedRefreshSeq = seq;
+      const msgFp = snapshotMessageFingerprint(snap);
+      const messageArrived = Boolean(state.lastMessageFp && msgFp !== state.lastMessageFp);
+      state.lastMessageFp = msgFp;
+      if (messageArrived || forceFeed) {
+        state.workDetailCache.clear();
+        state.workDetailAttempted.clear();
+      }
       // Keep track of newly running agents (select active run agent without hijacking Conversation)
-      for (const a of snap.agents) {
+      for (const a of (snap.agents || [])) {
         if (AGENT_LETTERS.includes(a.letter)) {
           if (a.running && !state.wasRunning[a.letter]) {
             state.activeRunAgent = a.letter;
@@ -6329,8 +6576,9 @@
       renderSettingsLive();
       renderAgents(snap);
       renderNeeds(snap);
-      renderWorkList(snap);
-      renderWorkInspector(snap);
+      const forceWork = Boolean(forceFeed || messageArrived);
+      renderWorkList(snap, forceWork);
+      renderWorkInspector(snap, forceWork);
       renderTopicSelect(snap);
       renderFeed(snap, forceFeed);
       renderRuns(snap);
@@ -7094,7 +7342,10 @@
       workSearchInp.addEventListener("input", (e) => {
         state.workSearch = e.target.value;
         if (workSearchClear) workSearchClear.hidden = !state.workSearch;
-        if (state.snap) renderWorkList(state.snap, true);
+        if (state.snap) {
+          renderWorkList(state.snap, true);
+          renderWorkInspector(state.snap, true);
+        }
       });
     }
     if (workSearchClear) {
@@ -7102,7 +7353,10 @@
         state.workSearch = "";
         if (workSearchInp) workSearchInp.value = "";
         workSearchClear.hidden = true;
-        if (state.snap) renderWorkList(state.snap, true);
+        if (state.snap) {
+          renderWorkList(state.snap, true);
+          renderWorkInspector(state.snap, true);
+        }
       });
     }
     const stageFilters = $("work-stage-filters");
@@ -7112,7 +7366,10 @@
         if (!btn) return;
         state.workStageFilter = btn.dataset.workStage || "";
         syncWorkStageFilterUi();
-        if (state.snap) renderWorkList(state.snap, true);
+        if (state.snap) {
+          renderWorkList(state.snap, true);
+          renderWorkInspector(state.snap, true);
+        }
       });
     }
     const workStagePill = $("work-stage-pill");
@@ -7130,6 +7387,7 @@
         if (state.snap) {
           renderAgents(state.snap);
           renderWorkList(state.snap, true);
+          renderWorkInspector(state.snap, true);
           renderFeed(state.snap, true);
         }
       });
@@ -7138,7 +7396,10 @@
     if (btnShowShipped) {
       btnShowShipped.addEventListener("click", () => {
         state.showOlderShipped = !state.showOlderShipped;
-        if (state.snap) renderWorkList(state.snap, true);
+        if (state.snap) {
+          renderWorkList(state.snap, true);
+          renderWorkInspector(state.snap, true);
+        }
       });
     }
     const inspModeTabs = $("inspector-mode-tabs");
@@ -7414,7 +7675,9 @@
         if (res.ok) {
           state.selectedWorkId = "";
           state.workStageFilter = reopen ? "" : state.workStageFilter;
-          state.workListSignature = "";
+          state.lastWorkSig = "";
+          state.lastWorkOverviewSig = "";
+          state.lastInspectorSig = "";
           await refresh(true);
         }
       } catch (error) { showToast(String(error), true); }
@@ -8048,6 +8311,7 @@
     syncInspectorMode();
     syncSideTabs();
     state.snap = window.__STATIC_SNAPSHOT__;
+    state.lastMessageFp = snapshotMessageFingerprint(state.snap);
     syncPartiesFromSnapshot(state.snap);
     renderTopbar(state.snap);
     renderUpdater(state.snap);
