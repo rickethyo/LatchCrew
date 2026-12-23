@@ -52,10 +52,10 @@ def branch_problem(cwd, want):
     return f"on {branch}, should be {want}" if want and branch != want else None
 
 def base_ref(cwd):
-    """The remote's default branch: whatever origin/HEAD names, else origin/main or the remote's default branch."""
+    """The remote's default branch: whatever origin/HEAD names, else origin/main or origin/master."""
     ok, head = git(cwd, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
     if ok and head: return head
-    for ref in ("origin/main", "the remote's default branch"):
+    for ref in ("origin/main", "origin/master"):
         if git(cwd, "rev-parse", "--verify", "-q", ref)[0]: return ref
     return "origin/main"
 

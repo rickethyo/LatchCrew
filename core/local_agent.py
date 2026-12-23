@@ -278,10 +278,10 @@ class Workspace:
             return f"Created {relative}."
         if action == "git_status":
             self.path(".")
-            ok, lines = align.git(str(self.root), "status", "--short", "--branch", "--untracked-files=normal")
+            ok, text = align.git(str(self.root), "status", "--short", "--branch", "--untracked-files=normal")
             if not ok:
                 raise ValueError("Git status failed.")
-            return "\n".join(lines)[:12_000] or "Clean checkout."
+            return text[:12_000] or "Clean checkout."
         if action == "replace":
             self.writable()
             path = self.path(args["path"])

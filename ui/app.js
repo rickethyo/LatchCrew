@@ -1480,8 +1480,6 @@
     { key: "shipped", label: "Shipped" },
     { key: "resolved", label: "Resolved" },
   ];
-  const CITED_MSG_ID_RE = /\b[A-Z][1-9]\d{0,5}\b/g;
-  const SOFT_LINK_KINDS = new Set(["ask", "fyi", "mini", "handoff"]);
 
   function isWorkItemDone(item) {
     return Boolean(item && item.state === "done");
@@ -1596,6 +1594,7 @@
     };
   }
 
+  // The bus decides which messages belong to an item (work_items.py): it sees every message, this window only some.
   function collectWorkItemMessages(item, snap) {
     if (!item || !snap) return [];
     const baseIds = Array.isArray(item.messageIds) && item.messageIds.length ? item.messageIds : [item.id];
@@ -1620,52 +1619,12 @@
       if (allKnown.has(id)) byId.set(id, allKnown.get(id));
     }
 
-    // Also include unlinked agent follow-ups in snap that cite exactly one message ID in this item.
-    const knownIds = new Set(allKnown.keys());
-    for (const id of wanted) knownIds.add(id);
-    for (const w of (snap.workItems || [])) {
-      if (!w) continue;
-      if (w.id) knownIds.add(w.id);
-      for (const mid of (Array.isArray(w.messageIds) ? w.messageIds : [])) {
-        if (mid) knownIds.add(mid);
-      }
-    }
-    const extraSoft = [];
-    for (const m of allKnown.values()) {
-      if (!m || !m.id || byId.has(m.id)) continue;
-      const hasHardLinks = (Array.isArray(m.re) && m.re.length > 0) || (Array.isArray(m.closes) && m.closes.length > 0);
-      if (hasHardLinks) continue;
-      if (!SOFT_LINK_KINDS.has(String(m.kind || "").toLowerCase())) continue;
-      if (!AGENT_LETTERS.includes(m.letter)) continue;
-      const cited = new Set();
-      const matches = String(m.subject || "").match(CITED_MSG_ID_RE) || [];
-      for (const cid of matches) {
-        if (cid !== m.id && knownIds.has(cid)) cited.add(cid);
-      }
-      if (cited.size === 1) {
-        const [only] = cited;
-        if (wanted.has(only)) {
-          byId.set(m.id, m);
-          extraSoft.push(m);
-        }
-      }
-    }
-
     const ordered = [];
     const seen = new Set();
     for (const id of baseIds) {
       if (byId.has(id) && !seen.has(id)) {
         ordered.push(byId.get(id));
         seen.add(id);
-      }
-    }
-    if (extraSoft.length) {
-      extraSoft.sort((a, b) => String(a.when || "").localeCompare(String(b.when || "")));
-      for (const m of extraSoft) {
-        if (!seen.has(m.id)) {
-          ordered.push(m);
-          seen.add(m.id);
-        }
       }
     }
     if (!ordered.length && byId.size) {
@@ -3865,8 +3824,8 @@
     const activeCount = Math.max(0, workItems.length - shippedCount - doneCount);
     const workCountEl = $("work-tab-count");
     if (workCountEl) {
-      workCountEl.textContent = String(activeCount || workItems.length);
-      workCountEl.hidden = workItems.length === 0;
+      workCountEl.textContent = String(activeCount);
+      workCountEl.hidden = activeCount === 0;
     }
 
     const titleEl = $("work-col-title");
