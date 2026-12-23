@@ -156,6 +156,14 @@ class ProjectScopingTests(unittest.TestCase):
         self.assertIn("Project: alpha", text)
         self.assertIn("main, codex/main", text)
 
+    def test_prompt_asks_for_frequent_checks_claims_and_project_awareness(self):
+        self.activate("alpha")
+        text = self.dispatch.prompt_for("S", ["S1"], self.cfg["agents"]["S"])
+        self.assertIn("after at most two tool calls", text)
+        self.assertIn("claim S <slug>", text)
+        self.assertIn("release S <slug>", text)
+        self.assertIn("Projects: work only in the project", text)
+
     def test_dispatched_signoff_leaves_other_work_and_can_read_the_bus(self):
         self.activate("alpha")
         assigned = self.post()
