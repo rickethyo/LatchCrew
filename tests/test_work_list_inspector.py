@@ -914,7 +914,9 @@ Promise.resolve().then(async () => {
     body: "", isOpenAsk: false, isRevoked: false, isChatApprove: false,
     branch: "", commit: "", tests: "", purpose: "", receipts: [], taken: [], needsTake: false,
   };
-  snap.messages.push(softFollowup, multiIdNote);
+  // Cites R1 and an older message this window hasn't loaded: the bus left it out of R1, so the window must too.
+  const unseenIdNote = { ...multiIdNote, id: "A5", subject: "Status note covering R1 and G77" };
+  snap.messages.push(softFollowup, multiIdNote, unseenIdNote);
   const r1ForSoft = snap.workItems.find((w) => w.id === "R1");
   r1ForSoft.messageIds = ["R1", "R2", "S1", "A4", "A2"];
   filterWork("");
@@ -923,6 +925,8 @@ Promise.resolve().then(async () => {
     "Inspector timeline must render soft-linked follow-up A2 with follow-up indicator");
   assert(!softTlHtml.includes('data-tl-msg="A3"'),
     "Multi-ID note A3 must not be pulled into R1 timeline");
+  assert(!softTlHtml.includes('data-tl-msg="A5"'),
+    "A note the bus did not link to R1 must not be pulled into its timeline");
   assert(!softTlHtml.includes('is-soft-linked" data-tl-msg="S1"'),
     "Hard-linked reply S1 must not be marked soft-linked");
 

@@ -95,7 +95,7 @@ headless runs) or from the current folder, matched against each agent's `cwd` in
 
 ### Folders and branches
 Any folder works. An agent with a `branch` in agents.json must be in a git checkout on that branch before the dispatcher
-starts it, and `bus.py align` keeps that checkout level with `origin/master`: clean folders that are only behind are
+starts it, and `bus.py align` keeps that checkout level with the remote's default branch: clean folders that are only behind are
 fast-forwarded, commits of their own get one ask, and it never resets, stashes, rebases, switches or deletes. Agents
 without a branch are left alone.
 

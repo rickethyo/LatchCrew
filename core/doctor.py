@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """LatchCrew health checks: `bus.py doctor`, /doctor, and dispatch.py before it starts an agent. Changes nothing."""
-import json, os, re, shutil, subprocess, sys
+import json, os, re, shutil, subprocess, sys, time
 from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bus, align
@@ -148,6 +148,7 @@ def run():
     if os.path.exists(os.path.join(bus.D["state"], "dispatch.paused")): add("warn", "dispatcher is paused (state/dispatch.paused)")
     warn = bus.rd(dispatch.WARN).strip()
     if warn and not err: add("FAIL", warn)
+    for line in lock_problems(): add("warn", line)
     now = datetime.now(timezone.utc)
     stale = [c for c in bus.claim_list() if now - c.since > bus.STALE]
     for c in stale: add("warn", f"stale claim {c.slug} ({c.owner}, {int((now - c.since).total_seconds() // 3600)} h old)")
@@ -209,6 +210,28 @@ def live_install_checks(agents):
         out.append(("warn", f"live install has {len(drifted)} local modification(s) ({shown}); edits stay local-only and updates may overwrite them (Settings > Local Mods)"))
     else:
         out.append(("ok", "live bus core files match the installed release manifest"))
+    return out
+
+
+def lock_problems(older=120):
+    """Lock files in state/ that are older than any normal use: left by a crash, or held by a stuck program."""
+    import dispatch
+    out = []
+    folder = bus.D["state"]
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+        if not name.endswith(".lock") or name == "dispatch.lock": continue   # the dispatcher holds its own while it runs
+        path = os.path.join(folder, name)
+        try: age = time.time() - os.path.getmtime(path)
+        except OSError: continue   # released just now
+        if age <= older: continue
+        old = f"{int(age // 60)} min old"
+        if name == "agent-setup.lock":
+            out.append(f"state/{name} is {old}: if no setup window is saving, delete it so agent settings can be saved")
+            continue
+        pid = bus.lock_owner(path)
+        if pid is not None and dispatch.alive(pid):
+            out.append(f"state/{name} has been held for {int(age // 60)} min by process {pid}; posting may wait for it")
+        else: out.append(f"state/{name} was left behind ({old}); LatchCrew clears it the next time it is needed")
     return out
 
 
