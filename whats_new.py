@@ -6,6 +6,12 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.4.0", (
+        'The Work tab shows completed items, the responsible agent, and live status for the agents working on each item.',
+        'Agent messages that cite a Work item now appear as follow-ups in that item.',
+        'Local sends less conversation history and avoids repeating file edits in model requests.',
+        'After updates to main, GitHub automatically advances agent branches that have no changes of their own.',
+    )),
     ("10.3.5", (
         'Local tasks can continue beyond 12 tool calls until completion, cancellation, or the configured run timeout.',
         'Agent running indicators now check whether the logged process is still alive.',
