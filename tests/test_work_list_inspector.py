@@ -441,6 +441,28 @@ const windowObj = {
   __STATIC_SNAPSHOT__: snap,
   pywebview: {
     api: {
+      async get_detail(key) {
+        if (key === "msg:R1") {
+          return {
+            key, title: "R1 · Owner → Ben", subtitle: "ASK",
+            history: [msgR1, msgS1], who: "Owner", why: "Review PR #14", buttons: [], dispatchLog: [],
+          };
+        }
+        if (key === "msg:A4") {
+          return {
+            key, title: "A4 · Ann → Ben", subtitle: "FYI",
+            history: [{
+              id: "A4", frm: "Ann", letter: "A", color: "#F59E0B", icon: "◆", session: "cli",
+              to: ["Ben"], topic: "", kind: "fyi", when: isoAgo(1000_000), timeShort: "14:32:00", dateShort: "12-18 14:32",
+              re: [], closes: [], waiting: [], subject: "R1 older soft-linked follow-up from history",
+              body: "", isOpenAsk: false, isRevoked: false, isChatApprove: false,
+              branch: "", commit: "", tests: "", purpose: "", receipts: [], taken: [], needsTake: false,
+            }],
+            who: "nobody", why: "", buttons: [], dispatchLog: [],
+          };
+        }
+        return { key, title: key, subtitle: "", history: [], who: "nobody", why: "", buttons: [], dispatchLog: [] };
+      },
       async reply_in_thread(rootId, letter, kind, text, closeIds, purpose) {
         replyCalls.push({ rootId, letter, kind, text, closeIds, purpose });
         return { ok: true, id: "R99", output: "Reply sent." };
@@ -846,6 +868,74 @@ Promise.resolve().then(async () => {
   assert(elements.get("work-list").innerHTML.includes(dispositionItem.title), "Reopened cards return to normal Work views");
   assert(elements.has("work-leader") && elements.has("btn-work-assign"), "Inspector needs team leader assignment controls");
 
+  // 12. 'done' state: filter chip, Done badge (even when owner is rate-limited), and sort below active
+  assert(elements.get("work-stage-filters").innerHTML.includes('data-work-stage="done"'), "Work stage filters must render Done chip");
+  const doneItem = {
+    id: "G8", title: "Finished CSS polish", owner: "G", originAsk: "G8",
+    stage: "working", state: "done", pr: null, prReported: "",
+    branch: "gemini/main", commit: fullSha, project: "proj-1",
+    merged: "unknown", released: "unknown",
+    stageVerification: { merged: "unknown", released: "unknown", checkedAt: "", source: "cache", release: null },
+    evidence: {},
+    messageIds: ["G8"], openAsks: [],
+    startedAt: isoAgo(300_000), updatedAt: isoAgo(10_000),
+  };
+  snap.workItems.unshift(doneItem);
+  filterWork("");
+  const allWithDoneHtml = elements.get("work-list").innerHTML;
+  assert(allWithDoneHtml.includes("work-row is-done") && allWithDoneHtml.includes("work-chip is-done") && allWithDoneHtml.includes("Done"),
+    "Done work item must render .is-done row and Done badge");
+  assert(allWithDoneHtml.indexOf("Add five-theme visual harness") < allWithDoneHtml.indexOf("Finished CSS polish")
+    && allWithDoneHtml.indexOf("Audit onboarding diagnostics") < allWithDoneHtml.indexOf("Finished CSS polish"),
+    "Done work item must sort below active items even with newer updatedAt");
+  filterWork("active");
+  assert(!elements.get("work-list").innerHTML.includes("Finished CSS polish"), "Active filter must exclude done work items");
+  filterWork("done");
+  const doneOnlyHtml = elements.get("work-list").innerHTML;
+  assert(doneOnlyHtml.includes("Finished CSS polish") && !doneOnlyHtml.includes("Add five-theme visual harness"),
+    "Done filter must show only done work items");
+  assert(elements.get("insp-chips").innerHTML.includes("work-chip is-done"),
+    "Inspector header must display Done badge for done work item");
+  snap.workItems.shift();
+  filterWork("");
+
+  // 13. Soft-linked follow-ups render in Inspector timeline and Full thread modal (without polluting multi-ID notes)
+  const softFollowup = {
+    id: "A2", frm: "Ann", letter: "A", color: "#F59E0B", icon: "◆", session: "cli",
+    to: ["Ben"], topic: "", kind: "fyi", when: isoAgo(950_000), timeShort: "14:33:00", dateShort: "12-18 14:33",
+    re: [], closes: [], waiting: [], subject: "R1 received, starting review",
+    body: "", isOpenAsk: false, isRevoked: false, isChatApprove: false,
+    branch: "", commit: "", tests: "", purpose: "", receipts: [], taken: [], needsTake: false,
+  };
+  const multiIdNote = {
+    id: "A3", frm: "Ann", letter: "A", color: "#F59E0B", icon: "◆", session: "cli",
+    to: ["Ben"], topic: "", kind: "fyi", when: isoAgo(940_000), timeShort: "14:34:00", dateShort: "12-18 14:34",
+    re: [], closes: [], waiting: [], subject: "Status note covering R1 and R6",
+    body: "", isOpenAsk: false, isRevoked: false, isChatApprove: false,
+    branch: "", commit: "", tests: "", purpose: "", receipts: [], taken: [], needsTake: false,
+  };
+  snap.messages.push(softFollowup, multiIdNote);
+  const r1ForSoft = snap.workItems.find((w) => w.id === "R1");
+  r1ForSoft.messageIds = ["R1", "R2", "S1", "A4", "A2"];
+  filterWork("");
+  const softTlHtml = elements.get("insp-timeline").innerHTML;
+  assert(softTlHtml.includes('data-tl-msg="A2"') && softTlHtml.includes('is-soft-linked') && softTlHtml.includes("insp-tl-soft"),
+    "Inspector timeline must render soft-linked follow-up A2 with follow-up indicator");
+  assert(!softTlHtml.includes('data-tl-msg="A3"'),
+    "Multi-ID note A3 must not be pulled into R1 timeline");
+  assert(!softTlHtml.includes('is-soft-linked" data-tl-msg="S1"'),
+    "Hard-linked reply S1 must not be marked soft-linked");
+
+  // Full thread modal merges soft-linked follow-ups (both in snapshot and older via get_detail)
+  elements.get("btn-insp-open-thread").click();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  const fullThreadHtml = elements.get("detail-history").innerHTML;
+  assert(fullThreadHtml.includes("received, starting review") && fullThreadHtml.includes("older soft-linked follow-up from history"),
+    "Full thread modal must include soft-linked follow-ups from snapshot and detail fetch");
+  assert(fullThreadHtml.includes("msg-card is-soft-linked") && fullThreadHtml.includes("insp-tl-soft"),
+    "Full thread modal must mark soft-linked follow-ups clearly");
+
   console.log("PHASE4_WORK_INSPECTOR_OK");
 }).catch((err) => {
   console.error(err);
@@ -895,9 +985,11 @@ class WorkListInspectorTests(unittest.TestCase):
 
         for rule in (
             ".work-row",
+            ".work-row.is-done",
             ".work-track",
             ".work-step.is-blk",
             ".work-chip.is-warn",
+            ".work-chip.is-done",
             ".work-claims-bar",
             ".work-branch-graph",
             ".work-matrix-table",
@@ -907,6 +999,9 @@ class WorkListInspectorTests(unittest.TestCase):
             ".insp-branches",
             ".insp-evidence-grid",
             ".insp-timeline",
+            ".insp-tl-row.is-soft-linked",
+            ".insp-tl-soft",
+            ".msg-card.is-soft-linked",
             ".insp-broadcast-warn",
             ".composer-broadcast-warn",
         ):
@@ -948,6 +1043,299 @@ class WorkListInspectorTests(unittest.TestCase):
             f"Phase 4 harness failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
         )
         self.assertIn("PHASE4_WORK_INSPECTOR_OK", proc.stdout)
+
+    def test_live_work_tab_refreshes_on_message_arrival_in_node(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+
+const [htmlPath, jsPath] = process.argv.slice(-2);
+const html = fs.readFileSync(htmlPath, "utf8");
+const appCode = fs.readFileSync(jsPath, "utf8");
+
+function makeClassList(initial = "") {
+  const set = new Set(String(initial).split(/\s+/).filter(Boolean));
+  return {
+    add(...cls) { cls.filter(Boolean).forEach((c) => set.add(c)); },
+    remove(...cls) { cls.filter(Boolean).forEach((c) => set.delete(c)); },
+    toggle(c, force) {
+      if (force === undefined) {
+        if (set.has(c)) { set.delete(c); return false; }
+        set.add(c); return true;
+      }
+      if (force) set.add(c); else set.delete(c);
+      return Boolean(force);
+    },
+    contains(c) { return set.has(c); },
+    toString() { return Array.from(set).join(" "); },
+  };
+}
+
+function makeEl(id, tag = "div", cls = "", hidden = false) {
+  const listeners = {};
+  const attrs = {};
+  const styleProps = {};
+  let classList = makeClassList(cls);
+  const el = {
+    id, tagName: tag.toUpperCase(), hidden, disabled: false, checked: false,
+    value: "", textContent: "", innerHTML: "", placeholder: "", title: "", dataset: {},
+    scrollTop: 0, scrollHeight: 0, clientHeight: 0,
+    style: {
+      setProperty(k, v) { styleProps[k] = String(v); },
+      removeProperty(k) { delete styleProps[k]; },
+      getPropertyValue(k) { return styleProps[k] || ""; },
+    },
+    get className() { return classList.toString(); },
+    set className(v) { classList = makeClassList(v); },
+    get classList() { return classList; },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    getAttribute(k) { return attrs[k]; },
+    addEventListener(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); },
+    dispatch(ev, extra = {}) {
+      const event = { target: el, preventDefault() {}, stopPropagation() {}, ...extra };
+      for (const fn of (listeners[ev] || [])) fn(event);
+    },
+    click() { if (!el.disabled) el.dispatch("click"); },
+    focus() {}, select() {}, scrollIntoView() {},
+    querySelectorAll() { return []; }, querySelector() { return null; }, closest() { return null; },
+  };
+  return el;
+}
+
+const elements = new Map();
+const idRe = /<([a-z0-9]+)([^>]*\bid="([^"]+)"[^>]*)>/gi;
+let m;
+while ((m = idRe.exec(html)) !== null) {
+  const [, tag, attrs, id] = m;
+  const clsMatch = /\bclass="([^"]*)"/i.exec(attrs);
+  const el = makeEl(id, tag, clsMatch ? clsMatch[1] : "", /\bhidden\b/i.test(attrs));
+  if (/\bchecked\b/i.test(attrs)) el.checked = true;
+  elements.set(id, el);
+}
+
+const document = {
+  hidden: false,
+  documentElement: { dataset: {}, classList: makeClassList("") },
+  getElementById(id) {
+    if (!elements.has(id)) elements.set(id, makeEl(id));
+    return elements.get(id);
+  },
+  querySelector(sel) { return sel === ".quick-bar" ? makeEl("quick-bar") : null; },
+  querySelectorAll() { return []; },
+  addEventListener() {},
+};
+const storage = new Map();
+const localStorage = {
+  getItem(k) { return storage.has(k) ? storage.get(k) : null; },
+  setItem(k, v) { storage.set(k, String(v)); },
+  removeItem(k) { storage.delete(k); },
+};
+
+const t0 = "2026-12-23T09:00:00Z";
+const t1 = "2026-12-23T09:01:00Z";
+const msgR1 = {
+  id: "R1", frm: "Owner", letter: "R", color: "#22C55E", icon: "★", session: "",
+  to: ["Ben"], topic: "work-ui", kind: "ask", when: t0, timeShort: "09:00:00", dateShort: "12-23 09:00",
+  re: [], closes: [], waiting: ["Ben"], waitingLetters: ["S"], subject: "Refresh Work tab on new messages",
+  body: "", isOpenAsk: true, isRevoked: false, isChatApprove: false,
+  branch: "", commit: "", tests: "", purpose: "", receipts: [], taken: [], needsTake: false,
+};
+const msgA2 = {
+  id: "A2", frm: "Ann", letter: "A", color: "#F59E0B", icon: "◆", session: "cli",
+  to: ["Ben"], topic: "", kind: "fyi", when: t0, timeShort: "09:00:00", dateShort: "12-23 09:00",
+  re: [], closes: [], waiting: [], subject: "R1 received, checking styles",
+  body: "", isOpenAsk: false, isRevoked: false, isChatApprove: false,
+  branch: "", commit: "", tests: "", purpose: "", receipts: [], taken: [], needsTake: false,
+};
+const msgR9 = {
+  id: "R9", frm: "Owner", letter: "R", color: "#22C55E", icon: "★", session: "",
+  to: ["Sam"], topic: "docs", kind: "ask", when: t1, timeShort: "09:01:00", dateShort: "12-23 09:01",
+  re: [], closes: [], waiting: ["Sam"], waitingLetters: ["G"], subject: "Update install notes",
+  body: "", isOpenAsk: true, isRevoked: false, isChatApprove: false,
+  branch: "", commit: "", tests: "", purpose: "", receipts: [], taken: [], needsTake: false,
+};
+const msgA4Older = {
+  id: "A4", frm: "Ann", letter: "A", color: "#F59E0B", icon: "◆", session: "cli",
+  to: ["Ben"], topic: "", kind: "fyi", when: t0, timeShort: "09:00:30", dateShort: "12-23 09:00",
+  re: [], closes: [], waiting: [], subject: "R1 archived follow-up loaded via detail",
+  body: "", isOpenAsk: false, isRevoked: false, isChatApprove: false,
+  branch: "", commit: "", tests: "", purpose: "", receipts: [], taken: [], needsTake: false,
+};
+
+function makeSnap(messages, workItems) {
+  return {
+    busDir: "/sample/latchcrew",
+    readonly: false,
+    version: "10.0.0",
+    updater: { phase: "current", configured: true, currentVersion: "10.0.0", latestVersion: "10.0.0", updateAvailable: false },
+    shownAgents: ["A", "S", "G"],
+    parties: {
+      A: { icon: "◆", color: "#F59E0B", name: "Ann" },
+      S: { icon: "▲", color: "#38BDF8", name: "Ben" },
+      G: { icon: "●", color: "#A78BFA", name: "Sam" },
+      R: { icon: "★", color: "#22C55E", name: "Owner" },
+    },
+    dispatcher: { running: true, paused: false, warn: "" },
+    agents: [
+      { letter: "A", name: "Ann", role: "Claude", icon: "◆", color: "#F59E0B", running: false, state: "idle", status: "Ready" },
+      { letter: "S", name: "Ben", role: "Codex", icon: "▲", color: "#38BDF8", running: false, state: "idle", status: "Ready" },
+      { letter: "G", name: "Sam", role: "Antigravity", icon: "●", color: "#A78BFA", running: false, state: "idle", status: "Ready" },
+    ],
+    needs: [], openAsks: [], checklists: [], claims: [], tasks: [], topics: ["work-ui"],
+    messages,
+    threads: [{ id: "R1", root: msgR1, messages: [msgR1], reply_count: 0, open_count: 1, unread_count: 0, latest_when: t0 }],
+    workItems,
+    totalMessages: messages.length,
+    runs: { A: [], S: [], G: [] },
+    doctor: { running: false, ran: false, lines: [] },
+  };
+}
+
+let currentSnap = makeSnap([msgR1], [
+  {
+    id: "R1", title: "Refresh Work tab on new messages", owner: "S", originAsk: "R1",
+    stage: "working", state: "waiting_on_you", pr: null, prReported: "",
+    branch: "codex/main", commit: "", project: "", merged: "unknown", released: "unknown",
+    stageVerification: { merged: "unknown", released: "unknown", checkedAt: "", source: "cache", release: null },
+    evidence: {}, messageIds: ["R1"], openAsks: ["R1"], startedAt: t0, updatedAt: t0,
+  },
+]);
+
+const detailCalls = [];
+let pollFn = null;
+const windowObj = {
+  pywebview: {
+    api: {
+      async get_snapshot() { return currentSnap; },
+      async get_detail(key) {
+        detailCalls.push(key);
+        if (key === "msg:A4") return { key, history: [msgA4Older] };
+        return { key, history: [msgR1] };
+      },
+      async get_whats_new() { return { show: false, items: [] }; },
+    },
+  },
+  addEventListener() {},
+  removeEventListener() {},
+  matchMedia() { return { matches: false }; },
+};
+
+const ctx = {
+  window: windowObj, document, console,
+  Intl, Date, Set, Map, Promise, Number, Math, JSON, String, Array, Object, Boolean,
+  localStorage,
+  setTimeout() { return 0; },
+  clearTimeout() {},
+  setInterval(fn) { pollFn = fn; return 1; },
+  clearInterval() {},
+};
+ctx.globalThis = ctx;
+
+vm.runInNewContext(appCode, ctx, { filename: "app.js" });
+
+function assert(cond, msg) {
+  if (!cond) throw new Error("ASSERTION FAILED: " + msg);
+}
+
+async function flush() {
+  for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
+}
+
+(async () => {
+  await flush();
+  assert(typeof pollFn === "function", "Live mode must schedule polling interval");
+  assert(elements.get("work-list").innerHTML.includes("Refresh Work tab on new messages"), "Initial Work list must render R1");
+  assert(!elements.get("insp-timeline").innerHTML.includes("A2"), "Initial timeline should not contain A2 yet");
+
+  // Message arrives: soft-linked follow-up A2 on R1 (with identical updatedAt!) + new item R9
+  currentSnap = makeSnap([msgR1, msgA2, msgR9], [
+    {
+      id: "R9", title: "Update install notes", owner: "G", originAsk: "R9",
+      stage: "asked", state: "waiting", pr: null, prReported: "",
+      branch: "gemini/main", commit: "", project: "", merged: "unknown", released: "unknown",
+      stageVerification: { merged: "unknown", released: "unknown", checkedAt: "", source: "cache", release: null },
+      evidence: {}, messageIds: ["R9"], openAsks: ["R9"], startedAt: t1, updatedAt: t1,
+    },
+    {
+      id: "R1", title: "Refresh Work tab on new messages", owner: "S", originAsk: "R1",
+      stage: "working", state: "waiting_on_you", pr: null, prReported: "",
+      branch: "codex/main", commit: "", project: "", merged: "unknown", released: "unknown",
+      stageVerification: { merged: "unknown", released: "unknown", checkedAt: "", source: "cache", release: null },
+      evidence: {}, messageIds: ["R1", "A2"], openAsks: ["R1"], startedAt: t0, updatedAt: t0,
+    },
+  ]);
+  pollFn();
+  await flush();
+
+  assert(elements.get("work-list").innerHTML.includes("Update install notes"),
+    "Work list must refresh when new item R9 arrives");
+  assert(elements.get("insp-timeline").innerHTML.includes('data-tl-msg="A2"') && elements.get("insp-timeline").innerHTML.includes("is-soft-linked"),
+    "Inspector timeline must refresh immediately when soft-linked follow-up A2 arrives");
+  assert(elements.get("work-col-meta").textContent === "2 active",
+    "Work tab meta should reflect 2 active items, got: " + elements.get("work-col-meta").textContent);
+
+  // Another message arrives: R1 becomes 'done' (newest updatedAt) + references older soft-linked A4 outside snap.messages
+  currentSnap = makeSnap([msgR1, msgA2, msgR9], [
+    {
+      id: "R1", title: "Refresh Work tab on new messages", owner: "S", originAsk: "R1",
+      stage: "working", state: "done", pr: null, prReported: "",
+      branch: "codex/main", commit: "", project: "", merged: "unknown", released: "unknown",
+      stageVerification: { merged: "unknown", released: "unknown", checkedAt: "", source: "cache", release: null },
+      evidence: {}, messageIds: ["R1", "A4", "A2"], openAsks: [], startedAt: t0, updatedAt: "2026-12-23T09:05:00Z",
+    },
+    {
+      id: "R9", title: "Update install notes", owner: "G", originAsk: "R9",
+      stage: "asked", state: "waiting", pr: null, prReported: "",
+      branch: "gemini/main", commit: "", project: "", merged: "unknown", released: "unknown",
+      stageVerification: { merged: "unknown", released: "unknown", checkedAt: "", source: "cache", release: null },
+      evidence: {}, messageIds: ["R9"], openAsks: ["R9"], startedAt: t1, updatedAt: t1,
+    },
+  ]);
+  // Ensure totalMessages increments to simulate newly arrived closing message
+  currentSnap.totalMessages = 4;
+  pollFn();
+  await flush();
+
+  const updatedListHtml = elements.get("work-list").innerHTML;
+  assert(updatedListHtml.includes("work-chip is-done") && updatedListHtml.includes("Done"),
+    "Work list must update R1 to Done badge when closing message arrives");
+  assert(updatedListHtml.indexOf("Update install notes") < updatedListHtml.indexOf("Refresh Work tab on new messages"),
+    "Newly-done R1 must sort below active R9");
+  assert(elements.get("work-col-meta").textContent === "1 active · 1 done",
+    "Work meta should update to 1 active · 1 done, got: " + elements.get("work-col-meta").textContent);
+  assert(detailCalls.includes("msg:A4"),
+    "Inspector must fetch missing soft-linked follow-up A4 via get_detail: " + JSON.stringify(detailCalls));
+  assert(elements.get("insp-timeline").innerHTML.includes("R1 archived follow-up loaded via detail"),
+    "Inspector timeline must render fetched older soft-linked follow-up A4");
+
+  console.log("LIVE_WORK_REFRESH_OK");
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+        with tempfile.TemporaryDirectory(prefix="lc-work-refresh-test-") as tmp:
+            script = os.path.join(tmp, "live_refresh_harness.js")
+            with open(script, "w", encoding="utf-8") as fh:
+                fh.write(textwrap.dedent(harness))
+            proc = subprocess.run(
+                [node, script, str(INDEX_HTML), str(APP_JS)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                stdin=subprocess.DEVNULL,
+                timeout=60,
+            )
+        self.assertEqual(
+            proc.returncode,
+            0,
+            f"Live work refresh harness failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+        )
+        self.assertIn("LIVE_WORK_REFRESH_OK", proc.stdout)
 
 
 if __name__ == "__main__":
