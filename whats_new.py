@@ -6,6 +6,10 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.3.4", (
+        "Switching projects now creates branches and worktrees for agents the project doesn't have one for yet.",
+        "Tests no longer depend on the caller's agent and git environment.",
+    )),
     ("10.3.3", (
         'Local requests use the model generation budget and configured run timeout; incomplete server-stopped replies stay open.',
         'Agent sign-off requires pushing completed changes and verifying the remote commit, with explicit handoff when blocked.',
