@@ -65,6 +65,22 @@ class BridgeTests(unittest.TestCase):
             with patch.object(self.bridge, "_dispatcher_on", return_value=True), patch.object(self.bridge._dispatch, "alive", return_value=alive):
                 self.assertEqual(self.bridge._running_map()["G"], alive)
 
+    def test_work_running_state_follows_live_dispatch_ids(self):
+        from unittest.mock import patch
+        bus = self.bridge._bus
+        first = bus.post("R", "Gemini", "handoff", "Work on the first report")
+        second = bus.post("R", "Gemini", "handoff", "Work on the second report")
+        third = bus.post("R", "Ann", "handoff", "Work on the third report")
+        log = self.tmp / "logs" / "dispatch.log"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text(f"2026-01-01 00:00:00Z started Gemini (pid 1234) for {second} [reactive]\n"
+                       f"2026-01-01 00:00:01Z started Ann (pid 2345) for {third}\n", encoding="utf-8")
+
+        with patch.object(self.bridge, "_dispatcher_on", return_value=True), \
+                patch.object(self.bridge._dispatch, "alive", side_effect=lambda pid: pid == 1234):
+            states = {i["id"]: i["state"] for i in self.bridge.get_snapshot()["workItems"]}
+        self.assertEqual((states[first], states[second], states[third]), ("active", "running", "active"))
+
     def test_hidden_work_preserves_open_questions_and_history(self):
         bus = self.bridge._bus
         bus.post("R", "all", "fyi", "Closing request", re_=self.s1, closes=self.s1)

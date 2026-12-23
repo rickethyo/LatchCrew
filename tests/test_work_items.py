@@ -62,6 +62,45 @@ class WorkItemTests(unittest.TestCase):
         self.post("A", "Ben", "fyi", "PR #9 failed: CI", re_=h, force=True)
         self.assertEqual(self.items()[h]["state"], "blocked")
 
+    def test_mini_finishes_work_and_open_asks_keep_it_waiting(self):
+        h = self.post("R", "Ann", "handoff", "Prepare the report")
+        q = self.post("A", "Ben", "ask", "Can you check the wording?", re_=h)
+        self.post("A", "Sam", "mini", "Report prepared", re_=h)
+        self.assertEqual(self.items()[h]["state"], "waiting")
+        self.post("S", "Ann", "fyi", "Wording checked", closes=q)
+        self.post("R", "Ann", "fyi", "Thanks for the report", re_=h, force=True)
+        item = self.items()[h]
+        self.assertEqual((item["state"], item["owner"], item["stage"]), ("done", "A", "working"))
+        self.post("R", "Ann", "ask", "Include the dates too", re_=h)
+        self.assertEqual(self.items()[h]["state"], "waiting")
+
+    def test_late_mini_does_not_complete_new_handoff(self):
+        h = self.post("R", "Ann", "handoff", "Prepare the first draft")
+        newer = self.post("R", "Ben", "handoff", "Take over the draft", re_=h)
+        self.post("A", "Sam", "mini", "First draft finished", re_=h)
+        item = self.items()[h]
+        self.assertEqual((item["state"], item["owner"]), ("active", "S"))
+        self.post("S", "Sam", "done", "Finished the draft", re_=newer)
+        item = self.items()[h]
+        self.assertEqual((item["state"], item["owner"]), ("done", "S"))
+
+    def test_completion_credits_the_actual_author_of_legacy_group_work(self):
+        with patch.object(self.bus, "assignment_problem", return_value=None):
+            h = self.post("R", "Ann,Ben", "handoff", "Prepare a report")
+        self.assertEqual(self.items()[h]["owner"], "")
+        self.post("S", "Sam", "mini", "Report finished", re_=h)
+        item = self.items()[h]
+        self.assertEqual((item["state"], item["owner"]), ("done", "S"))
+
+    def test_review_mini_leaves_the_implementation_owner_in_place(self):
+        h = self.post("R", "Ann", "handoff", "Build the report")
+        r = self.post("A", "Ben", "handoff", "Review the report", re_=h, extra={"purpose": "review"})
+        self.post("A", "Sam", "mini", "Report built", re_=h)
+        self.assertEqual(self.items()[h]["state"], "active")
+        self.post("S", "Ann", "mini", "Report reviewed", re_=r)
+        item = self.items()[h]
+        self.assertEqual((item["state"], item["owner"]), ("done", "A"))
+
     def handoff_cli(self, *args):
         with patch.object(sys, "argv", ["bus.py", *args]), redirect_stdout(io.StringIO()), \
                 patch.object(self.bus, "identify", side_effect=lambda letter, _: letter), \
