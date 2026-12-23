@@ -208,6 +208,41 @@ class LocalAgentTests(unittest.TestCase):
             workspace = adapter.Workspace({"cwd": str(checkout), "branch": "local/main"}, "R1")
             yield workspace, git, checkout
 
+    def test_guidance_reuses_reads_and_checks_but_refreshes_after_changes(self):
+        with self.publishing_workspace() as (workspace, git, checkout):
+            workspace.assignment = "Edit note then run docs"
+            original = workspace.tool
+            calls = []
+            def tool(action, args):
+                calls.append(action)
+                if action == "check":
+                    workspace.check_results["docs"] = {"revision": workspace.revision,
+                        "status": "passed", "exit_code": 0}
+                    return "Exit code: 0"
+                return original(action, args)
+            with patch.object(workspace, "tool", side_effect=tool):
+                workspace.guided_tool("read", {"path": "note.txt"})
+                repeated = workspace.guided_tool("read", {"path": "note.txt"})
+                self.assertIn("Cached unchanged read", repeated)
+                self.assertIn("Repeated identical action", repeated)
+                self.assertEqual(calls.count("read"), 1)
+                workspace.guided_tool("check", {"name": "docs"})
+                self.assertIn("Reused actual passing", workspace.guided_tool("check", {"name": "docs"}))
+                self.assertEqual(calls.count("check"), 1)
+                workspace.guided_tool("replace", {"path": "note.txt", "old": "before", "new": "after"})
+                workspace.guided_tool("read", {"path": "note.txt"})
+                workspace.guided_tool("check", {"name": "docs"})
+                self.assertEqual(calls.count("read"), 2)
+                self.assertEqual(calls.count("check"), 2)
+                self.assertIn("Publish checked edits", workspace.next_step())
+                (checkout / "note.txt").write_text("external change")
+                workspace.guided_tool("read", {"path": "note.txt"})
+                workspace.guided_tool("check", {"name": "docs"})
+                self.assertEqual(calls.count("read"), 3)
+                self.assertEqual(calls.count("check"), 3)
+                workspace.guided_tool("check", {"name": "docs", "fresh": True})
+                self.assertEqual(calls.count("check"), 4)
+
     def test_git_publish_checks_commits_and_verifies_remote(self):
         with self.publishing_workspace() as (workspace, git, checkout):
             workspace.tool("replace", {"path": "note.txt", "old": "before", "new": "after"})

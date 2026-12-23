@@ -195,6 +195,9 @@ class Workspace:
         self.published_revision = None
         self.published_commit = None
         self.assignment = ""
+        self.read_cache = {}
+        self.action_counts = {}
+        self.check_fingerprints = {}
         self.edit_hashes = {}
         self.pending_commit = None
         self.pending_revision = None
@@ -399,6 +402,56 @@ class Workspace:
               "branch": self.branch, "commit": self.publish_head, "verified": True}), flush=True)
         return f"Committed and pushed {self.publish_head} on {self.branch}; remote reachability verified."
 
+    def next_step(self):
+        if self.pending_commit:
+            return "Retry git_publish for the pending commit; do not create another edit or commit."
+        if self.revision:
+            requested, required = self.check_policy(self.assignment)
+            passed = {name for name, record in self.check_results.items()
+                      if record["revision"] == self.revision and record["status"] == "passed"}
+            if requested - passed or (required and not passed):
+                return "Run the required check after the latest edit."
+            if self.published_revision != self.revision:
+                return "Publish checked edits with git_publish, or report the exact blocker."
+            return "Finish with the verified commit and check results."
+        if self.read_cache:
+            return "Use the file contents already read to make the assigned edit, or finish if no edit is needed."
+        return "Read the relevant file once, then make the assigned edit."
+
+    def guided_tool(self, action, args):
+        signature = json.dumps([action, args], sort_keys=True)
+        key = (self.revision, signature)
+        self.action_counts[key] = self.action_counts.get(key, 0) + 1
+        repeated = self.action_counts[key] > 1
+        if action == "read":
+            path = self.path(args["path"])
+            fingerprint = hashlib.sha256(path.read_bytes()).hexdigest()
+            cached = self.read_cache.get(signature)
+            if cached and cached[0] == fingerprint:
+                result = "Cached unchanged read (not read again):\n" + cached[1]
+            else:
+                result = self.tool(action, args)
+                self.read_cache[signature] = (fingerprint, result)
+        elif action == "check":
+            tracked = set(self.edit_hashes)
+            for read_signature in self.read_cache:
+                tracked.add(json.loads(read_signature)[1]["path"])
+            fingerprint = {path: hashlib.sha256(self.path(path).read_bytes()).hexdigest()
+                           for path in tracked if self.path(path).is_file()}
+            record = self.check_results.get(args.get("name"))
+            if (record and record["revision"] == self.revision and record["status"] == "passed"
+                    and self.check_fingerprints.get(args.get("name")) == fingerprint
+                    and not args.get("fresh", False)):
+                result = f"Reused actual passing check {args['name']}: exit {record['exit_code']}, revision {self.revision}; not rerun."
+            else:
+                result = self.tool(action, args)
+                self.check_fingerprints[args.get("name")] = fingerprint
+        else:
+            result = self.tool(action, args)
+        if repeated:
+            print(f"Local repeated action: {action if action in {'read', 'check', 'list', 'git_status', 'replace', 'create', 'git_publish'} else 'unknown'}; next step guidance returned", flush=True)
+        return result + ("\nRepeated identical action. " if repeated else "\n") + "Next step: " + self.next_step()
+
     def tool(self, action, args):
         if action == "git_publish":
             return self.publish(args.get("message"))
@@ -554,7 +607,11 @@ def work_on(args, key, message, thread, workspace):
               'When done use {"action":"finish","summary":"result and checks","complete":true}. '
               "Use complete:false if blocked or work remains. Describe only actions confirmed by tool results. "
               "For edits or requested verification, run the named checks after the last edit before finishing. "
-              "Use read line ranges for large files. Older tool history may be dropped; re-read files when needed. "
+              "Follow read → edit → check → publish → finish. Reuse unchanged reads and passing current-revision checks. "
+              "Do not reread or recheck merely for reassurance. Reread after failed replacement or external change; "
+              "rerun checks only after edits, failure, or explicit fresh-verification requests. "
+              "Tool results include next-step guidance. Never repeat an identical failed action without changing its inputs. "
+              "Use read line ranges for large files. Older history may be dropped; request missing context only when needed. "
               "Coding rules: (1) Output exactly one JSON object per turn and nothing else; one tool call per turn. "
               "(2) Read a file before you change it; list first if you do not know the path. "
               "(3) For replace, copy old verbatim from the latest read, with enough surrounding lines to match exactly once; "
@@ -615,11 +672,14 @@ def work_on(args, key, message, thread, workspace):
         print(f"Local tool started: {label}", flush=True)
         tool_started = time.monotonic()
         try:
-            result_text = workspace.tool(action, step.get("args", {}))
+            executor = workspace.guided_tool if isinstance(workspace, Workspace) else workspace.tool
+            result_text = executor(action, step.get("args", {}))
             tool_status = "completed"
         except (Exception, SystemExit) as error:
             result_text = f"Tool failed: {error}"
             tool_status = "failed"
+            if isinstance(workspace, Workspace) and action == "replace":
+                workspace.read_cache.clear()
             diagnostic = str(error) if isinstance(error, ValueError) else type(error).__name__
         print(f"Local tool {tool_status}: {label} ({round(time.monotonic() - tool_started, 2)}s)", flush=True)
         if tool_status == "failed":
