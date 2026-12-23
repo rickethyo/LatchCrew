@@ -46,6 +46,14 @@ class WorkItemTests(unittest.TestCase):
         self.assertEqual(item["stage"], "review")
         self.assertEqual(item["messageIds"][-1], r)
 
+    def test_unlinked_followup_naming_one_message_joins_its_thread(self):
+        h = self.post("S", "Ann", "handoff", "Work", extra={"purpose": "work"})
+        f = self.post("A", "Ben", "fyi", f"{h} received, starting", force=True)
+        other = self.post("A", "Ben", "fyi", f"Unrelated {h} and {self.fixture.s1} both", force=True)
+        items = self.items()
+        self.assertIn(f, items[h]["messageIds"])
+        self.assertNotIn(other, items[h]["messageIds"])
+
     def test_merged_note_does_not_mark_merged_and_failed_note_blocks(self):
         h = self.post("S", "Ann", "handoff", "Work", extra={"purpose": "work"})
         self.post("A", "Ben", "fyi", "PR #9 merged", re_=h, force=True)
