@@ -56,6 +56,15 @@ class BridgeTests(unittest.TestCase):
                 with patch.object(self.bridge._dispatch, "alive", return_value=alive):
                     self.assertEqual(self.bridge._running_map()["G"], expected)
 
+    def test_logged_run_checks_process_liveness(self):
+        from unittest.mock import patch
+        log = self.tmp / "logs" / "dispatch.log"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text("2026-01-01 00:00:00Z started Gemini (pid 1234) for R1\n")
+        for alive in (False, True):
+            with patch.object(self.bridge, "_dispatcher_on", return_value=True), patch.object(self.bridge._dispatch, "alive", return_value=alive):
+                self.assertEqual(self.bridge._running_map()["G"], alive)
+
     def test_hidden_work_preserves_open_questions_and_history(self):
         bus = self.bridge._bus
         bus.post("R", "all", "fyi", "Closing request", re_=self.s1, closes=self.s1)

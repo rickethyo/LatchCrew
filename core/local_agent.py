@@ -363,7 +363,7 @@ def work_on(args, key, message, thread, workspace):
                   "Use complete:false if you cannot answer.")
     messages = [{"role": "system", "content": system}, {"role": "user", "content": json.dumps(
         {"assignment": message.text[:8000], "thread_context": thread})}]
-    for _ in range(1 if reply_only else 12):
+    while True:
         # The server sets the generation limit and the dispatcher times the run.
         result = request(args.base_url, key, "/chat/completions", {
             "model": args.model, "messages": messages}, timeout=None)
@@ -386,7 +386,6 @@ def work_on(args, key, message, thread, workspace):
             result_text = f"Tool failed: {error}"
         messages.extend([{"role": "assistant", "content": content},
                          {"role": "user", "content": json.dumps({"tool_result": result_text})}])
-    return "Reached the Local tool-call limit. Review the checkout before continuing.", False
 
 
 def run(args):
