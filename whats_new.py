@@ -6,6 +6,10 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.3.5", (
+        'Local tasks can continue beyond 12 tool calls until completion, cancellation, or the configured run timeout.',
+        'Agent running indicators now check whether the logged process is still alive.',
+    )),
     ("10.3.4", (
         "Switching projects now creates branches and worktrees for agents the project doesn't have one for yet.",
         "Tests no longer depend on the caller's agent and git environment.",
