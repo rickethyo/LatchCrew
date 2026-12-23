@@ -6,6 +6,11 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.4.3", (
+        'Local can commit and push its checked edits with Git CLI and verify the remote branch.',
+        'Local Runs shows API waiting, tool activity, checks and Git publishing progress.',
+        'Local reuses unchanged reads and valid checks, detects repetition, and handles Windows line endings.',
+    )),
     ("10.4.2", (
         'Local retries when its model returns a malformed reply, and names its configured model correctly.',
         'Sending messages stays fast as your message history grows.',
