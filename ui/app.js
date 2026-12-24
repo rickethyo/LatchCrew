@@ -10,6 +10,7 @@
     localModsPreview: null,   // latest preview_local_mods_snapshot payload
     localModsPreviewTab: "brief",
     snap: null,
+    allProjectsFor: null,
     filterAgent: "",
     filterKind: "",
     filterTopic: "",
@@ -1490,7 +1491,7 @@
     const msgs = Array.isArray(snap.messages) ? snap.messages : [];
     const lastMsg = msgs.length ? msgs[msgs.length - 1] : null;
     const total = Number(snap.totalMessages || msgs.length || 0);
-    return `${total}:${msgs.length}:${lastMsg ? lastMsg.id : ""}:${lastMsg ? (lastMsg.when || "") : ""}`;
+    return `${snap.activeProject?.id || ""}:${snap.busMessageCount ?? total}:${total}:${msgs.length}:${lastMsg ? lastMsg.id : ""}:${lastMsg ? (lastMsg.when || "") : ""}`;
   }
   const EVIDENCE_SPECS = [
     { key: "tests", label: "Unit tests" },
@@ -4741,6 +4742,10 @@
   }
 
   function renderTopicSelect(snap) {
+    const scope = $("conversation-project-filter");
+    scope.hidden = !snap.activeProject;
+    if (snap.activeProject) scope.options[0].textContent = snap.activeProject.name;
+    scope.value = snap.conversationAllProjects ? "all" : "current";
     const sel = $("topic-filter");
     const current = state.filterTopic;
     const options = [`<option value="">All topics</option>`]
@@ -5233,7 +5238,9 @@
     const wasAtBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
 
     if (!list.length) {
-      feed.innerHTML = `<div class="empty-state" style="padding:24px">No messages match the current filter.</div>`;
+      const emptyLabel = snap.activeProject && !snap.conversationAllProjects && !snap.totalMessages
+        ? `No messages in ${esc(snap.activeProject.name)} yet.` : "No messages match the current filter.";
+      feed.innerHTML = `<div class="empty-state" style="padding:24px">${emptyLabel}</div>`;
       updateFeedJumpButton();
       return;
     }
@@ -5583,13 +5590,16 @@
 
   // ---- Modals ----
   async function openDetail(key) {
+    const activeProjectId = state.snap?.activeProject?.id;
     const d = await api().get_detail(key);
+    if (activeProjectId !== state.snap?.activeProject?.id) return;
     $("detail-title").textContent = d.title || key;
     $("detail-sub").textContent = d.subtitle || "";
 
     let history = Array.isArray(d.history) ? d.history.slice() : [];
     let softIds = new Set();
     if (String(key || "").startsWith("msg:") && state.snap) {
+      const inThreadProject = (m) => d.project === undefined || (m.project || "") === d.project;
       const msgId = String(key).slice(4);
       const workItem = (state.snap.workItems || []).find((w) =>
         w && (w.id === msgId || (Array.isArray(w.messageIds) && w.messageIds.includes(msgId)))
@@ -5603,7 +5613,7 @@
           }
         }
         for (const m of collectWorkItemMessages(workItem, state.snap)) {
-          if (m && m.id && !byId.has(m.id)) byId.set(m.id, m);
+          if (m && m.id && inThreadProject(m) && !byId.has(m.id)) byId.set(m.id, m);
         }
         const expected = Array.isArray(workItem.messageIds) ? workItem.messageIds : [];
         const missing = expected.filter((id) => id && !byId.has(id)).slice(0, 8);
@@ -5615,13 +5625,14 @@
                   for (const m of extra.history) {
                     if (m && m.id) {
                       state.workMessageCache.set(m.id, m);
-                      if (!byId.has(m.id)) byId.set(m.id, m);
+                      if (inThreadProject(m) && !byId.has(m.id)) byId.set(m.id, m);
                     }
                   }
                 }
               })
               .catch(() => {})
           ));
+          if (activeProjectId !== state.snap?.activeProject?.id) return;
         }
         const merged = [];
         const seen = new Set();
@@ -6507,9 +6518,19 @@
     if (!api()) return;
     const seq = ++state.refreshSeq;
     try {
-      const snap = await api().get_snapshot(100);
+      const snap = await api().get_snapshot(100, state.allProjectsFor);
       if (seq < state.appliedRefreshSeq || !snap) return;
       state.appliedRefreshSeq = seq;
+      const projectChanged = state.snap && (state.snap.activeProject?.id || "") !== (snap.activeProject?.id || "");
+      if (projectChanged) {
+        state.allProjectsFor = null;
+        state.filterTopic = "";
+        state.search = "";
+        $("search-input").value = "";
+        $("search-clear").hidden = true;
+        $("detail-modal").hidden = true;
+        $("message-feed").scrollTop = 0;
+      }
       const msgFp = snapshotMessageFingerprint(snap);
       const messageArrived = Boolean(state.lastMessageFp && msgFp !== state.lastMessageFp);
       state.lastMessageFp = msgFp;
@@ -6535,7 +6556,7 @@
       renderSettingsLive();
       renderAgents(snap);
       renderNeeds(snap);
-      const forceWork = Boolean(forceFeed || messageArrived);
+      const forceWork = Boolean(forceFeed || messageArrived || projectChanged);
       renderWorkList(snap, forceWork);
       renderWorkInspector(snap, forceWork);
       renderTopicSelect(snap);
@@ -7167,6 +7188,12 @@
       if (state.snap) renderFeed(state.snap, true);
     });
 
+    $("conversation-project-filter").addEventListener("change", (e) => {
+      state.allProjectsFor = e.target.value === "all" ? state.snap?.activeProject?.id || null : null;
+      state.filterTopic = "";
+      refresh(true);
+    });
+
     const btnShowSys = $("btn-show-system");
     if (btnShowSys) {
       btnShowSys.addEventListener("click", () => {
@@ -7377,13 +7404,20 @@
     }
     const btnInspGotoConv = $("btn-insp-goto-conv");
     if (btnInspGotoConv) {
-      btnInspGotoConv.addEventListener("click", () => {
+      btnInspGotoConv.addEventListener("click", async () => {
         if (state.selectedWorkId) {
           state.search = state.selectedWorkId;
           const si = $("search-input");
           if (si) si.value = state.selectedWorkId;
           const sc = $("search-clear");
           if (sc) sc.hidden = false;
+          const projectId = state.snap?.activeProject?.id;
+          const item = (state.snap?.workItems || []).find((work) => work.id === state.selectedWorkId);
+          if (projectId && item && item.project !== projectId && !state.snap.conversationAllProjects) {
+            state.allProjectsFor = projectId;
+            state.filterTopic = "";
+            await refresh(true);
+          }
         }
         switchWorkTab("conversation");
       });
@@ -7430,6 +7464,9 @@
     window.addEventListener("latchcrew:projects", (ev) => {
       state.projectsData = (ev && ev.detail) || window.__LC_PROJECTS__ || null;
       if (state.snap) {
+        if ((state.projectsData?.active || "") !== (state.snap.activeProject?.id || "")) {
+          refresh(true);
+        }
         renderWorkOverview(state.snap, true);
         renderWorkInspector(state.snap, true);
       }

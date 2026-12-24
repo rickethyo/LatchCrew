@@ -272,9 +272,10 @@ const currentSnap = {
   doctor: { running: false, ran: false, lines: [] },
 };
 
+const windowListeners = new Map();
 const windowObj = {
   __STATIC_SNAPSHOT__: currentSnap,
-  addEventListener() {},
+  addEventListener(name, handler) { windowListeners.set(name, handler); },
   removeEventListener() {},
 };
 
@@ -432,7 +433,44 @@ const usageBody = elements.get("usage-modal-body").innerHTML;
 assert(usageBody.includes("usage-fleet-strip") && usageBody.includes("45%"), "usage modal should render fleet summary strip with lowest headroom");
 assert(usageBody.includes("Primary quota"), "multi-group quota without configured model should label Primary quota");
 
-console.log("CONSOLE_UI_UPGRADE_OK");
+async function checkConversationSwitch() {
+  const projectFilter = elements.get("conversation-project-filter");
+  projectFilter.options = [{ textContent: "" }, { textContent: "All projects" }];
+  const projectsEvent = windowListeners.get("latchcrew:projects");
+  let project = {id: "alpha", name: "Alpha"};
+  const requests = [];
+  windowObj.pywebview = {api: {get_snapshot: async (_limit, allProjectsFor) => {
+    requests.push(allProjectsFor);
+    const all = allProjectsFor === project.id;
+    const empty = project.id === "beta" && !all;
+    return {...currentSnap, activeProject: project, conversationAllProjects: all,
+      messages: empty ? [] : currentSnap.messages, threads: empty ? [] : currentSnap.threads,
+      totalMessages: empty ? 0 : currentSnap.totalMessages};
+  }}};
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  projectsEvent({detail: {active: "alpha", projects: []}});
+  await settle();
+  assert(projectFilter.options[0].textContent === "Alpha", "active scope should use the project name");
+
+  projectFilter.value = "all";
+  projectFilter.dispatch("change");
+  await settle();
+  assert(requests.at(-1) === "alpha", "All projects applies to the current project selection");
+
+  project = {id: "beta", name: "Beta"};
+  projectsEvent({detail: {active: "beta", projects: []}});
+  await settle();
+  assert(projectFilter.value === "current", "switching projects restores the active-project scope");
+  assert(elements.get("message-feed").innerHTML.includes("No messages in Beta yet."), "the previous conversation should clear on switch");
+
+  project = {id: "alpha", name: "Alpha"};
+  projectsEvent({detail: {active: "alpha", projects: []}});
+  await settle();
+  assert(requests.at(-1) === null, "returning to a project should restore its own history");
+  assert(elements.get("message-feed").innerHTML.includes("Upgrade console visuals"), "returning should restore the prior feed");
+  console.log("CONSOLE_UI_UPGRADE_OK");
+}
+checkConversationSwitch().catch(error => { console.error(error); process.exitCode = 1; });
 """
 
 

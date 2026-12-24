@@ -245,7 +245,7 @@
           </div>
         </div>
 
-        <!-- Tab: Conversation (full message log; system posts hidden behind Show system toggle) -->
+        <!-- Tab: Conversation (scoped to the active project by default) -->
         <div class="work-pane" id="work-pane-conversation" data-work-pane="conversation" role="tabpanel" hidden>
           <div class="filter-bar">
             <div class="search-wrap">
@@ -257,6 +257,10 @@
               <button class="chip active" data-agent="">All</button>
             </div>
             <div class="filter-right">
+              <select id="conversation-project-filter" class="select-compact" aria-label="Conversation project" hidden>
+                <option value="current">Current project</option>
+                <option value="all">All projects</option>
+              </select>
               <select id="kind-filter" class="select-compact" aria-label="Filter by message kind" title="Filter by message kind">
                 <option value="">All kinds</option>
                 <option value="ask">Open &amp; Closed Asks</option>
@@ -517,7 +521,7 @@
         <span class="strip-sep" aria-hidden="true">·</span>
         <span class="strip-count" id="strip-msg-count">0 messages</span>
         <span class="strip-sep" aria-hidden="true">·</span>
-        <button type="button" class="strip-conv-link" id="btn-strip-conversation"><strong>Conversation</strong> keeps the full log</button>
+        <button type="button" class="strip-conv-link" id="btn-strip-conversation"><strong>Conversation</strong> shows project messages</button>
       </div>
     </footer>
   </div>

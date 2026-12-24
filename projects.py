@@ -301,9 +301,9 @@ def make_worktree(project, folder, branch):
     return None if ok else (err.splitlines() or ["git worktree add failed"])[-1]
 
 
-def activate(bus_dir, pid, busy=lambda letter: False, lock=None):
+def activate(bus_dir, pid, busy=lambda letter: None, lock=None):
     """Point every enabled agent at the project and make it the active one. {ok, message, placed, problems}.
-    busy(letter) says whether an agent is live or reserved; lock(letter) is its session lock (the one a run takes to
+    busy(letter) returns the reason an agent is unavailable; lock(letter) is its session lock (the one a run takes to
     reserve itself). Worktrees are made first; then, holding every agent's lock, Latch checks that nobody is working
     and rewrites agents.json, so no run can start between the check and the write."""
     data = load(bus_dir)
@@ -346,12 +346,19 @@ def activate(bus_dir, pid, busy=lambda letter: False, lock=None):
 
 
 def _busy_result(bus_dir, agents, busy):
-    working = [letter for letter in agents if busy(letter)]
-    if not working: return None
+    blockers = {letter: reason for letter in agents if (reason := busy(letter))}
+    if not blockers: return None
     names = party_names.load(bus_dir)
-    who = ", ".join(names.get(x, x) for x in working)
-    return {"ok": False, "busy": working, "problems": [], "retry": True,
-            "message": f"{who} {'is' if len(working) == 1 else 'are'} still working. Try again once every agent is idle."}
+    sessions = [names.get(letter, letter) for letter, reason in blockers.items() if reason != "recent"]
+    recent = [names.get(letter, letter) for letter, reason in blockers.items() if reason == "recent"]
+    details = []
+    if sessions:
+        activity = "has an active session" if len(sessions) == 1 else "have active sessions"
+        details.append(f"{', '.join(sessions)} {activity}.")
+    if recent:
+        details.append(f"{', '.join(recent)} recently used the bus.")
+    details.append("Retry after sessions end and bus activity pauses." if sessions else "Retry after a short pause in bus activity.")
+    return {"ok": False, "busy": list(blockers), "problems": [], "retry": True, "message": " ".join(details)}
 
 
 def _write(bus_dir, project, placed, busy):

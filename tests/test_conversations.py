@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -34,6 +35,43 @@ class ConversationTests(unittest.TestCase):
     def test_unrelated_items_do_not_merge_just_because_topics_match(self):
         snapshot = self.bridge.get_snapshot()
         self.assertEqual(len(snapshot["threads"]), len(snapshot["messages"]))
+
+    def test_project_switch_changes_the_recent_window_and_thread_history(self):
+        def activate(project):
+            (self.fixture.tmp / "agents.json").write_text(json.dumps({
+                "agents": {}, "project": {"id": project, "name": project.title()}}), encoding="utf-8")
+
+        activate("alpha")
+        alpha = self.bus.post("R", "S", "ask", "Plan the alpha work", topic="alpha")
+        reply = self.bus.post("S", "R", "fyi", "Alpha progress", topic="alpha", re_=alpha)
+        activate("beta")
+        beta = self.bus.post("R", "S", "ask", "Plan the beta work", topic="beta")
+        cross_link = self.bus.post("R", "all", "fyi", "Beta reference", re_=alpha, extra={"project": "beta"})
+
+        snap = self.bridge.get_snapshot(limit=1)
+        self.assertEqual(snap["activeProject"]["id"], "beta")
+        self.assertEqual(snap["totalMessages"], 2)
+        self.assertEqual([m["id"] for m in snap["messages"]], [cross_link])
+        self.assertEqual([t["id"] for t in snap["threads"]], [cross_link])
+        self.assertEqual([m["id"] for m in self.bridge.get_detail(f"msg:{alpha}")["history"]], [alpha, reply])
+
+        all_projects = self.bridge.get_snapshot(all_projects_for="beta")
+        self.assertTrue(all_projects["conversationAllProjects"])
+        self.assertEqual({t["id"] for t in all_projects["threads"]},
+                         {self.fixture.s1, self.fixture.s2, alpha, beta, cross_link})
+
+        activate("empty")
+        snap = self.bridge.get_snapshot(all_projects_for="beta")
+        self.assertFalse(snap["conversationAllProjects"])
+        self.assertEqual(snap["messages"], [])
+        self.assertEqual(snap["threads"], [])
+
+        activate("alpha")
+        snap = self.bridge.get_snapshot(limit=1)
+        self.assertEqual(snap["topics"], ["alpha"])
+        self.assertEqual([m["id"] for m in snap["messages"]], [reply])
+        self.assertEqual(snap["threads"][0]["root"]["id"], alpha)
+        self.assertEqual(snap["threads"][0]["reply_count"], 1)
 
     def test_missing_root_and_readonly_replies_are_refused(self):
         self.assertFalse(self.bridge.reply_in_thread("R99999", "S", "fyi", "A reply")["ok"])
