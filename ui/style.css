@@ -7507,6 +7507,7 @@ html[data-theme] .seat-name {
 
 /* Respect HTML hidden attribute on flex/grid buttons */
 .topbar .btn-updates[hidden],
+.topbar .stat-running[hidden],
 .work-tab-count[hidden],
 .work-tab-dot[hidden] {
   display: none !important;
