@@ -285,6 +285,7 @@ class BusBridge:
             "session": sess_tag,
             "to": list(m.to),
             "topic": m.topic if m.topic and m.topic != "-" else "",
+            "project": self._bus.project_of(m),
             "kind": m.kind,
             "when": self._iso(m.when),
             "timeShort": m.when[11:19] if len(m.when) >= 19 else m.when,
@@ -818,7 +819,7 @@ class BusBridge:
             return mid
         for m in msgs:
             for linked in self._bus.links(m):
-                if linked not in parent: continue
+                if linked not in parent or self._bus.project_of(m) != self._bus.project_of(by_id[linked]): continue
                 a, b = find(m.id), find(linked)
                 if a != b:
                     older, newer = sorted((a, b), key=lambda mid: order[mid])
@@ -845,7 +846,7 @@ class BusBridge:
         return result
 
     # ---- Public JS-callable API ----
-    def get_snapshot(self, limit: int = 80) -> dict:
+    def get_snapshot(self, limit: int = 80, all_projects_for: str | None = None) -> dict:
         """Complete live state snapshot for the desktop UI."""
         with self._lock:
             now = datetime.now(timezone.utc)
@@ -853,6 +854,11 @@ class BusBridge:
             open_asks = self._bus.open_asks(msgs)
             open_ids = {m.id for m in open_asks}
             revoked = self._bus.revoked_ids(msgs)
+            project = self._bus.active_project() or {}
+            project_id = project.get("id")
+            all_projects = bool(project_id and all_projects_for == project_id)
+            conversation = msgs if all_projects or not project_id else [
+                m for m in msgs if self._bus.in_project(m, project_id)]
             running_ids: dict[str, set[str]] = {}
             running = self._running_map(running_ids)
 
@@ -860,9 +866,10 @@ class BusBridge:
             try:
                 hidden = set(json.loads(self._bus.rd(str(self._bus_dir / "state" / "feed-hidden.json"), "[]")))
             except (ValueError, TypeError): hidden = set()
-            feed = [m for m in msgs if m.id not in hidden or m.id in open_ids]
-            serialized_msgs = self._attach_receipts([self._serialize_msg(m, open_ids, revoked) for m in feed[-limit:]], msgs)
-            threads = self._conversations(serialized_msgs, msgs, open_ids, revoked)
+            feed = [m for m in conversation if m.id not in hidden or m.id in open_ids]
+            serialized_msgs = self._attach_receipts([self._serialize_msg(m, open_ids, revoked) for m in feed[-limit:]], conversation)
+            conversation_open_ids = {m.id for m in conversation} & open_ids
+            threads = self._conversations(serialized_msgs, conversation, conversation_open_ids, revoked)
             topics = sorted({m["topic"] for m in serialized_msgs if m["topic"]})
             shown = self._shown_agents(running)
             agents = self._serialize_agents(msgs, now, running, shown)
@@ -953,6 +960,8 @@ class BusBridge:
             return {
                 "busDir": str(self._bus_dir),
                 "readonly": self.readonly,
+                "activeProject": {"id": project_id, "name": project.get("name") or project_id} if project_id else None,
+                "conversationAllProjects": all_projects,
                 "updater": dict(self._update),
                 "localMods": self._local_mods_summary(),
                 "dispatcher": {
@@ -978,7 +987,8 @@ class BusBridge:
                 "threads": threads,
                 "workItems": workitems,
                 "sync": self._sync_progress(),
-                "totalMessages": len(msgs),
+                "totalMessages": len(conversation),
+                "busMessageCount": len(msgs),
                 "runs": {x: self._parse_run_lines(x) for x in AGENTS},
                 "doctor": {
                     "running": self._doctor_running,
@@ -1172,7 +1182,9 @@ class BusBridge:
                 m = next((x for x in msgs if x.id == val), None)
                 if not m:
                     return {"title": val, "history": [], "who": "nobody", "why": "Message not found", "buttons": [], "dispatchLog": []}
-                hist_msgs = self._bus.history(val, msgs)
+                project_id = self._bus.project_of(m)
+                thread_msgs = [x for x in msgs if self._bus.project_of(x) == project_id]
+                hist_msgs = self._bus.history(val, thread_msgs)
                 hist = self._attach_receipts([self._serialize_msg(x, open_ids, revoked) for x in hist_msgs], msgs)
                 ids = [x.id for x in hist_msgs]
                 dlines = self._bus.log_lines(ids)
@@ -1181,6 +1193,7 @@ class BusBridge:
                     "key": key,
                     "title": f"{m.id} · {m.frm} → {', '.join(m.to)}",
                     "subtitle": f"{m.kind.upper()} · topic: {m.topic or '-'}",
+                    "project": project_id,
                     "history": hist,
                     "who": who,
                     "why": why,
@@ -1740,9 +1753,11 @@ class BusBridge:
     def _agents_cfg(self) -> dict:
         return agent_setup.read_config(self._bus_dir)["config"].get("agents", {})
 
-    def _busy(self, letter) -> bool:
+    def _project_switch_blocker(self, letter) -> str | None:
+        if self._bus.active_session(letter):
+            return "session"
         cfg = agent_setup.read_config(self._bus_dir)["config"]
-        return bool(self._dispatch.live(letter, cfg.get("live_minutes", 5)))
+        return "recent" if self._dispatch.live(letter, cfg.get("live_minutes", 5)) else None
 
     def list_projects(self) -> dict:
         try:
@@ -1812,7 +1827,7 @@ class BusBridge:
         if self.readonly: return {"ok": False, "output": "Read-only preview mode."}
         with self._lock:
             try:
-                result = projects.activate(self._bus_dir, pid, busy=self._busy,
+                result = projects.activate(self._bus_dir, pid, busy=self._project_switch_blocker,
                                            lock=lambda x: self._bus.file_lock(f"session-{x}"))
             except (OSError, ValueError, subprocess.SubprocessError, TimeoutError) as e:
                 return {"ok": False, "output": str(e)}

@@ -36,7 +36,7 @@ To change agents, permission levels, timing, names or the theme later, press **â
 Name one recipient on each implementation ask or handoff. For independent answers from the crew, use
 `/ask-all` or `@all` in Conversation, chain several agents (`@ann @ben`, `@ann,ben` or `@ann:ben`, as many as you
 have), or use `--shared` with `bus.py post --ask`. Use `bus.py handoff --review` for group reviews.
-Older group work stays in Conversation. Send a new ask or handoff to a named recipient to start it.
+Older group work stays in Conversation. It opens the active project's threads, and **All projects** shows the full history. Send a new ask or handoff to a named recipient to start older group work.
 Each handoff gets one headless attempt per recipient. Unanswered asks and approvals can get up to three.
 
 To attach a test result to a handoff or mini, use the full tested `--commit` and `--evidence tests=pass`. Use

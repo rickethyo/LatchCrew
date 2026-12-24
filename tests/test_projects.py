@@ -84,9 +84,18 @@ class ProjectTests(unittest.TestCase):
 
     def test_activate_refuses_while_an_agent_works(self):
         p = projects.add(self.bus, str(self.repo), self.config["agents"])
-        result = projects.activate(self.bus, p["id"], busy=lambda x: x == "S")
+        result = projects.activate(self.bus, p["id"], busy=lambda x: "session" if x == "S" else None)
         self.assertFalse(result["ok"]); self.assertEqual(result["busy"], ["S"])
+        self.assertIn("has an active session", result["message"])
         self.assertNotIn("project", agent_setup.read_config(self.bus)["config"])
+
+    def test_activate_describes_recent_activity_separately_from_an_active_session(self):
+        p = projects.add(self.bus, str(self.repo), self.config["agents"])
+        result = projects.activate(self.bus, p["id"], busy=lambda x: "recent" if x == "A" else None)
+        self.assertEqual(result["busy"], ["A"])
+        self.assertTrue(result["retry"])
+        self.assertIn("recently used the bus", result["message"])
+        self.assertTrue(projects.activate(self.bus, p["id"])["ok"])
 
     def test_switch_holds_every_session_lock_and_rechecks_inside(self):
         p = projects.add(self.bus, str(self.repo), self.config["agents"])
@@ -97,7 +106,7 @@ class ProjectTests(unittest.TestCase):
             held.append(letter); yield; held.remove(letter)
         def busy(letter):
             calls.append((letter, list(held)))
-            return len(calls) > 2 and letter == "S"   # S reserves a run while the worktrees are being made
+            return "session" if len(calls) > 2 and letter == "S" else None
         result = projects.activate(self.bus, p["id"], busy=busy, lock=lock)
         self.assertFalse(result["ok"]); self.assertTrue(result["retry"])
         self.assertEqual(calls[-1], ("S", ["A", "S"]))   # the second check ran with every lock held
