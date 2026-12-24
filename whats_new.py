@@ -6,6 +6,11 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.4.4", (
+        'The running badge disappears when the last agent finishes.',
+        'Conversation and Recent Threads follow the active project. All projects shows the full message history.',
+        'Project switching explains when recent bus activity or an active session is holding the switch.',
+    )),
     ("10.4.3", (
         'Local can commit and push its checked edits with Git CLI and verify the remote branch.',
         'Local Runs shows API waiting, tool activity, checks and Git publishing progress.',
