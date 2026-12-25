@@ -37,7 +37,7 @@ CHATS = ("Codex chat", "Claude Code", "Antigravity", "Claude project")
 CARD_END = "<!-- end of agent card -->"
 FIELDS = ("project", "attachments", "closes", "approved-by", "action", "branch", "commit", "tests", "task", "job",
           "source", "relayed-by", "scope", "quote", "where", "revokes", "session", "target", "expires", "purpose",
-          "pr", "evidence", "work", "from-work", "step")
+          "pr", "evidence", "work", "from-work", "step", "runs-on", "version")
 STEP_MAX = 40                            # a handoff's short name, shown as its box in a project view
 CFG = os.path.join(ROOT, "agents.json")
 TASKS_JSON = os.path.join(ROOT, "tasks.json")
@@ -1334,6 +1334,31 @@ def c_post(a):
         if mid: ids.append(mid)
     report_unread(x)
 
+def c_running(a):
+    x = identify(L(a.sender), a.as_)
+    where = a.where.strip()
+    if not where or len(where) > 60 or a.where.splitlines() != [a.where]:
+        sys.exit("--where needs one line of up to 60 characters")
+    if a.gone and (a.commit is not None or a.version is not None):
+        sys.exit("--gone cannot be used with --commit or --version")
+    commit = (a.commit or "").strip().lower()
+    version = (a.version or "").strip()
+    if a.commit is not None and not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+        sys.exit("--commit needs a short or full commit SHA")
+    if a.version is not None and (not version or a.version.splitlines() != [a.version]):
+        sys.exit("--version needs one nonempty line")
+    if not (a.gone or commit or version):
+        sys.exit("give --commit, --version, or --gone")
+    project = (find_project(a.project)["id"] if a.project is not None else
+               (env("PROJECT") if x in AGENTS else "") or (active_project() or {}).get("id"))
+    if not project:
+        sys.exit("pick a project or give --project")
+    summary = f"Stopped running on {where}" if a.gone else f"Running on {where}"
+    post(x, "all", "fyi", summary, topic="running", body=a.note or "",
+         extra={"project": project, "work": "none", "runs-on": where, "commit": commit, "version": version})
+    report_unread(x)
+
+
 def remote_head(cwd, branch):
     """The branch's current head on the remote (asked with ls-remote, so a stale origin/<branch> can't vouch for a
     replaced head); fetched if it isn't local yet. Falls back to the cached ref only when the remote can't be reached."""
@@ -2171,6 +2196,13 @@ def main():
     q.add_argument("--attach", action="append", metavar="FILE", help="attach a file (repeatable; images, audio, video, documents; 10 MB each, 5 per message)")
     q.add_argument("--force", action="store_true", help="post an FYI the no-content rule would refuse")
     q.add_argument("--project", metavar="NAME", help="the project this is about (name or id; default: the thread's, else the active one)")
+    q = sp("running", c_running, "sender")
+    q.add_argument("--where", required=True, help="where this was checked (one line, up to 60 characters)")
+    q.add_argument("--commit", help="short or full commit SHA")
+    q.add_argument("--version", help="reported version")
+    q.add_argument("--project", metavar="NAME", help="project name or id")
+    q.add_argument("--note", help="details about the running version")
+    q.add_argument("--gone", action="store_true", help="record that nothing runs there anymore")
     attach_help = "attach a file (repeatable): share documents for review this way, not as web links agents can't open"
     q = sp("handoff", c_handoff, "sender", "to", "summary")
     for k in ("branch", "commit", "tests", "re", "body", "body-file"): q.add_argument(f"--{k}")

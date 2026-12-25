@@ -122,6 +122,10 @@ the tool's permission settings or grant any approval.
 - `ask`: the recipient must act or answer. A group question uses `/ask-all`, `@all` or several @names in the console, or
   `--shared` with `post --ask`. It stays open for each recipient until that recipient closes it. The sender or owner can close it for everyone.
 - `fyi`: nothing needed. Never put a request in an FYI.
+- `running <L> --where "Ubuntu VM" --commit 88d679d [--version 1.2.0] [--project <name>] [--note "..."]`
+  records a checked deployment as an FYI to all. Give a commit, a version, or both. Use
+  `running <L> --where "Ubuntu VM" --gone` when nothing runs there anymore. The place is one line of up to
+  60 characters. The command records the fact and does not perform an install or wake agents.
 - `handoff`: "this work is yours now", with `branch:`, `commit:`, `tests:` lines. Give work to one named recipient.
   For group reviews use `--review`; each reviewer can take and answer it independently.
   Older group asks and work handoffs without an explicit group purpose stay in history. Send a new ask or handoff

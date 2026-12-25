@@ -106,6 +106,58 @@ class ProjectScopingTests(unittest.TestCase):
         h = [m for m in self.bus.load() if m.kind == "handoff"][-1]
         self.assertEqual(h.fields.get("project"), "beta-id")
 
+    def run_running(self, *args):
+        argv = ["bus.py", "running", "S", *args]
+        with patch.object(self.bus.sys, "argv", argv), patch.object(self.bus, "identify", lambda x, a=None: x), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.bus.main()
+
+    def test_running_posts_scoped_facts_to_all_without_waking_agents(self):
+        self.list_projects("Alpha", "Beta")
+        self.activate("alpha-id")
+        self.run_running("--where", "Ubuntu VM", "--project", "Beta", "--commit", "ABCDEF1",
+                         "--version", "1.2.0", "--note", "Checked after restarting.")
+        self.run_running("--where", "Ubuntu VM", "--project", "Beta", "--gone")
+        record, gone = self.bus.load()
+        for message in (record, gone):
+            self.assertEqual(message.to, ["all"])
+            self.assertEqual(message.kind, "fyi")
+            self.assertEqual(message.fields["project"], "beta-id")
+            self.assertEqual(message.fields["runs-on"], "Ubuntu VM")
+            self.assertNotIn("approved-by", message.fields)
+        self.assertEqual(record.fields["commit"], "abcdef1")
+        self.assertEqual(record.fields["version"], "1.2.0")
+        self.assertIn("Checked after restarting.", record.text)
+        self.assertNotIn("commit", gone.fields)
+        self.assertNotIn("version", gone.fields)
+        self.activate("beta-id")
+        self.assertEqual(self.dispatch.pending_for("A", self.bus.load()), [])
+
+    def test_running_defaults_to_the_pinned_project_and_accepts_version_only(self):
+        self.activate("alpha-id")
+        with patch.dict(os.environ, {"LATCHCREW_PROJECT": "beta-id"}):
+            self.run_running("--where", "VM", "--version", "nightly")
+        record, = self.bus.load()
+        self.assertEqual(record.fields["project"], "beta-id")
+        self.assertEqual(record.fields["version"], "nightly")
+        self.assertNotIn("commit", record.fields)
+
+    def test_running_rejects_invalid_records(self):
+        self.activate("alpha-id")
+        cases = (
+            (["--where", " "], "--where"),
+            (["--where", "x" * 61], "--where"),
+            (["--where", "VM\non a second line"], "--where"),
+            (["--where", "VM", "--commit", "main"], "--commit"),
+            (["--where", "VM", "--version", "1.0\n2.0"], "--version"),
+            (["--where", "VM", "--gone", "--version", "1.0"], "--gone"),
+            (["--where", "VM"], "give --commit"),
+        )
+        for argv, error in cases:
+            with self.subTest(argv=argv), self.assertRaisesRegex(SystemExit, error):
+                self.run_running(*argv)
+        self.assertEqual(self.bus.load(), [])
+
     def test_scope_moves_mis_tagged_message_to_named_project(self):
         self.list_projects("Alpha", "Beta")
         self.activate("alpha-id")
