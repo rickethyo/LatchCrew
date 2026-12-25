@@ -123,6 +123,7 @@ class OverviewTests(unittest.TestCase):
         old = self.row(facts(release=release), app=app)
         self.assertEqual((old["running"][0]["text"], old["next"]["detail"]), ("v1.2.0 is out", "It runs 1.1.0. v1.2.0 is out"))
         new = self.row(facts(release=release, merged=[pull(8, 20), pull(7, 5)]), app={**app, "version": "1.2.0"})
+        self.assertEqual((old["release"], new["release"]), ({"tag": "v1.2.0", "old": False}, {"tag": "v1.2.0", "old": True}))
         self.assertEqual((new["running"][0]["state"], new["running"][0]["text"]), ("unreleased", "Latest release, without PR 8"))
         # Merged is not shipped: the release itself is the next step.
         self.assertEqual([(a["kind"], a["text"], a["at"]) for a in new["needs"]], [("deployment", "Publish a release with PR 8", at(20))])
@@ -167,6 +168,12 @@ class OverviewTests(unittest.TestCase):
         self.assertIsNone(self.row(minute=8 * 24 * 60)["next"])               # a week later nobody is on it
         left = self.row(facts(checkouts=[{"branch": "gemini/main", "commit": "d", "dirty": False, "ahead": 2, "behind": 0}]), minute=8 * 24 * 60)
         self.assertEqual((left["next"]["who"], left["next"]["text"]), ("G", "Open a pull request for 2 commits on gemini/main"))
+
+    def test_a_waiting_review_says_what_it_is_about(self):
+        self.post("S", "A", "handoff", "Look over the picker draft", 50, purpose="review")
+        a = self.row()["next"]
+        self.assertEqual((a["who"], a["text"]), ("A", "Review"))
+        self.assertEqual(a["detail"], "Look over the picker draft")
 
     # ---- the list on top ----
     def test_failed_checks_on_the_main_branch_are_a_next_action(self):

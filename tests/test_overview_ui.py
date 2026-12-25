@@ -190,6 +190,17 @@ function makeForm(values, alertEl) {
   const unrelSlice = els["ov-rows"].innerHTML.slice(0, els["ov-rows"].innerHTML.indexOf("SampleSim"));
   assert(unrelSlice.includes('ov-step is-past" title="Merged') && unrelSlice.includes('ov-step is-warn" title="Released') && unrelSlice.includes('ov-step is-warn" title="Running'),
     "unreleased work stops at Released and Running: " + unrelSlice.slice(0, 800));
+
+  // One place that could not be compared keeps the whole track from looking finished, and an old release is named as old.
+  const mixedOv = JSON.parse(JSON.stringify(baseOverview));
+  mixedOv.rows[0].running.push({ ...mixedOv.rows[0].running[0], where: "Tablet", state: "unknown", text: "Not compared yet" });
+  mixedOv.rows[1].release = { tag: "v1.0.0", old: true };
+  currentOverview = mixedOv;
+  LO.update({ ...snap, busMessageCount: 100 }); await settle();
+  const [mixedSlice, oldSlice] = els["ov-rows"].innerHTML.split("SampleGame")[0].split("SampleSim");
+  assert(mixedSlice.includes('ov-step is-idle" title="Running: Not every place could be compared') && !mixedSlice.includes("ov-step is-ok"),
+    "an uncompared place must not look finished: " + mixedSlice.slice(0, 900));
+  assert(oldSlice.includes('ov-step is-idle" title="Released: v1.0.0 is older than the newest merge'), "an old release is named: " + oldSlice.slice(0, 900));
   currentOverview = JSON.parse(JSON.stringify(baseOverview));
   LO.update({ ...snap, busMessageCount: 99 }); await settle();
 

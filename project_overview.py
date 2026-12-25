@@ -186,7 +186,8 @@ def actions(project, runs, facts, places, asks, letter, now):
             if b["role"] == "merge" or b["pr"] in open_prs or b["who"] in ("all", OWNER): continue
             if b["pr"] and facts.get("checkedAt"): continue     # GitHub says that pull request is no longer open
             if b["state"] in ("live", "changes", "wait", "quiet"):
-                add({"live": 4, "changes": 4}.get(b["state"], 6), b["who"], b["title"], "", _stamp(b["start"]), id=b["id"], pr=b["pr"])
+                add({"live": 4, "changes": 4}.get(b["state"], 6), b["who"], b["title"], "", _stamp(b["start"]),
+                    r["asked"] if r["asked"] != b["title"] else "", id=b["id"], pr=b["pr"])
     for c in facts.get("checkouts") or []:
         who = letters.get(c.get("branch"), "")
         if any(pr.get("branch") == c.get("branch") for pr in open_prs.values()): continue
@@ -203,11 +204,13 @@ def row(project, msgs, runs, letter, facts, places, saved, asks, now, app=None):
     todo = actions(project, runs, facts, where, asks, letter, now)
     live = sorted({b["who"] for r in runs for b in r["boxes"] if b["state"] == "live" and b["role"] != "merge"})
     last = max([m.t for m in msgs], default=None)
-    note = saved.get("note") or {}
+    note, release = saved.get("note") or {}, facts.get("release") or {}
     return {
         "id": project["id"], "name": project.get("name") or project["id"], "goal": goal(saved.get("goal"), runs),
         "milestone": milestone(runs, facts), "tests": tests(msgs, letter, facts), "head": (facts.get("head") or {}).get("commit", ""),
         "next": todo[0] if todo else None, "later": todo[1:7], "more": max(0, len(todo) - 1), "needs": [a for a in todo if a["who"] == OWNER],
+        # The latest release, and whether something merged after it.
+        "release": {"tag": release.get("tag", ""), "old": bool(release) and any(pr["at"] > release["at"] for pr in facts.get("merged") or [])},
         "running": where, "note": {"text": note.get("text", ""), "at": note.get("at", "")}, "live": live, "lastMessage": _stamp(last),
         "checkedAt": facts.get("checkedAt", ""), "problem": facts.get("problem", ""), "github": facts.get("github", True),
     }

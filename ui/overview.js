@@ -26,8 +26,9 @@
   }
 
   /** Only web addresses from the bridge become links. */
+  const isHttps = (url) => /^https:\/\//.test(url || "");
   function link(url, text) {
-    return /^https:\/\//.test(url || "") ? `<a class="md-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text;
+    return isHttps(url) ? `<a class="md-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text;
   }
 
   // ---- data ----
@@ -75,15 +76,16 @@
   const STEP_ICON = { ok: "✓", past: "✓", warn: "!", bad: "✕", live: "◌", idle: "○" };
   const TEST_ICON = { pass: "✓", reported: "✓", fail: "✕", none: "!", before: "!", running: "◌", unknown: "○" };
   const RUN_ICON = { current: "✓", behind: "!", unreleased: "!", diverged: "!", unknown: "○" };
-  const isHttps = (url) => /^https:\/\//.test(url || "");
 
+  /** How far the newest work got. A step is only green when nothing after it is missing. */
   function trackSteps(r) {
     const m = r.milestone || {}, t = r.tests || {}, places = r.running || [];
     const states = places.map((p) => p.state);
     const hasBehind = states.some((s) => s === "behind" || s === "diverged");
     const hasUnreleased = states.some((s) => s === "unreleased");
-    const hasCurrent = states.some((s) => s === "current");
-    const stopped = hasBehind || hasUnreleased || t.state === "fail" || t.state === "none" || t.state === "before" || !hasCurrent;
+    const allCurrent = states.length > 0 && states.every((s) => s === "current");
+    const rel = r.release || {};
+    const stopped = hasBehind || hasUnreleased || t.state === "fail" || t.state === "none" || t.state === "before" || !allCurrent;
     const done = stopped ? "past" : "ok";
 
     const merged = m.kind === "merged" || m.kind === "released"
@@ -104,16 +106,16 @@
 
     const released = hasUnreleased
       ? { state: "warn", title: "Merged work is not in a release yet" }
-      : m.kind === "released" || places.some((p) => p.version && (p.state === "current" || p.state === "behind"))
-        ? { state: hasBehind ? "past" : done, title: m.kind === "released" ? m.text : "Released" }
-        : { state: "idle", title: "No release recorded" };
+      : rel.tag && !rel.old
+        ? { state: done, title: `${rel.tag} is the latest release` }
+        : { state: "idle", title: rel.tag ? `${rel.tag} is older than the newest merge` : "No release yet" };
 
     const badPlace = places.find((p) => p.state === "behind" || p.state === "diverged" || p.state === "unreleased");
     const running = badPlace
       ? { state: "warn", title: `${badPlace.where || "Running"}: ${badPlace.text}` }
-      : hasCurrent
+      : allCurrent
         ? { state: t.state === "fail" ? "past" : "ok", title: "Running version is up to date" }
-        : { state: "idle", title: places.length ? "Not compared yet" : "Running version not recorded" };
+        : { state: "idle", title: places.length ? "Not every place could be compared" : "Running version not recorded" };
 
     return [
       { label: "Merged", ...merged },
@@ -127,7 +129,7 @@
     const steps = trackSteps(r);
     const summary = steps.map((s) => `${s.label}: ${s.title}`).join(". ");
     return `<ol class="ov-track" aria-label="${esc(`Delivery progress. ${summary}`)}">${steps.map((s) =>
-      `<li class="ov-step is-${s.state}" title="${esc(`${s.label} — ${s.title}`)}"><span class="ov-step-mark" aria-hidden="true">${STEP_ICON[s.state]}</span><span class="ov-step-name">${s.label}</span></li>`
+      `<li class="ov-step is-${s.state}" title="${esc(`${s.label}: ${s.title}`)}"><span class="ov-step-mark" aria-hidden="true">${STEP_ICON[s.state]}</span><span class="ov-step-name">${s.label}</span></li>`
     ).join("")}</ol>`;
   }
 

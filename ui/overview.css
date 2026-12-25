@@ -545,6 +545,8 @@ html[data-theme] .workspace.workbench-grid.is-overview .inspector.side-col,
   font-weight: 600;
   color: var(--text-2);
 }
+.ov-later summary::before { content: "▸ "; }
+.ov-later[open] summary::before { content: "▾ "; }
 .ov-later summary:hover { background: var(--surface-3); color: var(--text-1); }
 .ov-later li { margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--hair); }
 .ov-places li + li { margin-top: 8px; }

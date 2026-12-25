@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 import io
 import os
 import sys
+import time
 import unittest
 from unittest.mock import patch
 
@@ -22,8 +23,12 @@ class WorkItemTests(unittest.TestCase):
 
     def post(self, who, *a, **kw):
         os.environ["LATCHCREW_AGENT"] = who
-        try: return self.bus.post(who, *a, **kw)
+        try: mid = self.bus.post(who, *a, **kw)
         finally: os.environ.pop("LATCHCREW_AGENT", None)
+        # Two posts can fall on one tick of the Windows clock; their file times must still tell which came first.
+        self.written = max(getattr(self, "written", 0) + 0.001, time.time())
+        if mid: os.utime(self.fixture.tmp / "msgs" / f"{mid}.md", (self.written, self.written))
+        return mid
 
     def items(self): return {i["id"]: i for i in self.bridge.get_snapshot()["workItems"]}
 
