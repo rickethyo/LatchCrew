@@ -458,6 +458,23 @@ class Graph:
         return {"runs": summary, "run": full, "looseNotes": [m.id for m in loose][-60:], "looseCount": len(loose),
                 "latest": self._stamp(max((m.t for m in self.msgs), default=None))}
 
+    def steps(self):
+        """Every run with its boxes in short, newest first: what the All Projects rows are worked out from."""
+        said = self._messages()
+        runs = sorted((self._run(root, keys, said) for root, keys in self.runs.items()), key=lambda r: r["updated"], reverse=True)
+        out = []
+        for r in runs:
+            rounds = [x for lane in r["lanes"] for b in lane["boxes"] for x in b["rounds"]]
+            first = min(rounds, key=lambda x: x.start, default=None)
+            out.append({"id": r["id"], "title": r["title"], "asked": self._title(first) if first else r["title"], "state": r["state"],
+                        "given": bool(first) and (first.m.kind == "handoff" or first.sender == "R"),
+                        "updated": r["updated"], "prs": r["prs"], "steps": r["steps"], "boxes": [
+                            {"role": b["role"], "who": b["who"], "title": self._box_title(b), "state": b["state"], "label": b["label"],
+                             "pr": b["pr"], "line": self._line(b), "id": next((row["id"] for row in reversed(b["rows"]) if row["id"]), ""),
+                             "start": b["rows"][-1]["start"] if b["rows"] else b["start"], "end": b["rows"][-1]["end"] if b["rows"] else None}
+                            for lane in r["lanes"] for b in lane["boxes"]]})
+        return out
+
     def _stamp(self, t):
         return t.strftime("%Y-%m-%dT%H:%M:%SZ") if t else ""
 

@@ -1,0 +1,283 @@
+/* The Projects tab: one row for each project, and what needs the owner in any of them.
+   The bridge works the rows out (get_overview); this file draws them, keeps the owner's notes and resumes a project. */
+(function () {
+  "use strict";
+  const RECHECK_MS = 20000;         // open tab: states change without a message, and a GitHub check may have finished
+  const BADGE_MS = 300000;          // closed tab: often enough for the count on the tab
+  const KIND = { decision: "Decision", approval: "Approval", deployment: "Deployment" };
+  const MARK = { merged: "Merged", released: "Released", reviewed: "Reviewed" };
+
+  let ctx = null, data = null, visible = false, busy = false, again = false, force = false, failed = "";
+  let lastLoad = 0, lastKey = "", lastSig = "", editing = null, answer = null, resuming = "", refused = null;
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => ctx.esc(s);
+  const nameOf = (letter) => ctx.party(letter).name;
+  const rowOf = (pid) => data && data.rows.find((r) => r.id === pid);
+  const button = (cls, attrs, text) => `<button type="button" class="mini-btn ${cls}" ${attrs}>${text}</button>`;
+
+  function avatar(letter) {
+    return `<span class="id-monogram flow-ava" style="background:${ctx.color(letter)}" aria-hidden="true">${esc((nameOf(letter)[0] || "?").toUpperCase())}</span>`;
+  }
+
+  function ago(iso) {
+    const age = iso ? ctx.age(iso) : "";
+    return !age || age === "just now" ? age : `${age} ago`;
+  }
+
+  /** Only web addresses from the bridge become links. */
+  function link(url, text) {
+    return /^https:\/\//.test(url || "") ? `<a class="md-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text;
+  }
+
+  // ---- data ----
+  async function load() {
+    if (busy) { again = true; return; }
+    busy = true; lastLoad = Date.now();
+    const forced = force;
+    force = false;
+    try {
+      const res = await ctx.fetchOverview(forced);
+      failed = res && res.ok === false ? res.output || "The project list could not be read." : "";
+      if (res && res.ok !== false) data = res;
+    } catch (err) {
+      console.error("overview error:", err);
+      failed = "The projects could not be read.";
+    } finally {
+      busy = false;
+      render();
+      if (again) { again = false; load(); }
+    }
+  }
+
+  // ---- drawing ----
+  function render() {
+    const badge = $("ov-tab-count"), n = data ? data.needs.length : 0;
+    badge.hidden = !n; badge.textContent = String(n);
+    if (!visible) return;
+    $("ov-check").disabled = Boolean(data && data.checking);
+    $("ov-check").textContent = data && data.checking ? "Checking…" : "Check now";
+    if (editing) return;            // never under the cursor of an edit
+    const sig = JSON.stringify([data, failed, resuming, refused, [..."ASGPXLR"].map(nameOf), Math.floor(Date.now() / 60000)]);
+    if (sig === lastSig) return;
+    lastSig = sig;
+    const pane = $("work-pane-overview"), focus = focusKey(document.activeElement), open = openLists();
+    $("ov-needs").innerHTML = needsHtml();
+    $("ov-rows").innerHTML = rowsHtml(open);
+    ctx.wire(pane);
+    if (focus) { const el = [...pane.querySelectorAll("[data-ov]")].find((x) => focusKey(x) === focus); if (el) el.focus({ preventScroll: true }); }
+  }
+
+  const focusKey = (el) => el && el.dataset && el.dataset.ov ? [el.dataset.ov, el.dataset.pid, el.dataset.field, el.dataset.n].join("|") : "";
+  const openLists = () => new Set([...document.querySelectorAll("#ov-rows details[open]")].map((d) => d.dataset.pid));
+
+  function needsHtml() {
+    if (!data) return `<p class="ov-calm">${esc(failed || "Reading your projects…")}</p>`;
+    if (!data.needs.length) return `<p class="ov-calm"><b>Nothing needs you right now.</b> ${data.checking ? "Still checking GitHub." : ""}</p>`;
+    return `<ul class="ov-need-list">${data.needs.map((n, i) => `
+      <li class="ov-need is-${esc(n.kind)}">
+        <span class="ov-kind">${KIND[n.kind] || "Note"}</span>
+        <span class="ov-need-text"><b>${esc(n.projectName)}</b> ${esc(n.text)}${n.detail ? `<span class="ov-sub">${esc(n.detail)}</span>` : ""}</span>
+        <span class="ov-need-when">${esc(ago(n.at))}</span>
+        ${n.url ? `<a class="mini-btn" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">Open PR ${esc(n.pr)}</a>` : ""}
+        ${button("ov-go", `data-ov="need" data-n="${i}"`, n.kind === "decision" && !n.pr ? "Answer" : "Resume")}
+      </li>`).join("")}</ul>`;
+  }
+
+  function rowsHtml(open) {
+    if (!data) return "";
+    if (!data.rows.length) return `<div class="flow-empty"><b>No projects yet.</b><p>Open a repository folder to add your first one.</p>${button("", 'data-ov="projects"', "Open Projects")}</div>`;
+    const head = ["Project", "Current goal", "Latest milestone", "Next action", "Running version"];
+    return `<table class="ov-table" role="table"><thead role="rowgroup"><tr role="row">${head.map((h) => `<th scope="col" role="columnheader">${h}</th>`).join("")}</tr></thead>
+      ${data.rows.map((r) => `<tbody role="rowgroup" class="ov-row${r.active ? " is-active" : ""}">
+        <tr role="row">
+          <th scope="row" role="rowheader" class="ov-name">${nameHtml(r)}</th>
+          ${[goalHtml(r), milestoneHtml(r), nextHtml(r, open.has(r.id)), runningHtml(r)].map((html, i) => `<td role="cell"><span class="ov-label" aria-hidden="true">${head[i + 1]}</span>${html}</td>`).join("")}
+        </tr>
+        <tr role="row" class="ov-note"><td role="cell" colspan="5">${noteHtml(r)}</td></tr>
+      </tbody>`).join("")}</table>`;
+  }
+
+  function nameHtml(r) {
+    const checked = r.problem ? `<span class="ov-sub is-warn">${esc(r.problem)}</span>` : "";
+    const when = r.checkedAt ? `Checked ${ago(r.checkedAt)}` : data.checking ? "Checking…" : "Not checked yet";
+    return `<span class="ov-title">${esc(r.name)}</span>
+      ${r.active ? `<span class="ov-chip is-on">Agents are here</span>` : ""}
+      ${r.live.length ? `<span class="ov-sub">${esc(r.live.map(nameOf).join(" and "))} working</span>` : r.lastMessage ? `<span class="ov-sub">Last message ${esc(ago(r.lastMessage))}</span>` : ""}
+      <span class="ov-sub">${esc(when)}</span>${checked}${r.found ? "" : `<span class="ov-sub is-warn">Its folder was not found.</span>`}`;
+  }
+
+  function goalHtml(r) {
+    const g = r.goal, edit = data.readonly ? "" : button("ov-edit", `data-ov="edit" data-field="goal" data-pid="${esc(r.id)}" aria-label="${g.source === "you" ? "Edit" : "Set"} the goal of ${esc(r.name)}"`, g.source === "you" ? "Edit" : "Set goal");
+    if (!g.text) return `<span class="ov-none">No goal known.</span> ${edit}`;
+    return `<span class="ov-text ov-clamp" title="${esc(g.text)}">${esc(g.text)}</span><span class="ov-sub">${g.source === "you" ? `Set by you ${esc(ago(g.at))}` : "Guessed from messages"} ${edit}</span>`;
+  }
+
+  function milestoneHtml(r) {
+    const m = r.milestone, t = r.tests;
+    const main = m.text ? `<span class="ov-text">${link(m.url, esc(m.text))}</span><span class="ov-sub">${MARK[m.kind] || ""} ${esc(ago(m.at))}${m.by ? ` by ${esc(nameOf(m.by))}` : ""}</span>`
+      : `<span class="ov-none">Nothing recorded yet.</span>`;
+    const tone = { pass: "ok", fail: "bad", none: "warn", before: "warn" }[t.state] || "";
+    return main + (t.text ? `<span class="ov-sub ov-tests ov-clamp${tone ? ` is-${tone}` : ""}" title="${esc(t.text)}">${esc(t.text)}${t.by ? ` (${esc(nameOf(t.by))})` : ""}</span>` : "");
+  }
+
+  function actionHtml(a) {
+    const who = a.who ? `${avatar(a.who)}<span class="ov-who">${a.who === "R" ? "You" : esc(nameOf(a.who))}</span>` : "";
+    return `<span class="ov-action">${who}<span class="ov-text">${link(a.url, esc(a.text))}</span></span>${a.detail ? `<span class="ov-sub">${esc(a.detail)}</span>` : ""}`;
+  }
+
+  function nextHtml(r, open) {
+    if (!r.next) return `<span class="ov-none">${r.checkedAt || !r.github ? "Nothing is waiting." : "Not known until GitHub is checked."}</span>`;
+    const hidden = r.more - r.later.length;
+    return actionHtml(r.next) + (r.more ? `<details class="ov-later" data-pid="${esc(r.id)}"${open ? " open" : ""}><summary>${r.more} more</summary>
+      <ul>${r.later.map((a) => `<li>${actionHtml(a)}</li>`).join("")}${hidden > 0 ? `<li class="ov-sub">and ${hidden} more in Work</li>` : ""}</ul></details>` : "");
+  }
+
+  function runningHtml(r) {
+    const tone = { current: "ok", behind: "warn", diverged: "warn" };
+    const places = r.running.map((p) => {
+      if (p.source === "report") {
+        const later = p.pulls.length ? ` ${p.pulls.length === 1 ? `PR ${esc(p.pulls[0])} merged` : `${p.pulls.length} pull requests merged`} after that.` : "";
+        return `<li><span class="ov-text ov-clamp" title="${esc(p.text)}">${esc(p.text)}</span><span class="ov-sub">Last install report, ${esc(ago(p.at))} by ${esc(nameOf(p.by))}.${later}</span></li>`;
+      }
+      const build = p.commit ? p.commit.slice(0, 7) : p.version;
+      return `<li><span class="ov-text">${esc(p.where)} <code>${esc(build)}</code></span><span class="ov-chip${tone[p.state] ? ` is-${tone[p.state]}` : ""}">${esc(p.text)}</span>
+        ${p.at ? `<span class="ov-sub">Recorded ${esc(ago(p.at))} by ${p.by === "R" ? "you" : esc(nameOf(p.by))}</span>` : ""}</li>`;
+    }).join("");
+    const add = data.readonly ? "" : button("ov-edit", `data-ov="edit" data-field="running" data-pid="${esc(r.id)}" aria-label="Record what runs where for ${esc(r.name)}"`, "Record");
+    return (places ? `<ul class="ov-places">${places}</ul>` : `<span class="ov-none">Not recorded.</span> `) + add;
+  }
+
+  /** The note, and Resume beside it: read where you were, then go there. */
+  function noteHtml(r) {
+    const n = r.note, edit = data.readonly ? "" : button("ov-edit", `data-ov="edit" data-field="note" data-pid="${esc(r.id)}" aria-label="${n.text ? "Edit" : "Add"} the note for ${esc(r.name)}"`, n.text ? "Edit" : "Add a note");
+    return `<span class="ov-left">Where you left off</span> ${n.text ? `<span class="ov-text">${esc(n.text)}</span> <span class="ov-sub">${esc(ago(n.at))}</span>` : `<span class="ov-none">No note yet.</span>`} ${edit}
+      ${r.found ? button("ov-resume", `data-ov="resume" data-pid="${esc(r.id)}"${resuming ? " disabled" : ""} aria-label="Resume ${esc(r.name)}"`, resuming === r.id ? "Switching…" : "Resume") : ""}
+      ${refused && refused.pid === r.id ? `<p class="ov-refused" role="status">${esc(refused.text)}${refused.url ? ` ${link(refused.url, `Open PR ${esc(refused.pr)}`)}` : ""}</p>` : ""}`;
+  }
+
+  // ---- editing in place ----
+  function startEdit(btn) {
+    const r = rowOf(btn.dataset.pid), field = btn.dataset.field, cell = btn.closest("td");
+    if (!r || !cell) return;
+    editing = { pid: r.id, field };
+    const input = (name, label, value, max) => `<label class="ov-field"><span>${label}</span><input type="text" class="form-control" name="${name}" maxlength="${max}" value="${esc(value)}" autocomplete="off" /></label>`;
+    const fields = field === "running"
+      ? input("where", "Where it runs", (r.running.find((p) => p.source === "record") || {}).where || "", 60) + input("build", "Commit or version (empty if nothing runs there now)", "", 60)
+      : input("text", field === "goal" ? "What you are trying to accomplish (empty to go back to the guess)" : "Where you left off", field === "goal" ? (r.goal.source === "you" ? r.goal.text : "") : r.note.text, 200);
+    cell.innerHTML = `<form class="ov-form">${fields}<span class="ov-form-row"><button type="submit" class="btn btn-primary btn-xs">Save</button><button type="button" class="btn btn-ghost btn-xs" data-ov="cancel">Cancel</button><span class="ov-sub is-warn" role="alert"></span></span></form>`;
+    const first = cell.querySelector("input");
+    if (first) { first.focus(); first.select(); }
+  }
+
+  function endEdit() {
+    const was = editing;
+    editing = null; lastSig = "";
+    render();
+    const btn = was && document.querySelector(`#ov-rows [data-ov="edit"][data-field="${was.field}"][data-pid="${was.pid}"]`);
+    if (btn) btn.focus({ preventScroll: true });
+  }
+
+  async function saveEdit(form) {
+    const { pid, field } = editing, value = (name) => form.elements[name].value.trim();
+    const res = await (field === "running" ? ctx.recordRunning(pid, value("where"), value("build")) : ctx.saveNote(pid, field, value("text")));
+    if (!res || !res.ok) { form.querySelector('[role="alert"]').textContent = (res && res.output) || "Not saved."; return; }
+    await load();
+    endEdit();
+  }
+
+  // ---- resume ----
+  /** Switch to the project if the agents are elsewhere, then open what is next there. */
+  async function resume(pid, target) {
+    const r = rowOf(pid);
+    if (!r || resuming) return;
+    if (!r.active) {
+      resuming = pid; lastSig = ""; render();
+      let res = null;
+      try { res = await ctx.switchProject(pid); }
+      finally { resuming = ""; lastSig = ""; render(); }
+      if (!res || !res.ok) {   // stays in the row, with the pull request to read meanwhile
+        const pr = target && target.pr ? target : r.next || {};
+        refused = res && res.cancelled ? null : { pid, text: (res && res.output) || "The project was not switched.", pr: pr.pr, url: pr.url };
+        lastSig = ""; render();
+        return;
+      }
+      refused = null;
+      await ctx.refresh();
+    }
+    ctx.openTarget(target || r.next || (r.goal.id ? { id: r.goal.id } : null));
+  }
+
+  /** Asked before every switch: a line on where the current project was left. Resolves to false when cancelled. */
+  function leaving(from, to) {
+    if (!ctx || !$("leave-modal")) return Promise.resolve(true);
+    const old = rowOf(from.id), next = rowOf(to.id);
+    $("leave-title").textContent = `Switch from ${from.name} to ${to.name}`;
+    $("leave-label").textContent = `Where are you leaving ${from.name}?`;
+    $("leave-note").value = old ? old.note.text : "";
+    $("leave-next").innerHTML = next && (next.note.text || next.next)
+      ? `<b>${esc(to.name)}</b> ${esc(next.note.text ? `You wrote: ${next.note.text}` : `Next there: ${next.next.text}`)}` : "";
+    $("leave-error").textContent = "";
+    $("leave-modal").hidden = false;
+    $("leave-note").focus(); $("leave-note").select();
+    return new Promise((resolve) => {
+      if (answer) answer(false);
+      answer = (go) => { answer = null; $("leave-modal").hidden = true; resolve(go); };
+      answer.from = from.id; answer.was = old ? old.note.text : "";
+    });
+  }
+
+  async function leave() {
+    const done = answer, text = $("leave-note").value.trim();
+    if (!done) return;
+    if (text !== done.was) {
+      const res = await ctx.saveNote(done.from, "note", text);
+      if (!res || !res.ok) { $("leave-error").textContent = (res && res.output) || "The note was not saved."; return; }
+    }
+    done(true);
+    load();
+  }
+
+  function init(context) {
+    ctx = context;
+    const pane = $("work-pane-overview");
+    if (!pane) return;
+    pane.addEventListener("click", (e) => {
+      const el = e.target.closest("[data-ov]");
+      if (!el) return;
+      const what = el.dataset.ov;
+      if (what === "resume") resume(el.dataset.pid);
+      else if (what === "need") { const n = data.needs[Number(el.dataset.n)]; if (n) resume(n.project, n); }
+      else if (what === "edit" && !editing) startEdit(el);
+      else if (what === "cancel") endEdit();
+      else if (what === "projects") ctx.openProjects();
+      else if (what === "check") { force = true; load(); }
+    });
+    pane.addEventListener("submit", (e) => { e.preventDefault(); if (editing) saveEdit(e.target); });
+    pane.addEventListener("keydown", (e) => { if (e.key === "Escape" && editing) { e.preventDefault(); e.stopPropagation(); endEdit(); } });
+    $("leave-form").addEventListener("submit", (e) => { e.preventDefault(); leave(); });
+    // Every way out of the dialog that isn't "Switch" cancels: its buttons, Esc, or a click beside it.
+    $("leave-modal").addEventListener("click", (e) => { if (answer && (e.target.id === "leave-modal" || e.target.closest("[data-leave-cancel]"))) answer(false); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && answer) { e.preventDefault(); e.stopPropagation(); answer(false); } }, true);
+  }
+
+  window.LatchOverview = {
+    init, leaving,
+    /** Called on every refresh of the app. */
+    update(snap, forced) {
+      if (!ctx || !snap) return;
+      const key = [snap.busMessageCount, snap.activeProject && snap.activeProject.id, (snap.agents || []).map((a) => Number(Boolean(a.running))).join("")].join("|");
+      const wait = visible ? RECHECK_MS : BADGE_MS;
+      if (!data || (visible && (forced || key !== lastKey)) || (data.checking && Date.now() - lastLoad > 3000) || Date.now() - lastLoad > wait) { lastKey = key; load(); }
+      else render();
+    },
+    setVisible(on) {
+      if (!ctx || visible === on) return;
+      visible = on;
+      if (!on) { editing = null; return; }
+      lastSig = "";
+      render(); load();
+    },
+    count: () => (data ? data.rows.length : 0),
+  };
+})();

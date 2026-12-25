@@ -20,7 +20,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from app_version import VERSION
 from core import updater as release_updater
-from core.work_stages import StageCache
+from core.project_evidence import ProjectEvidence, running_places
+from core.work_stages import StageCache, _repo as github_repo
 
 import agent_permissions
 import agent_setup
@@ -31,6 +32,7 @@ import diagnostics
 import flow_graph
 import local_mods
 import party_names
+import project_overview
 import projects
 import ui_prefs
 import whats_new
@@ -92,6 +94,7 @@ class BusBridge:
         self._st = types.SimpleNamespace(topic=None, mute=set(), full=False)
         self._usage = agent_usage.UsageTracker()
         self._work_stages = StageCache()
+        self._evidence = ProjectEvidence()
         self._merged_prs: set[tuple[str, int]] = set()   # (project, PR) pairs GitHub confirmed as merged
         self._merges_known: bool | None = None   # False while the first check is still running
         self._prev_running: dict[str, bool] = {}
@@ -1015,8 +1018,6 @@ class BusBridge:
             project = self._bus.active_project() or {}
             pid = project.get("id") or ""
             shown = [m for m in msgs if self._bus.in_project(m, pid)]
-            running_ids: dict[str, set[str]] = {}
-            running = self._running_map(running_ids)
             try: hidden = set(json.loads(self._bus.rd(str(self._bus_dir / "state" / "feed-hidden.json"), "[]")))
             except (ValueError, TypeError): hidden = set()
             try: last_seen = datetime.fromisoformat(str(seen).replace("Z", "+00:00")) if seen else None
@@ -1024,16 +1025,95 @@ class BusBridge:
             if last_seen and last_seen.tzinfo is None: last_seen = last_seen.replace(tzinfo=timezone.utc)
             claims = [{"slug": c.slug, "ownerLetter": self._letter_of(c.owner)} for c in self._bus.claim_list()]
             graph = flow_graph.Graph(
-                shown, self._letter_of, active=self._bus.active_agents(), branches=self._project_branches(pid),
-                taken={x: self._bus.taken_ids(x) for x in AGENTS}, resolved=getattr(self._bus, "resolved_ids", set)(), open_asks=open_asks,
-                running=running, running_ids=running_ids, merged={pr for p, pr in self._merged_prs if p == pid},
-                claims=claims, checking=self._merges_known is False, now=datetime.now(timezone.utc), seen=last_seen)
+                shown, **self._graph_facts(), branches=self._project_branches(pid), open_asks=open_asks,
+                merged={pr for p, pr in self._merged_prs if p == pid}, claims=claims, checking=self._merges_known is False, seen=last_seen)
             flow = graph.build(run_id, hidden=hidden - open_ids)
             wanted = {m["id"] for m in flow["run"]["messages"]} | set(flow["run"]["notes"]) if flow["run"] else \
                 set(flow["looseNotes"]) if run_id == "notes" else set()
             revoked = self._bus.revoked_ids(msgs)
             rows = self._attach_receipts([self._serialize_msg(m, open_ids, revoked) for m in shown if m.id in wanted], shown)
             return {**flow, "checking": self._merges_known is False, "project": {"id": pid, "name": project.get("name") or pid}, "messages": {row["id"]: row for row in rows}}
+
+    def _graph_facts(self) -> dict:
+        """What every project's graph needs to know about the agents."""
+        running_ids: dict[str, set[str]] = {}
+        running = self._running_map(running_ids)
+        return {"letter": self._letter_of, "active": self._bus.active_agents(), "taken": {x: self._bus.taken_ids(x) for x in AGENTS},
+                "resolved": getattr(self._bus, "resolved_ids", set)(), "running": running, "running_ids": running_ids,
+                "now": datetime.now(timezone.utc)}
+
+    # ---- All Projects dashboard ----
+    def get_overview(self, force: bool = False) -> dict:
+        """One row for each project on the list, and what needs the owner in any of them. Changes nothing and never
+        waits for GitHub: the facts are the last ones read, and force asks for a new check in the background."""
+        with self._lock:
+            try: listed = projects.recent(self._bus_dir)
+            except (OSError, ValueError) as error: return {"ok": False, "output": str(error), "rows": [], "needs": [], "checking": False}
+            msgs, saved, shared = self._bus.load(), self._project_notes(), self._graph_facts()
+            known = {p["id"]: p for p in listed["projects"]}
+            own = {pid: [m for m in msgs if self._bus.in_project(m, pid)] for pid in known}
+            places = {pid: [{**p, "by": self._letter_of(p["by"])} for p in running_places(own[pid], pid)] for pid in known}
+            facts = self._evidence.read(list(known.values()), {pid: [p["commit"] for p in places[pid] if p.get("commit")] for pid in known},
+                                        force=bool(force))
+            rows = []
+            for pid, project in known.items():
+                asks, found = self._bus.open_asks(own[pid]), facts.get(pid) or {}
+                graph = flow_graph.Graph(own[pid], **shared, branches=self._project_branches(pid), open_asks=asks,
+                                         merged={pr["pr"] for pr in found.get("merged") or []} | {pr for p, pr in self._merged_prs if p == pid})
+                row = project_overview.row(project, own[pid], graph.steps(), self._letter_of, found, places[pid], saved.get(pid), asks,
+                                           shared["now"], self._running_app(project))
+                rows.append({**row, "active": project["active"], "found": project["found"]})
+            return {"ok": True, "rows": rows, "needs": project_overview.needs(rows), "checking": self._evidence.running(),
+                    "active": listed["active"], "readonly": self.readonly}
+
+    def _running_app(self, project) -> dict | None:
+        """This program is itself one of the things that run somewhere, when its own repository is on the list."""
+        if github_repo(project.get("remote")) != release_updater.DEFAULT_REPO.lower(): return None
+        return {"where": "This computer", "version": VERSION, "source": "app"}
+
+    def _project_notes(self) -> dict:
+        try: saved = json.loads(self._bus.rd(str(self._bus_dir / "state" / "project-notes.json"), "{}"))
+        except ValueError: return {}
+        return {k: v for k, v in saved.items() if isinstance(v, dict)} if isinstance(saved, dict) else {}
+
+    def save_project_note(self, pid: str, field: str, text: str) -> dict:
+        """The owner's own goal for a project, or the line on where they left off. An empty text removes it."""
+        if self.readonly: return {"ok": False, "output": "Read-only preview mode."}
+        text = " ".join(str(text or "").split())
+        if field not in ("goal", "note"): return {"ok": False, "output": "Choose the goal or the note."}
+        if len(text) > 200: return {"ok": False, "output": f"Keep it to 200 characters; this is {len(text)}."}
+        with self._lock:
+            try:
+                if pid not in {p["id"] for p in projects.load(self._bus_dir)["projects"]}: raise ValueError("No such project.")
+                path = str(self._bus_dir / "state" / "project-notes.json")
+                saved = json.loads(self._bus.rd(path, "{}"))
+                if not isinstance(saved, dict): raise ValueError("The project notes could not be read, so nothing was changed.")
+                entry = saved[pid] if isinstance(saved.get(pid), dict) else {}
+                if text: entry[field] = {"text": text, "at": self._iso(self._bus.now())}
+                else: entry.pop(field, None)
+                saved[pid] = entry
+                self._bus.wr(path, json.dumps(saved, indent=2))
+                return {"ok": True, "output": "Saved." if text else "Removed."}
+            except (OSError, ValueError) as error:
+                return {"ok": False, "output": str(error)}
+
+    def record_running(self, pid: str, where: str, build: str) -> dict:
+        """The owner says what runs in one place: a commit, a version, or (empty) nothing any more. The same record as
+        `bus.py running`, a note that wakes nobody."""
+        if self.readonly: return {"ok": False, "output": "Read-only preview mode."}
+        where, build = " ".join(str(where or "").split()), str(build or "").strip()
+        if not where or len(where) > 60: return {"ok": False, "output": "Say where it runs, in up to 60 characters."}
+        if len(build) > 60 or len(build.split()) > 1: return {"ok": False, "output": "Give one commit or one version, without spaces."}
+        commit = build.lower() if re.fullmatch(r"(?=.*[a-f])[0-9a-f]{7,40}", build, re.I) else ""
+        with self._lock:
+            try:
+                if pid not in {p["id"] for p in projects.load(self._bus_dir)["projects"]}: raise ValueError("No such project.")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    mid = self._bus.post("R", "all", "fyi", f"Running on {where}" if build else f"Stopped running on {where}", topic="running",
+                                         extra={"project": pid, "work": "none", "runs-on": where, "commit": commit, "version": "" if commit else build})
+                return {"ok": True, "id": mid, "output": "Recorded."}
+            except (Exception, SystemExit) as error:
+                return {"ok": False, "output": str(error)}
 
     def _project_branches(self, pid: str) -> dict[str, str]:
         found = next((p for p in self._bus.known_projects() if p["id"] == pid), {}) if pid else {}

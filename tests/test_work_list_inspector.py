@@ -119,8 +119,8 @@ while ((m = idRe.exec(html)) !== null) {
   elements.set(id, el);
 }
 
-const workTabBtns = ["flow", "work", "runs", "releases"].map((tab) => {
-  const btn = makeEl(`work-tab-${tab}`, "button", tab === "flow" ? "work-tab active" : "work-tab");
+const workTabBtns = ["overview", "flow", "work", "runs", "releases"].map((tab) => {
+  const btn = makeEl(`work-tab-${tab}`, "button", tab === "overview" ? "work-tab active" : "work-tab");
   btn.dataset.workTab = tab;
   return btn;
 });
@@ -515,7 +515,7 @@ function assert(cond, msg) {
 }
 
 // 1. Work renders stages including blocked & merged/not-released
-workTabBtns[1].click();
+workTabBtns[2].click();
 assert(elements.get("work-pane-work").hidden === false, "The Work tab must show the Work pane");
 const workHtml = elements.get("work-list").innerHTML;
 assert(workHtml.includes("Waiting on you"), "R1 should show Waiting on you chip");
@@ -690,7 +690,7 @@ Promise.resolve().then(async () => {
   assert(elements.get("inspector-item-view").hidden === false && elements.get("inspector-triage-view").hidden === true, "Inspector tab should return to Work Item view");
 
   // 9. Active Claims visibility across header pill, Crew Rail badges, and Work Claims strip (R146)
-  workTabBtns[1].click(); // Back to Work tab
+  workTabBtns[2].click(); // Back to Work tab
   const statClaimsEl = elements.get("stat-claims");
   assert(statClaimsEl.textContent.includes("2 Claims"), "Header claims pill should report active claim count: " + statClaimsEl.textContent);
   const agentsHtml = elements.get("agent-grid").innerHTML;

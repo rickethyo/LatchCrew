@@ -6,6 +6,7 @@
   <title>LatchCrew</title>
   <link rel="stylesheet" href="style.css" />
   <link rel="stylesheet" href="flow.css" />
+  <link rel="stylesheet" href="overview.css" />
 </head>
 <body>
   <canvas id="turnhub-ambient-canvas" class="turnhub-ambient-canvas" aria-hidden="true"></canvas>
@@ -122,15 +123,28 @@
             <button type="button" class="stat-pill stat-needs stat-btn" id="stat-needs" title="Click to jump to top Needs You item">All Clear</button>
           </div>
           <div class="work-tabs" id="work-tabs" role="tablist" aria-label="Workbench views">
-            <button type="button" class="work-tab active" role="tab" data-work-tab="flow" aria-selected="true">Flow</button>
+            <button type="button" class="work-tab active" role="tab" data-work-tab="overview" aria-selected="true">Projects <span class="work-tab-count" id="ov-tab-count" title="Waiting for you in all projects" hidden>0</span></button>
+            <button type="button" class="work-tab" role="tab" data-work-tab="flow" aria-selected="false">Flow</button>
             <button type="button" class="work-tab" role="tab" data-work-tab="work" aria-selected="false">Work <span class="work-tab-count" id="work-tab-count" hidden>0</span></button>
             <button type="button" class="work-tab" role="tab" data-work-tab="runs" aria-selected="false">Runs <span class="work-tab-dot" id="work-runs-dot" hidden></span></button>
             <button type="button" class="work-tab" role="tab" data-work-tab="releases" aria-selected="false">Releases</button>
           </div>
         </div>
 
+        <!-- Projects tab: every project at a glance (overview.js) -->
+        <div class="work-pane ov-pane" id="work-pane-overview" data-work-pane="overview" role="tabpanel">
+          <section aria-labelledby="ov-needs-title">
+            <div class="ov-head">
+              <h3 id="ov-needs-title">Needs you</h3>
+              <button type="button" class="mini-btn" id="ov-check" data-ov="check" title="Ask GitHub and your folders again">Check now</button>
+            </div>
+            <div id="ov-needs"></div>
+          </section>
+          <section id="ov-rows" aria-label="All projects"></section>
+        </div>
+
         <!-- Flow tab: the graph (flow.js) or the full log of messages -->
-        <div class="flow-bar" id="flow-bar">
+        <div class="flow-bar" id="flow-bar" hidden>
           <div class="work-view-switcher" role="group" aria-label="Show the work as">
             <button type="button" class="work-view-btn active" data-flow-mode="flow" aria-pressed="true" title="Work as connected steps">Graph</button>
             <button type="button" class="work-view-btn" data-flow-mode="conversation" aria-pressed="false" title="Every message, newest last (Ctrl+K searches it)">Full log</button>
@@ -138,7 +152,7 @@
           <div class="flow-runs" id="flow-runs" role="group" aria-label="Runs"></div>
           <select class="select-compact" id="flow-older" aria-label="Open an older run" hidden></select>
         </div>
-        <div class="work-pane flow-pane" id="work-pane-flow" data-work-pane="flow" role="tabpanel">
+        <div class="work-pane flow-pane" id="work-pane-flow" data-work-pane="flow" role="tabpanel" hidden>
           <div class="flow-since" id="flow-since" role="status"></div>
           <div class="flow-view" id="flow-view"><div class="flow-empty">Loading…</div></div>
         </div>
@@ -1033,6 +1047,28 @@
     </div>
   </div>
 
+  <!-- Before a project switch: where was the current one left? (overview.js) -->
+  <div class="modal-backdrop" id="leave-modal" hidden>
+    <div class="modal-surface" role="dialog" aria-modal="true" aria-labelledby="leave-title">
+      <form id="leave-form">
+        <div class="modal-head">
+          <h2 class="modal-title" id="leave-title">Switch project</h2>
+          <button type="button" class="modal-close" data-leave-cancel title="Cancel (Esc)">✕</button>
+        </div>
+        <div class="modal-body ov-leave">
+          <label class="ov-field"><span id="leave-label">Where are you leaving off?</span>
+            <input type="text" class="form-control" id="leave-note" maxlength="200" autocomplete="off" placeholder="One line for when you come back" /></label>
+          <p class="ov-sub" id="leave-next"></p>
+          <p class="ov-sub is-warn" id="leave-error" role="alert"></p>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" data-leave-cancel>Cancel</button>
+          <button type="submit" class="btn btn-primary">Switch</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Command Palette Modal (Ctrl+Shift+P / Ctrl+P) -->
   <div class="modal-backdrop palette-backdrop" id="palette-modal" hidden>
     <div class="modal-surface palette-surface" role="dialog" aria-modal="true" aria-labelledby="palette-input">
@@ -1055,6 +1091,7 @@
   <script src="turnhub-ambient.js"></script>
   <script src="sync-progress.js"></script>
   <script src="flow.js"></script>
+  <script src="overview.js"></script>
   <script src="app.js"></script>
   <script src="projects.js"></script>
 </body>

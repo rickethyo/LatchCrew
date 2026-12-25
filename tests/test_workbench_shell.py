@@ -112,8 +112,8 @@ while ((m = idRe.exec(html)) !== null) {
 }
 
 // Create interactive tab buttons for #work-tabs and #side-tabs so click handlers bind
-const workTabBtns = ["flow", "work", "runs", "releases"].map((tab) => {
-  const btn = makeEl(`work-tab-${tab}`, "button", tab === "flow" ? "work-tab active" : "work-tab");
+const workTabBtns = ["overview", "flow", "work", "runs", "releases"].map((tab) => {
+  const btn = makeEl(`work-tab-${tab}`, "button", tab === "overview" ? "work-tab active" : "work-tab");
   btn.dataset.workTab = tab;
   return btn;
 });
@@ -313,15 +313,19 @@ function assert(cond, msg) {
   if (!cond) throw new Error("ASSERTION FAILED: " + msg);
 }
 
-// 1. Flow is the first view, with its own details beside it; every other pane is hidden
-assert(elements.get("work-pane-flow").hidden === false && elements.get("flow-bar").hidden === false, "Flow pane must be visible by default");
+// 1. The projects come first; Flow has its own details beside it; every other pane is hidden
+assert(elements.get("work-pane-overview").hidden === false && elements.get("workspace").classList.contains("is-overview"), "The Projects tab must open first, without the inspector");
+assert(elements.get("work-pane-flow").hidden === true && elements.get("flow-bar").hidden === true, "Flow must start hidden");
+assert(elements.get("work-col-title").textContent === "All projects", "Work column title should start as All projects");
+workTabBtns[1].click(); // Flow
+assert(elements.get("work-pane-flow").hidden === false && elements.get("flow-bar").hidden === false && !elements.get("workspace").classList.contains("is-overview"), "The Flow tab must show the graph beside the inspector");
 assert(elements.get("inspector-flow-view").hidden === false && elements.get("inspector-item-view").hidden === true, "Flow must show the selected step in the inspector");
-assert(elements.get("work-col-title").textContent === "Flow", "Work column title should start as Flow");
+assert(elements.get("work-col-title").textContent === "Flow", "Work column title should follow to Flow");
 assert(elements.get("work-pane-work").hidden === true, "Work pane must start hidden");
 assert(elements.get("work-pane-conversation").hidden === true, "Full log must start hidden");
 assert(elements.get("work-pane-runs").hidden === true, "Runs pane must start hidden");
 assert(elements.get("work-pane-releases").hidden === true, "Releases pane must start hidden");
-workTabBtns[1].click(); // Work
+workTabBtns[2].click(); // Work
 assert(elements.get("work-pane-work").hidden === false && elements.get("work-pane-flow").hidden === true && elements.get("flow-bar").hidden === true, "Work tab should show only the Work pane");
 assert(elements.get("inspector-flow-view").hidden === true && elements.get("inspector-item-view").hidden === false, "Work must show the selected work item in the inspector");
 assert(elements.get("work-col-title").textContent === "Work", "Work column title should follow the tab");
@@ -362,11 +366,11 @@ assert(elements.get("strip-msg-count").textContent === "3 messages", "Status str
 elements.get("btn-strip-conversation").click(); // Full log, inside the Flow tab
 assert(elements.get("work-pane-conversation").hidden === false && elements.get("work-pane-work").hidden === true, "The strip link should show the full log");
 assert(elements.get("work-col-title").textContent === "Full log", "Full log title should update");
-assert(workTabBtns[0].getAttribute("aria-selected") === "true" && elements.get("flow-bar").hidden === false, "The full log belongs to the Flow tab");
-workTabBtns[0].click(); // back to the graph
+assert(workTabBtns[1].getAttribute("aria-selected") === "true" && elements.get("flow-bar").hidden === false, "The full log belongs to the Flow tab");
+workTabBtns[1].click(); // back to the graph
 assert(elements.get("work-pane-flow").hidden === false && elements.get("work-pane-conversation").hidden === true, "The Flow tab should show the graph");
 
-workTabBtns[1].click(); // Work
+workTabBtns[2].click(); // Work
 assert(elements.get("work-pane-work").hidden === false && elements.get("work-pane-conversation").hidden === true, "Work tab should show work pane");
 assert(elements.get("work-col-title").textContent === "Work", "Work tab title should update");
 assert(elements.get("work-list").innerHTML.includes("Build workbench shell layout"), "Work list should display derived work item");
@@ -375,7 +379,7 @@ elements.get("stat-running").click(); // jumps to Runs
 assert(elements.get("work-pane-runs").hidden === false && elements.get("work-pane-work").hidden === true, "Clicking running pill should open Runs tab");
 assert(elements.get("work-col-title").textContent === "Live Runs", "Runs tab title should update");
 
-workTabBtns[3].click(); // Releases
+workTabBtns[4].click(); // Releases
 assert(elements.get("work-pane-releases").hidden === false, "Releases tab should show releases pane");
 
 elements.get("btn-strip-conversation").click(); // Full log again
@@ -439,6 +443,7 @@ class WorkbenchShellTests(unittest.TestCase):
             "work-col-meta",
             "work-tabs",
             "flow-bar",
+            "work-pane-overview",
             "work-pane-flow",
             "inspector-flow-view",
             "work-pane-conversation",
