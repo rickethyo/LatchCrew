@@ -6,6 +6,13 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("11.0.0", (
+        'LatchCrew opens on a new Projects tab. Each project has one row with its goal, latest milestone, next action and running version.',
+        'Needs you lists the decisions, approvals and deployments from every project that wait for you.',
+        'Each row shows how far the newest work got: merged, tested, released and running. A version that is behind is named.',
+        'Resume opens the pull request or work a project is waiting on. You can leave a one-line note when you switch projects.',
+        "The Flow tab replaces Conversation. It shows a project's work as connected steps, and Full log there still has every message.",
+    )),
     ("10.5.0", (
         "Each agent message is tagged with the work it belongs to, taken from the thread it answers or the sender's open handoff.",
         'When the work is unclear, the message stays untagged and the agent is asked to name it.',
