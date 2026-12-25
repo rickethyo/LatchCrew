@@ -71,40 +71,114 @@
   const focusKey = (el) => el && el.dataset && el.dataset.ov ? [el.dataset.ov, el.dataset.pid, el.dataset.field, el.dataset.n].join("|") : "";
   const openLists = () => new Set([...document.querySelectorAll("#ov-rows details[open]")].map((d) => d.dataset.pid));
 
+  const KIND_ICON = { decision: "?", approval: "✓", deployment: "↑" };
+  const STEP_ICON = { ok: "✓", past: "✓", warn: "!", bad: "✕", live: "◌", idle: "○" };
+  const TEST_ICON = { pass: "✓", reported: "✓", fail: "✕", none: "!", before: "!", running: "◌", unknown: "○" };
+  const RUN_ICON = { current: "✓", behind: "!", unreleased: "!", diverged: "!", unknown: "○" };
+  const isHttps = (url) => /^https:\/\//.test(url || "");
+
+  function trackSteps(r) {
+    const m = r.milestone || {}, t = r.tests || {}, places = r.running || [];
+    const states = places.map((p) => p.state);
+    const hasBehind = states.some((s) => s === "behind" || s === "diverged");
+    const hasUnreleased = states.some((s) => s === "unreleased");
+    const hasCurrent = states.some((s) => s === "current");
+    const stopped = hasBehind || hasUnreleased || t.state === "fail" || t.state === "none" || t.state === "before" || !hasCurrent;
+    const done = stopped ? "past" : "ok";
+
+    const merged = m.kind === "merged" || m.kind === "released"
+      ? { state: done, title: m.text || "Merged" }
+      : m.kind === "reviewed"
+        ? { state: "live", title: m.text || "Passed review, not merged yet" }
+        : { state: "idle", title: "Nothing merged yet" };
+
+    const tested = t.state === "pass" || t.state === "reported"
+      ? { state: done, title: t.text || "Tests passed" }
+      : t.state === "fail"
+        ? { state: "bad", title: t.text || "Checks failed" }
+        : t.state === "running"
+          ? { state: "live", title: t.text || "Checks running" }
+          : t.state === "none" || t.state === "before"
+            ? { state: "warn", title: t.text || "No test result on main" }
+            : { state: "idle", title: "Tests not checked yet" };
+
+    const released = hasUnreleased
+      ? { state: "warn", title: "Merged work is not in a release yet" }
+      : m.kind === "released" || places.some((p) => p.version && (p.state === "current" || p.state === "behind"))
+        ? { state: hasBehind ? "past" : done, title: m.kind === "released" ? m.text : "Released" }
+        : { state: "idle", title: "No release recorded" };
+
+    const badPlace = places.find((p) => p.state === "behind" || p.state === "diverged" || p.state === "unreleased");
+    const running = badPlace
+      ? { state: "warn", title: `${badPlace.where || "Running"}: ${badPlace.text}` }
+      : hasCurrent
+        ? { state: t.state === "fail" ? "past" : "ok", title: "Running version is up to date" }
+        : { state: "idle", title: places.length ? "Not compared yet" : "Running version not recorded" };
+
+    return [
+      { label: "Merged", ...merged },
+      { label: "Tested", ...tested },
+      { label: "Released", ...released },
+      { label: "Running", ...running },
+    ];
+  }
+
+  function trackHtml(r) {
+    const steps = trackSteps(r);
+    const summary = steps.map((s) => `${s.label}: ${s.title}`).join(". ");
+    return `<ol class="ov-track" aria-label="${esc(`Delivery progress. ${summary}`)}">${steps.map((s) =>
+      `<li class="ov-step is-${s.state}" title="${esc(`${s.label} — ${s.title}`)}"><span class="ov-step-mark" aria-hidden="true">${STEP_ICON[s.state]}</span><span class="ov-step-name">${s.label}</span></li>`
+    ).join("")}</ol>`;
+  }
+
   function needsHtml() {
-    if (!data) return `<p class="ov-calm">${esc(failed || "Reading your projects…")}</p>`;
-    if (!data.needs.length) return `<p class="ov-calm"><b>Nothing needs you right now.</b> ${data.checking ? "Still checking GitHub." : ""}</p>`;
+    if (!data) return `<p class="ov-calm${failed ? " is-warn" : ""}"><span class="ov-calm-mark" aria-hidden="true">${failed ? "!" : "◌"}</span><span>${esc(failed || "Reading your projects…")}</span></p>`;
+    if (!data.needs.length) return `<p class="ov-calm is-ok"><span class="ov-calm-mark" aria-hidden="true">✓</span><span><b>Nothing needs you right now.</b> ${data.checking ? "Still checking GitHub." : ""}</span></p>`;
     return `<ul class="ov-need-list">${data.needs.map((n, i) => `
       <li class="ov-need is-${esc(n.kind)}">
-        <span class="ov-kind">${KIND[n.kind] || "Note"}</span>
+        <span class="ov-kind"><span class="ov-mark" aria-hidden="true">${KIND_ICON[n.kind] || "•"}</span>${KIND[n.kind] || "Note"}</span>
         <span class="ov-need-text"><b>${esc(n.projectName)}</b> ${esc(n.text)}${n.detail ? `<span class="ov-sub">${esc(n.detail)}</span>` : ""}</span>
-        <span class="ov-need-when">${esc(ago(n.at))}</span>
-        ${n.url ? `<a class="mini-btn" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">Open PR ${esc(n.pr)}</a>` : ""}
-        ${button("ov-go", `data-ov="need" data-n="${i}"`, n.kind === "decision" && !n.pr ? "Answer" : "Resume")}
+        <span class="ov-need-actions">
+          ${ago(n.at) ? `<span class="ov-need-when">${esc(ago(n.at))}</span>` : ""}
+          ${isHttps(n.url) ? `<a class="mini-btn ov-pr-link" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${n.pr ? `Open PR ${esc(n.pr)}` : "Open link"}</a>` : ""}
+          ${button("ov-go", `data-ov="need" data-n="${i}"`, n.kind === "decision" && !n.pr ? "Answer" : "Resume")}
+        </span>
       </li>`).join("")}</ul>`;
   }
 
   function rowsHtml(open) {
     if (!data) return "";
-    if (!data.rows.length) return `<div class="flow-empty"><b>No projects yet.</b><p>Open a repository folder to add your first one.</p>${button("", 'data-ov="projects"', "Open Projects")}</div>`;
-    const head = ["Project", "Current goal", "Latest milestone", "Next action", "Running version"];
-    return `<table class="ov-table" role="table"><thead role="rowgroup"><tr role="row">${head.map((h) => `<th scope="col" role="columnheader">${h}</th>`).join("")}</tr></thead>
-      ${data.rows.map((r) => `<tbody role="rowgroup" class="ov-row${r.active ? " is-active" : ""}">
-        <tr role="row">
-          <th scope="row" role="rowheader" class="ov-name">${nameHtml(r)}</th>
-          ${[goalHtml(r), milestoneHtml(r), nextHtml(r, open.has(r.id)), runningHtml(r)].map((html, i) => `<td role="cell"><span class="ov-label" aria-hidden="true">${head[i + 1]}</span>${html}</td>`).join("")}
+    if (!data.rows.length) return `<div class="flow-empty ov-empty"><b>No projects yet.</b><p>Open a repository folder to add your first one.</p>${button("ov-empty-btn", 'data-ov="projects"', "Open Projects")}</div>`;
+    const head = ["Current goal", "Latest milestone", "Next action", "Running version"];
+    return `<div class="ov-projects-head"><h3>Projects <span class="ov-count">${data.rows.length}</span></h3></div>
+      <table class="ov-table" role="table"><thead role="rowgroup"><tr role="row">${head.map((h) => `<th scope="col" role="columnheader">${h}</th>`).join("")}</tr></thead>
+      ${data.rows.map((r) => `<tbody role="rowgroup" class="ov-row${r.active ? " is-active" : ""}${r.needs && r.needs.length ? " has-needs" : ""}">
+        <tr role="row" class="ov-card-head"><th scope="rowgroup" role="rowheader" colspan="4" class="ov-name">${nameHtml(r)}</th></tr>
+        <tr role="row" class="ov-card-body">
+          ${[goalHtml(r), milestoneHtml(r), nextHtml(r, open.has(r.id)), runningHtml(r)].map((html, i) => `<td role="cell"><span class="ov-label" aria-hidden="true">${head[i]}</span>${html}</td>`).join("")}
         </tr>
-        <tr role="row" class="ov-note"><td role="cell" colspan="5">${noteHtml(r)}</td></tr>
+        <tr role="row" class="ov-note"><td role="cell" colspan="4">${noteHtml(r)}</td></tr>
       </tbody>`).join("")}</table>`;
   }
 
   function nameHtml(r) {
-    const checked = r.problem ? `<span class="ov-sub is-warn">${esc(r.problem)}</span>` : "";
     const when = r.checkedAt ? `Checked ${ago(r.checkedAt)}` : data.checking ? "Checking…" : "Not checked yet";
-    return `<span class="ov-title">${esc(r.name)}</span>
-      ${r.active ? `<span class="ov-chip is-on">Agents are here</span>` : ""}
-      ${r.live.length ? `<span class="ov-sub">${esc(r.live.map(nameOf).join(" and "))} working</span>` : r.lastMessage ? `<span class="ov-sub">Last message ${esc(ago(r.lastMessage))}</span>` : ""}
-      <span class="ov-sub">${esc(when)}</span>${checked}${r.found ? "" : `<span class="ov-sub is-warn">Its folder was not found.</span>`}`;
+    const activity = r.live.length ? `${r.live.map(nameOf).join(" and ")} working` : r.lastMessage ? `Last message ${ago(r.lastMessage)}` : "";
+    return `<div class="ov-head-bar">
+      <div class="ov-id">
+        <span class="ov-title-row">
+          <span class="ov-title">${esc(r.name)}</span>
+          ${r.active ? `<span class="ov-chip is-on"><span class="ov-dot" aria-hidden="true"></span>Agents are here</span>` : ""}
+          ${r.found ? "" : `<span class="ov-chip is-warn"><span class="ov-mark" aria-hidden="true">!</span>Its folder was not found.</span>`}
+        </span>
+        <span class="ov-meta-row">
+          ${activity ? `<span class="ov-meta">${esc(activity)}</span>` : ""}
+          <span class="ov-meta">${esc(when)}</span>
+          ${r.problem ? `<span class="ov-meta is-warn"><span class="ov-mark" aria-hidden="true">!</span>${esc(r.problem)}</span>` : ""}
+        </span>
+      </div>
+      ${trackHtml(r)}
+    </div>`;
   }
 
   function goalHtml(r) {
@@ -117,12 +191,13 @@
     const m = r.milestone, t = r.tests;
     const main = m.text ? `<span class="ov-text">${link(m.url, esc(m.text))}</span><span class="ov-sub">${MARK[m.kind] || ""} ${esc(ago(m.at))}${m.by ? ` by ${esc(nameOf(m.by))}` : ""}</span>`
       : `<span class="ov-none">Nothing recorded yet.</span>`;
-    const tone = { pass: "ok", fail: "bad", none: "warn", before: "warn" }[t.state] || "";
-    return main + (t.text ? `<span class="ov-sub ov-tests ov-clamp${tone ? ` is-${tone}` : ""}" title="${esc(t.text)}">${esc(t.text)}${t.by ? ` (${esc(nameOf(t.by))})` : ""}</span>` : "");
+    const tone = { pass: "ok", reported: "ok", fail: "bad", none: "warn", before: "warn", running: "live" }[t.state] || "";
+    const mark = TEST_ICON[t.state] ? `<span class="ov-mark" aria-hidden="true">${TEST_ICON[t.state]}</span>` : "";
+    return main + (t.text ? `<span class="ov-sub ov-tests ov-clamp${tone ? ` is-${tone}` : ""}" title="${esc(t.text)}">${mark}${esc(t.text)}${t.by ? ` (${esc(nameOf(t.by))})` : ""}</span>` : "");
   }
 
   function actionHtml(a) {
-    const who = a.who ? `${avatar(a.who)}<span class="ov-who">${a.who === "R" ? "You" : esc(nameOf(a.who))}</span>` : "";
+    const who = a.who ? `${avatar(a.who)}<span class="ov-who${a.who === "R" ? " is-you" : ""}">${a.who === "R" ? "You" : esc(nameOf(a.who))}</span>` : "";
     return `<span class="ov-action">${who}<span class="ov-text">${link(a.url, esc(a.text))}</span></span>${a.detail ? `<span class="ov-sub">${esc(a.detail)}</span>` : ""}`;
   }
 
@@ -141,7 +216,7 @@
         return `<li><span class="ov-text ov-clamp" title="${esc(p.text)}">${esc(p.text)}</span><span class="ov-sub">Last install report, ${esc(ago(p.at))} by ${esc(nameOf(p.by))}.${later}</span></li>`;
       }
       const build = p.commit ? p.commit.slice(0, 7) : p.version;
-      return `<li><span class="ov-text">${esc(p.where)} <code>${esc(build)}</code></span><span class="ov-chip${tone[p.state] ? ` is-${tone[p.state]}` : ""}">${esc(p.text)}</span>
+      return `<li><span class="ov-text">${esc(p.where)} <code class="ov-build">${esc(build)}</code></span><span class="ov-chip${tone[p.state] ? ` is-${tone[p.state]}` : ""}"><span class="ov-mark" aria-hidden="true">${RUN_ICON[p.state] || "○"}</span>${esc(p.text)}</span>
         ${p.at ? `<span class="ov-sub">Recorded ${esc(ago(p.at))} by ${p.by === "R" ? "you" : esc(nameOf(p.by))}</span>` : ""}</li>`;
     }).join("");
     const add = data.readonly ? "" : button("ov-edit", `data-ov="edit" data-field="running" data-pid="${esc(r.id)}" aria-label="Record what runs where for ${esc(r.name)}"`, "Record");
@@ -151,9 +226,11 @@
   /** The note, and Resume beside it: read where you were, then go there. */
   function noteHtml(r) {
     const n = r.note, edit = data.readonly ? "" : button("ov-edit", `data-ov="edit" data-field="note" data-pid="${esc(r.id)}" aria-label="${n.text ? "Edit" : "Add"} the note for ${esc(r.name)}"`, n.text ? "Edit" : "Add a note");
-    return `<span class="ov-left">Where you left off</span> ${n.text ? `<span class="ov-text">${esc(n.text)}</span> <span class="ov-sub">${esc(ago(n.at))}</span>` : `<span class="ov-none">No note yet.</span>`} ${edit}
-      ${r.found ? button("ov-resume", `data-ov="resume" data-pid="${esc(r.id)}"${resuming ? " disabled" : ""} aria-label="Resume ${esc(r.name)}"`, resuming === r.id ? "Switching…" : "Resume") : ""}
-      ${refused && refused.pid === r.id ? `<p class="ov-refused" role="status">${esc(refused.text)}${refused.url ? ` ${link(refused.url, `Open PR ${esc(refused.pr)}`)}` : ""}</p>` : ""}`;
+    return `<div class="ov-note-bar">
+        <span class="ov-note-copy"><span class="ov-left">Where you left off</span> ${n.text ? `<span class="ov-text">${esc(n.text)}</span> <span class="ov-sub">${esc(ago(n.at))}</span>` : `<span class="ov-none">No note yet.</span>`} ${edit}</span>
+        ${r.found ? button("ov-resume", `data-ov="resume" data-pid="${esc(r.id)}"${resuming ? " disabled" : ""} aria-label="Resume ${esc(r.name)}"`, resuming === r.id ? "Switching…" : "Resume") : ""}
+      </div>
+      ${refused && refused.pid === r.id ? `<p class="ov-refused" role="status"><span class="ov-mark" aria-hidden="true">!</span>${esc(refused.text)}${refused.url ? ` ${link(refused.url, `Open PR ${esc(refused.pr)}`)}` : ""}</p>` : ""}`;
   }
 
   // ---- editing in place ----
