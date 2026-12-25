@@ -171,9 +171,31 @@ class OverviewTests(unittest.TestCase):
     # ---- the list on top ----
     def test_failed_checks_on_the_main_branch_are_a_next_action(self):
         row = self.row(facts(checks={"state": "fail", "url": "https://example.test/checks"}))
-        self.assertEqual((row["next"]["text"], row["next"]["who"], row["next"]["url"]),
-                         ("Fix the failed checks on aaaaaaa", "", "https://example.test/checks"))
-        self.assertEqual(row["needs"], [])
+        self.assertEqual((row["next"]["text"], row["next"]["kind"], row["next"]["url"]),
+                         ("Choose who fixes the failed checks on aaaaaaa", "decision", "https://example.test/checks"))
+        self.assertEqual(len(row["needs"]), 1)      # nobody has it yet, so the owner must hear of it
+
+    def test_a_pull_request_nobody_is_known_for_comes_to_the_owner(self):
+        for problem, text in (({"checks": "fail"}, "Fix the failing checks of PR 4"), ({"conflict": True}, "Resolve the conflicts of PR 4 with the main branch"),
+                              ({"review": "changes"}, "Answer the review of PR 4")):
+            needs = self.row(facts(open=[opened(4, branch="my-own-branch", **problem)]))["needs"]
+            self.assertEqual([(a["kind"], a["text"]) for a in needs], [("decision", text)])
+
+    def test_a_finished_review_with_findings_has_not_passed(self):
+        review = self.post("S", "A", "handoff", "Review PR 4", 11, purpose="review", pr="4", commit="00000004")
+        self.post("A", "S", "mini", "Review found four issues: a false passed-review milestone and more", 20, work=review, commit="00000004")
+        row = self.row(facts(open=[opened(4)], merged=[pull(3, 5)]))
+        self.assertEqual((row["milestone"]["kind"], row["next"]["kind"], row["next"]["text"]), ("merged", "decision", "Decide on PR 4 after its review"))
+        self.assertIn("found four issues", row["next"]["detail"])
+
+    def test_how_reviews_say_that_they_passed(self):
+        said = lambda line: overview.passed({"state": "done", "line": line})
+        for line in ("No findings in the requested changes.", "Re-review found no blocking issues; CI passes.", "PR 4 looks good: no blocking findings",
+                     "PR 4 approved: the wording matches the code", "Core review passed", "Verified clean in two browsers; 0 open findings."):
+            self.assertTrue(said(line), line)
+        for line in ("", "Closed", "Core review complete; two notes request two fixes before merge.", "Review complete; one finding sent in a separate handoff.",
+                     "Not approved yet", "Identified seven improvements", "Tests failed, otherwise it looks good"):
+            self.assertFalse(said(line), line)
 
     def test_needs_are_sorted_across_projects(self):
         a = {"id": "p1", "name": "One", "needs": [{"kind": "deployment", "at": at(1), "text": "x"}, {"kind": "approval", "at": at(9), "text": "y"}]}

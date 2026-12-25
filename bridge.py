@@ -21,7 +21,7 @@ from pathlib import Path
 from app_version import VERSION
 from core import updater as release_updater
 from core.project_evidence import ProjectEvidence, running_places
-from core.work_stages import StageCache, _repo as github_repo
+from core.work_stages import StageCache, _repo as github_repo, _run as run_quietly
 
 import agent_permissions
 import agent_setup
@@ -1104,16 +1104,24 @@ class BusBridge:
         where, build = " ".join(str(where or "").split()), str(build or "").strip()
         if not where or len(where) > 60: return {"ok": False, "output": "Say where it runs, in up to 60 characters."}
         if len(build) > 60 or len(build.split()) > 1: return {"ok": False, "output": "Give one commit or one version, without spaces."}
-        commit = build.lower() if re.fullmatch(r"(?=.*[a-f])[0-9a-f]{7,40}", build, re.I) else ""
         with self._lock:
             try:
-                if pid not in {p["id"] for p in projects.load(self._bus_dir)["projects"]}: raise ValueError("No such project.")
+                project = next((p for p in projects.load(self._bus_dir)["projects"] if p["id"] == pid), None)
+                if not project: raise ValueError("No such project.")
+                commit = build.lower() if self._is_commit(project, build) else ""
                 with contextlib.redirect_stdout(io.StringIO()):
                     mid = self._bus.post("R", "all", "fyi", f"Running on {where}" if build else f"Stopped running on {where}", topic="running",
                                          extra={"project": pid, "work": "none", "runs-on": where, "commit": commit, "version": "" if commit else build})
                 return {"ok": True, "id": mid, "output": "Recorded."}
             except (Exception, SystemExit) as error:
                 return {"ok": False, "output": str(error)}
+
+    def _is_commit(self, project, build) -> bool:
+        """Seven or more hex digits name a commit. Digits alone can also be a build number, so the project's checkout decides."""
+        if not re.fullmatch(r"[0-9a-f]{7,40}", build, re.I): return False
+        if not build.isdigit(): return True
+        path = project.get("path") or ""
+        return Path(path).is_dir() and run_quietly(path, "git", "--no-optional-locks", "cat-file", "-e", build + "^{commit}")[0] == 0
 
     def _project_branches(self, pid: str) -> dict[str, str]:
         found = next((p for p in self._bus.known_projects() if p["id"] == pid), {}) if pid else {}

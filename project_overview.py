@@ -37,6 +37,16 @@ def _plural(n, word):
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
+# A finished review is not yet a passed one: its own words have to say so.
+_PASSED = re.compile(r"\b(?:no|0) (?:[\w-]+ ){0,3}(?:findings?|issues?|blockers?|problems?)\b|\blooks? (?:good|correct|great)\b"
+                     r"|\b(?:approved|pass(?:ed|es)|ready to merge|verified clean)\b", re.I)
+_OBJECTS = re.compile(r"\bnot (?:yet )?(?:approved|ready|pass)|\bfound (?!no\b)|\bfail(?:s|ed)?\b|\brequests? (?:\w+ ){0,2}(?:fix|change)", re.I)
+
+
+def passed(review):
+    return review["state"] == "done" and bool(_PASSED.search(review["line"])) and not _OBJECTS.search(review["line"])
+
+
 def _pulls(prs):
     prs = [str(n) for n in sorted(prs)]
     return f"PR {prs[0]}" if len(prs) == 1 else f"PRs {', '.join(prs[:-1])} and {prs[-1]}"
@@ -60,7 +70,7 @@ def milestone(runs, facts):
     if out: found.append((out["at"], {"kind": "released", "text": f"{out['tag']} released", "url": out.get("url", ""), "by": ""}))
     for run in runs:
         for b in run["boxes"]:
-            if b["role"] == "review" and b["state"] == "done" and b["end"] and b["pr"] and b["pr"] not in merged:
+            if b["role"] == "review" and passed(b) and b["end"] and b["pr"] and b["pr"] not in merged:
                 found.append((_stamp(b["end"]), {"kind": "reviewed", "text": f"PR {b['pr']} passed review", "url": "", "by": b["who"]}))
     if not found: return {"kind": "", "text": "", "url": "", "by": "", "at": ""}
     at, best = max(found, key=lambda f: (f[0], f[1]["kind"] == "released"))
@@ -119,20 +129,23 @@ def running(msgs, letter, facts, places, app=None):
 def _pull_action(pr, runs, author):
     """(who, kind, text, detail) for an open pull request."""
     n, checks = pr["pr"], (pr.get("checks") or {}).get("state")
+    author, todo = (author, "") if author else (OWNER, "decision")      # nobody is known to work on it, so it comes to the owner
     boxes = [b for r in runs for b in r["boxes"] if b["pr"] == n]
     work, reviews = [b for b in boxes if b["role"] == "work"], [b for b in boxes if b["role"] == "review"]
     busy = next((b for b in work if b["state"] in ("live", "wait")), None)
     changes = pr.get("review") == "changes" or any(b["state"] == "changes" for b in reviews)
-    if pr.get("conflict"): return author, "", f"Resolve the conflicts of PR {n} with the main branch", pr["title"]
-    if checks == "fail": return author, "", f"Fix the failing checks of PR {n}", pr["title"]
+    if pr.get("conflict"): return author, todo, f"Resolve the conflicts of PR {n} with the main branch", pr["title"]
+    if checks == "fail": return author, todo, f"Fix the failing checks of PR {n}", pr["title"]
     if busy: return busy["who"], "", f"Finish the work on PR {n}", busy["title"]
     waiting = next((b for b in reviews if b["state"] in ("live", "wait", "quiet")), None)
     if waiting: return waiting["who"], "", f"Review PR {n}", pr["title"]
     stale = next((b for b in reviews if b["state"] == "stale"), None)
     if stale: return stale["who"], "", f"Review PR {n} again", "It changed after its review"
-    if changes: return author, "", f"Answer the review of PR {n}", pr["title"]
-    if pr.get("draft"): return author, "", f"Finish PR {n}, still a draft", pr["title"]
+    if changes: return author, todo, f"Answer the review of PR {n}", pr["title"]
+    if pr.get("draft"): return author, todo, f"Finish PR {n}, still a draft", pr["title"]
     if checks == "running": return "", "", f"Wait for the checks of PR {n}", pr["title"]
+    unclear = next((b for b in reviews if not passed(b)), None)
+    if pr.get("review") != "approved" and unclear: return OWNER, "decision", f"Decide on PR {n} after its review", unclear["line"] or pr["title"]
     if pr.get("review") == "approved" or reviews: return OWNER, "approval", f"Merge PR {n}", pr["title"]
     return OWNER, "decision", f"Review or merge PR {n}", f"{pr['title']}. Nobody was asked to review it."
 
@@ -165,7 +178,8 @@ def actions(project, runs, facts, places, asks, letter, now):
             f"It runs {has} without {_pulls(p['pulls'])}" if p["pulls"] else f"It runs {has}. {p['text']}", id=p["id"])
     checks, head = facts.get("checks") or {}, facts.get("head") or {}
     if checks.get("state") == "fail":
-        add(3, "", f"Fix the failed checks on {head.get('commit', '')[:7]}", "", head.get("at", ""), "Nobody has this yet.", url=checks.get("url", ""))
+        add(1, OWNER, f"Choose who fixes the failed checks on {head.get('commit', '')[:7]}", "decision", head.get("at", ""),
+            "The newest code on the main branch does not pass.", url=checks.get("url", ""))
     for r in runs:
         if now - r["updated"] > RECENT: continue
         for b in r["boxes"]:

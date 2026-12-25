@@ -69,6 +69,15 @@ class OverviewBridgeTests(unittest.TestCase):
         place = self.rows()[0]["bbbbbbbbbbbb"]["running"][0]
         self.assertEqual((place["version"], place["commit"]), ("26122303", ""))
 
+    def test_digits_alone_are_a_commit_only_when_the_checkout_knows_it(self):
+        from unittest.mock import patch
+        for known, expected in ((0, ("1234567", "")), (128, ("", "1234567"))):
+            with patch.object(test_bridge.sys.modules["bridge"], "run_quietly", return_value=(known, "")) as git:
+                self.bridge.record_running("aaaaaaaaaaaa", "Tablet", "1234567")
+            self.assertEqual(git.call_args[0][-1], "1234567^{commit}")
+            place = self.rows()[0]["aaaaaaaaaaaa"]["running"][0]
+            self.assertEqual((place["commit"], place["version"]), expected)
+
     def test_a_bad_record_posts_nothing(self):
         before = len(self.bus.load())
         for args in (("bbbbbbbbbbbb", "", "88d0000"), ("bbbbbbbbbbbb", "x" * 61, "88d0000"), ("bbbbbbbbbbbb", "VM", "two words"), ("cccccccccccc", "VM", "88d0000")):
