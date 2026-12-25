@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from itertools import batched
+import json
 from pathlib import Path
 import re
 import threading
@@ -167,12 +168,17 @@ def _github(run, repo, base):
 
 def _compare(run, repo, commit, head):
     if not re.fullmatch(r"[0-9a-fA-F]{7,40}", commit):
-        raise ValueError("Invalid running commit")
+        return "unknown", set()
     if commit.lower() == head:
         return "current", set()
     endpoint = f"repos/{repo}/compare/{commit}...{head}?per_page=100"
-    pages = _json(run, None, "api", "--hostname", "github.com", "--paginate", "--slurp", endpoint)
-    if not pages:
+    code, output = run(None, "gh", "api", "--hostname", "github.com", "--paginate", "--slurp", endpoint)
+    pages = json.loads(output) if output else []
+    # gh exits nonzero for HTTP errors but still writes GitHub's JSON response.
+    if (code == 1 and isinstance(pages, list) and len(pages) == 1
+            and isinstance(pages[0], dict) and pages[0].get("status") in (404, "404")):
+        return "unknown", set()
+    if code or not pages:
         raise ValueError("GitHub comparison unavailable")
     first = pages[0]
     if not first["base_commit"]["sha"].startswith(commit.lower()):
@@ -227,8 +233,10 @@ def _running_commits(run, repo, base, commits, head, merged):
     known_merges = {pr["commit"] for pr in merged}
     older, unavailable = _merged_for_commits(run, repo, base, compared - known_merges)
     pulls = sorted([*merged, *older], key=lambda pr: (pr["at"], pr["pr"]), reverse=True)
-    return {commit: {"state": state, "pulls": list(dict.fromkeys(pr["pr"] for pr in pulls if pr["commit"] in shas)),
-                     "count": len(shas)}
+    return {commit: _unknown_commit() if state == "unknown" else {
+                "state": state, "pulls": list(dict.fromkeys(pr["pr"] for pr in pulls if pr["commit"] in shas)),
+                "count": len(shas),
+            }
             for commit, (state, shas) in comparisons.items() if not shas & unavailable}
 
 
