@@ -6,6 +6,12 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("10.5.0", (
+        "Each agent message is tagged with the work it belongs to, taken from the thread it answers or the sender's open handoff.",
+        'When the work is unclear, the message stays untagged and the agent is asked to name it.',
+        "Progress notes stay in their work's project after you switch projects.",
+        'Handoffs can carry a short step name.',
+    )),
     ("10.4.4", (
         'The running badge disappears when the last agent finishes.',
         'Conversation and Recent Threads follow the active project. All projects shows the full message history.',
