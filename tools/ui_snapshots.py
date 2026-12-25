@@ -118,7 +118,7 @@ def build_fixture_overview() -> dict:
         return {"checkedAt": at(3), "problem": "", "github": True, "head": {"commit": head * 5, "at": at(60), "subject": ""},
                 "checks": {"state": checks, "url": ""}, "merged": [], "open": [], "release": None, "checkouts": [], "commits": {}, **more}
 
-    waiting = {"branch": "codex/main", "draft": False, "conflict": False, "checks": "pass", "review": "approved"}
+    waiting = {"branch": "codex/main", "draft": False, "conflict": False, "checks": {"state": "pass", "url": ""}, "review": "approved"}
     release = {"version": "2.4.0", "tag": "v2.4.0", "at": at(300), "commit": "3c4d5e6f" * 5, "url": "https://example.com/releases/v2.4.0"}
     projects = [  # project, facts, where it runs, what the owner wrote, what this computer runs
         ({"id": "sample1", "name": "SampleApp"}, facts("1a2b3c4d", "pass", open=[pull(21, "Add a theme picker", 25, **waiting)], release=release),

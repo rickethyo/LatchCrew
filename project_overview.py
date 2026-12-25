@@ -102,7 +102,8 @@ def running(msgs, letter, facts, places, app=None):
                 seen["state"], f"{_plural(n, 'pull request')} behind" if n else f"{_plural(seen.get('count') or 0, 'commit')} behind")
         elif row["version"] and release:
             same = row["version"].lstrip("vV") == str(release.get("version", "")).lstrip("vV")
-            row["state"] = "current" if same else "behind"
+            row["state"] = "behind" if not same else "unreleased" if waiting else "current"
+            row["pulls"] = waiting if same else []
             row["text"] = f"{release['tag']} is out" if not same else \
                 f"Latest release, without {_pulls(waiting)}" if waiting else "Latest release"
         else: row["text"] = "Not compared yet"
@@ -117,13 +118,13 @@ def running(msgs, letter, facts, places, app=None):
 
 def _pull_action(pr, runs, author):
     """(who, kind, text, detail) for an open pull request."""
-    n = pr["pr"]
+    n, checks = pr["pr"], (pr.get("checks") or {}).get("state")
     boxes = [b for r in runs for b in r["boxes"] if b["pr"] == n]
     work, reviews = [b for b in boxes if b["role"] == "work"], [b for b in boxes if b["role"] == "review"]
     busy = next((b for b in work if b["state"] in ("live", "wait")), None)
     changes = pr.get("review") == "changes" or any(b["state"] == "changes" for b in reviews)
     if pr.get("conflict"): return author, "", f"Resolve the conflicts of PR {n} with the main branch", pr["title"]
-    if pr.get("checks") == "fail": return author, "", f"Fix the failing checks of PR {n}", pr["title"]
+    if checks == "fail": return author, "", f"Fix the failing checks of PR {n}", pr["title"]
     if busy: return busy["who"], "", f"Finish the work on PR {n}", busy["title"]
     waiting = next((b for b in reviews if b["state"] in ("live", "wait", "quiet")), None)
     if waiting: return waiting["who"], "", f"Review PR {n}", pr["title"]
@@ -131,7 +132,7 @@ def _pull_action(pr, runs, author):
     if stale: return stale["who"], "", f"Review PR {n} again", "It changed after its review"
     if changes: return author, "", f"Answer the review of PR {n}", pr["title"]
     if pr.get("draft"): return author, "", f"Finish PR {n}, still a draft", pr["title"]
-    if pr.get("checks") == "running": return "", "", f"Wait for the checks of PR {n}", pr["title"]
+    if checks == "running": return "", "", f"Wait for the checks of PR {n}", pr["title"]
     if pr.get("review") == "approved" or reviews: return OWNER, "approval", f"Merge PR {n}", pr["title"]
     return OWNER, "decision", f"Review or merge PR {n}", f"{pr['title']}. Nobody was asked to review it."
 
@@ -155,6 +156,9 @@ def actions(project, runs, facts, places, asks, letter, now):
         request = next((b["id"] for r in runs for b in r["boxes"] if b["pr"] == n and b["id"]), "")
         add(1 if who == OWNER else 2 if who else 5, who, text, kind, pr.get("at", ""), detail, pr=n, url=pr.get("url", ""), id=request)
     for p in places:
+        if p["state"] == "unreleased":
+            newest = next(pr["at"] for pr in facts["merged"] if pr["pr"] == p["pulls"][0])
+            add(3, OWNER, f"Publish a release with {_pulls(p['pulls'])}", "deployment", newest, f"{p['where']} runs {p['version']}, the latest release.")
         if p["state"] != "behind": continue
         has = p["commit"][:7] or p["version"]
         add(3, OWNER, f"Update {p['where']}", "deployment", p["at"],

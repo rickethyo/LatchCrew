@@ -25,7 +25,7 @@ def pull(n, minute, **more):
 
 
 def opened(n, minute=10, **more):
-    return pull(n, minute, **{"branch": "codex/main", "draft": False, "conflict": False, "checks": "pass", "review": "", **more})
+    return pull(n, minute, **{"branch": "codex/main", "draft": False, "conflict": False, "review": "", **more, "checks": {"state": more.get("checks", "pass"), "url": ""}})
 
 
 def facts(**more):
@@ -123,7 +123,10 @@ class OverviewTests(unittest.TestCase):
         old = self.row(facts(release=release), app=app)
         self.assertEqual((old["running"][0]["text"], old["next"]["detail"]), ("v1.2.0 is out", "It runs 1.1.0. v1.2.0 is out"))
         new = self.row(facts(release=release, merged=[pull(8, 20), pull(7, 5)]), app={**app, "version": "1.2.0"})
-        self.assertEqual((new["running"][0]["state"], new["running"][0]["text"]), ("current", "Latest release, without PR 8"))
+        self.assertEqual((new["running"][0]["state"], new["running"][0]["text"]), ("unreleased", "Latest release, without PR 8"))
+        # Merged is not shipped: the release itself is the next step.
+        self.assertEqual([(a["kind"], a["text"], a["at"]) for a in new["needs"]], [("deployment", "Publish a release with PR 8", at(20))])
+        self.assertEqual(self.row(facts(release=release, merged=[pull(7, 5)]), app={**app, "version": "1.2.0"})["running"][0]["state"], "current")
 
     def test_an_install_report_is_only_a_hint(self):
         self.post("S", "all", "fyi", "Installed on two tablets", 10, action="install", approved_by="R1")

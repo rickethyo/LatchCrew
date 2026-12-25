@@ -134,7 +134,7 @@
   }
 
   function runningHtml(r) {
-    const tone = { current: "ok", behind: "warn", diverged: "warn" };
+    const tone = { current: "ok", behind: "warn", unreleased: "warn", diverged: "warn" };
     const places = r.running.map((p) => {
       if (p.source === "report") {
         const later = p.pulls.length ? ` ${p.pulls.length === 1 ? `PR ${esc(p.pulls[0])} merged` : `${p.pulls.length} pull requests merged`} after that.` : "";

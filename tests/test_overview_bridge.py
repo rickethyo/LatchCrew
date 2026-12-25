@@ -101,6 +101,16 @@ class OverviewBridgeTests(unittest.TestCase):
         self.assertFalse(self.bridge.record_running("aaaaaaaaaaaa", "VM", "88d0000")["ok"])
         self.assertTrue(self.rows()[1]["readonly"])
 
+    def test_the_rows_read_what_the_evidence_module_really_returns(self):
+        """Both halves meet here: the pull request comes from the evidence module's own conversion, not from a made-up shape."""
+        from core import project_evidence
+        node = {"number": 9, "title": "Add a picker", "url": "https://example.test/pull/9", "updatedAt": "2026-01-05T08:30:00Z",
+                "headRefName": "codex/main", "headRefOid": HEAD, "isDraft": False, "mergeable": "MERGEABLE", "reviewDecision": None}
+        for state, expected in (("PENDING", "Wait for the checks of PR 9"), ("FAILURE", "Fix the failing checks of PR 9"), ("SUCCESS", "Review or merge PR 9")):
+            pull = project_evidence._open({**node, "statusCheckRollup": {"state": state, "contexts": {"totalCount": 1}}})
+            self.evidence.facts["aaaaaaaaaaaa"] = {**self.evidence.facts["aaaaaaaaaaaa"], "open": [pull]}
+            self.assertEqual(self.rows()[0]["aaaaaaaaaaaa"]["next"]["text"], expected)
+
     def test_this_app_counts_as_running_only_for_its_own_repository(self):
         self.assertIsNone(self.bridge._running_app({"remote": "https://github.com/example/app.git"}))
         self.assertIsNone(self.bridge._running_app({"remote": ""}))
