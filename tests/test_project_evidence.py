@@ -14,6 +14,7 @@ HEAD = "a" * 40
 OLDER_MERGE = "b" * 40
 NESTED = "c" * 40
 DEPLOYED = "d" * 40
+MISSING = "1234567"
 URL = "https://github.com/ann/demo"
 PATH = str(Path.cwd() / "sample checkout")
 LINKED = str(Path.cwd() / "linked checkout")
@@ -79,8 +80,10 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(program, "gh")
         self.assertIsNone(path)
         if args[-1].startswith("repos/ann/demo/compare/"):
+            if args[-1] == f"repos/ann/demo/compare/{MISSING}...{HEAD}?per_page=100":
+                return 1, json.dumps([{"message": "Not Found", "status": "404"}])
             if args[-1] != f"repos/ann/demo/compare/{DEPLOYED[:7]}...{HEAD}?per_page=100":
-                return 1, ""
+                return -1, ""
             self.assertIn("--paginate", args)
             return 0, json.dumps(self.comparison)
         self.assertIn("graphql", args)
@@ -138,21 +141,31 @@ class ResolverTests(unittest.TestCase):
             {"branch": "", "commit": OLDER_MERGE, "dirty": False, "ahead": None, "behind": None},
         ])
 
-    def test_diverged_and_incomplete_comparisons_are_distinct(self):
+    def test_unknown_commit_does_not_prevent_a_completed_check(self):
         self.comparison[0]["status"] = "diverged"
         self.rollup["state"] = "FAILURE"
         self.latest["isPrerelease"] = True
-        facts = resolve(PROJECT, [DEPLOYED[:7], "1234567"], self.run_command)
+        facts = resolve(PROJECT, [DEPLOYED[:7], MISSING], self.run_command)
         self.assertEqual(facts["checks"]["state"], "fail")
         self.assertIsNone(facts["release"])
         self.assertEqual(facts["commits"][DEPLOYED[:7]]["state"], "diverged")
-        self.assertNotIn("1234567", facts["commits"])
+        self.assertEqual(facts["commits"][MISSING], {"state": "unknown", "pulls": [], "count": None})
+        self.assertEqual(facts["problem"], "")
+        self.assertTrue(facts["checkedAt"])
+
+    def test_connection_failure_prevents_a_completed_check(self):
+        facts = resolve(PROJECT, [DEPLOYED[:7], "7654321"], self.run_command)
+        self.assertEqual(facts["commits"][DEPLOYED[:7]]["state"], "behind")
+        self.assertNotIn("7654321", facts["commits"])
         self.assertIn("running commits", facts["problem"])
         self.assertNotIn("checkedAt", facts)
+
+    def test_incomplete_comparison_prevents_a_completed_check(self):
         self.comparison.pop()
         facts = resolve(PROJECT, [DEPLOYED[:7]], self.run_command)
         self.assertEqual(facts["commits"], {})
         self.assertIn("running commits", facts["problem"])
+        self.assertNotIn("checkedAt", facts)
 
     def test_project_without_github_only_reads_local_checkouts(self):
         facts = resolve({**PROJECT, "remote": ""}, [DEPLOYED], self.run_command)
