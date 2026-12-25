@@ -36,6 +36,9 @@ To change agents, permission levels, timing, names or the theme later, press **â
 Name one recipient on each implementation ask or handoff. For independent answers from the crew, use
 `/ask-all` or `@all` in the message box, chain several agents (`@ann @ben`, `@ann,ben` or `@ann:ben`, as many as you
 have), or use `--shared` with `bus.py post --ask`. Use `bus.py handoff --review` for group reviews.
+The console opens on **Projects**, with one row for each project and everything that waits for you on top. After you
+install or update something, press **Record** in that project's row, or have the agent run
+`bus.py running <L> --where "Test VM" --commit 1a2b3c4`, so the row can tell you when that place falls behind.
 Older group work stays in **Full log**, next to **Graph** in the Flow tab. It opens the active project's threads, and **All projects** shows the full history. Send a new ask or handoff to a named recipient to start older group work.
 Each handoff gets one headless attempt per recipient. Unanswered asks and approvals can get up to three.
 

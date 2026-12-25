@@ -36,7 +36,16 @@ Settings writes the same files as before (`agents.json` with a backup in `state/
 
 ## Console Workspace
 
-The Workbench shell organizes the console into five zones: a compact **top bar** with the project switcher, command search (`Ctrl+P`), dispatcher status, running count, Sync, and Settings; a left **Crew rail** showing each agent's monogram, SVG usage ring, status, branch ahead/behind, and hourly run budget (clicking an agent filters Work and the full log, and dims other agents' steps in Flow); a center **Work column** opening on **Flow** (`Flow`, `Work`, `Runs`, and `Releases` tabs); a resizable right **Inspector** (sliding over below 1280 px); and a bottom **status strip** summarizing sync counts, branch status, limits, and bus details.
+The Workbench shell organizes the console into five zones: a compact **top bar** with the project switcher, command search (`Ctrl+P`), dispatcher status, running count, Sync, and Settings; a left **Crew rail** showing each agent's monogram, SVG usage ring, status, branch ahead/behind, and hourly run budget (clicking an agent filters Work and the full log, and dims other agents' steps in Flow); a center **Work column** opening on **Projects** (`Projects`, `Flow`, `Work`, `Runs`, and `Releases` tabs); a resizable right **Inspector** (sliding over below 1280 px); and a bottom **status strip** summarizing sync counts, branch status, limits, and bus details.
+
+**Projects** answers where you left off and what needs you, for every project on the list. **Needs you** comes first: questions and pull requests that wait for your decision, approvals, and deployments that are due. Below it, each project has one row:
+
+- **Current goal**: the goal you set. Until you set one, it is guessed from the messages and marked as a guess.
+- **Latest milestone**: the last merge, release or passed review, with the test result of the main branch.
+- **Next action**: what should happen next and who has it, with the rest under **more**.
+- **Running version**: what runs where, compared with the main branch or the latest release. Merged work that is not released or installed yet stays visible here, even when every test has passed.
+
+**Resume** switches the agents to that project if they are elsewhere, then opens the Work card of the next action, its pull request, or its step in Flow. Before every switch you can leave one line on where you stopped; it waits in that project's row. GitHub and your local checkouts are read in the background about every five minutes while the console is open. Each row says when it was last checked, and **Check now** asks again. Press **Record** to say what runs in a place, or let an agent do it with `bus.py running <L> --where "Test VM" --commit 1a2b3c4` (`--version` for a version, `--gone` when nothing runs there any more).
 
 **Flow** draws the active project's messages as connected steps instead of one long feed. Work that belongs together is a **run**, shown in the row at the top with the newest first and older ones in a menu. Inside a run, each pull request has its own lane, and each box is one agent doing one job: a question, the work, a review or the merge. Lines show what led to what, and work that goes back and forth between two agents stays in one box as numbered rounds. A box says in words how it stands, such as `Working`, `Quiet` (no message for 30 minutes), `Changes asked for`, `Asks you` or `Ready for you`. The line above the graph names what needs you and counts the messages since you last chose **Mark as seen**.
 
@@ -71,6 +80,8 @@ Resolved full log entries and Work cards can be hidden through the bus's `state/
 ## Projects
 
 Press the **Project** chip in the console header (or Ctrl+O) to choose the repository your agents work in. The list keeps recent projects (pin, remove, filter, and Locate for a folder that moved, which keeps its settings), and **Open folder** adds one. The active project can't be removed until you switch to another. When no project is active, the console opens on this page.
+
+The **Projects** tab compares all of them and can switch too, with **Resume**.
 
 Switching points every enabled agent at the project. By default each agent gets its own Git worktree next to the main checkout (`<repo>-<agent name>`) on its own branch, such as `claude/main`, `codex/main` and `gemini/main`; an existing worktree on that branch is reused. Each project keeps its own list of allowed branches, and Latch never creates a branch outside it. Choose **One shared folder** for a folder that isn't a Git repository or for one agent. Each agent's extra edit folders (`edit_roots`) stay as they are unless the project sets its own.
 

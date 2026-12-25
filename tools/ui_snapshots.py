@@ -98,6 +98,50 @@ def build_fixture_flow() -> dict:
     return {**flow, "checking": False, "project": {"id": "", "name": ""}, "messages": messages}
 
 
+def build_fixture_overview() -> dict:
+    """What ``get_overview`` returns for four made-up projects, worked out by the real rules from made-up facts."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    import project_overview
+
+    letters = {"Ann": "A", "Ben": "S", "Sam": "G", "Owner": "R"}
+    now = datetime(2026, 12, 18, 14, 20, tzinfo=timezone.utc)
+
+    def at(minutes: int) -> str:
+        return (now - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def pull(number: int, title: str, minutes: int, **more) -> dict:
+        return {"pr": number, "title": title, "at": at(minutes), "commit": f"{number:040x}",
+                "url": f"https://example.com/pull/{number}", **more}
+
+    def facts(head: str, checks: str, **more) -> dict:
+        return {"checkedAt": at(3), "problem": "", "github": True, "head": {"commit": head * 5, "at": at(60), "subject": ""},
+                "checks": {"state": checks, "url": ""}, "merged": [], "open": [], "release": None, "checkouts": [], "commits": {}, **more}
+
+    waiting = {"branch": "codex/main", "draft": False, "conflict": False, "checks": {"state": "pass", "url": ""}, "review": "approved"}
+    release = {"version": "2.4.0", "tag": "v2.4.0", "at": at(300), "commit": "3c4d5e6f" * 5, "url": "https://example.com/releases/v2.4.0"}
+    projects = [  # project, facts, where it runs, what the owner wrote, what this computer runs
+        ({"id": "sample1", "name": "SampleApp"}, facts("1a2b3c4d", "pass", open=[pull(21, "Add a theme picker", 25, **waiting)], release=release),
+         [], {"goal": {"text": "Let people pick a theme", "at": at(400)}}, {"where": "This computer", "version": "2.4.0", "source": "app"}),
+        ({"id": "sample2", "name": "SampleSim"},
+         facts("2b3c4d5e", "none", merged=[pull(8, "Record every run", 45), pull(7, "Add a control page", 90)],
+               commits={"88d0000": {"state": "behind", "pulls": [7, 8], "count": 5}}),
+         [{"where": "Test VM", "commit": "88d0000", "version": "", "at": at(200), "by": "A", "id": "A7"}],
+         {"goal": {"text": "Record a full practice run", "at": at(900)}, "note": {"text": "Update the test VM, then record run 3", "at": at(40)}}, None),
+        ({"id": "sample3", "name": "SampleGame"}, facts("4d5e6f7a", "fail", merged=[pull(375, "Add card search", 1500)]),
+         [{"where": "Tablet", "commit": "4d5e6f7", "version": "", "at": at(1450), "by": "S", "id": "S9"}], None, None),
+        ({"id": "sample4", "name": "SampleBoard"}, {**facts("5e6f7a8b", "pass", merged=[pull(12, "Draw the score display", 4000)]),
+                                                     "problem": "GitHub did not answer. These are the last known facts."}, [], None, None),
+    ]
+    rows = []
+    for project, known, places, saved, app in projects:
+        for place in places:
+            known["commits"].setdefault(place["commit"], {"state": "current", "pulls": [], "count": 0})
+        row = project_overview.row(project, [], [], lambda name: letters.get(name, ""), known, places, saved, [], now, app)
+        rows.append({**row, "active": project["id"] == "sample1", "found": True})
+    return {"ok": True, "rows": rows, "needs": project_overview.needs(rows), "checking": False, "active": "sample1", "readonly": False}
+
+
 def build_fixture_snapshot(version: str | None = None) -> dict:
     """Return a deterministic, privacy-safe fixture snapshot for visual QA.
 
@@ -838,6 +882,7 @@ def build_fixture_snapshot(version: str | None = None) -> dict:
         ],
         "totalMessages": len(messages),
         "flow": build_fixture_flow(),
+        "overview": build_fixture_overview(),
         "runs": {
             "A": [
                 {"kind": "banner", "text": "===== 2026-12-18T14:24:00Z started ====="},

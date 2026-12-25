@@ -17,7 +17,8 @@
     search: "",
     fullBodies: false,
     showSystemMsgs: false,
-    activeWorkTab: "flow",
+    activeWorkTab: "overview",
+    flowMode: "flow",
     workView: "overview",
     selectedWorkId: "",
     workSearch: "",
@@ -3305,6 +3306,7 @@
 
   function setInspectorMode(mode, opts = {}) {
     state.inspectorMode = mode === "triage" ? "triage" : "item";
+    if (state.activeWorkTab === "overview") switchWorkTab(state.flowMode);   // the dashboard has no inspector
     syncInspectorMode();
     if (opts.openDrawer && isNarrowInspectorViewport()) {
       toggleInspectorDrawer(true);
@@ -3829,6 +3831,7 @@
     const titleEl = $("work-col-title");
     const metaEl = $("work-col-meta");
     const tabTitles = {
+      overview: "All projects",
       flow: "Flow",
       work: "Work",
       conversation: "Full log",
@@ -3849,6 +3852,8 @@
         const updVer = (snap.updater && (snap.updater.currentVersion || snap.updater.current_version))
           || snap.version || "";
         metaEl.textContent = updVer ? formatVersion(updVer) : "";
+      } else if (state.activeWorkTab === "overview") {
+        metaEl.textContent = "Where you left off, and what needs you";
       } else {
         const total = Number(snap.totalMessages || (snap.messages && snap.messages.length) || 0);
         metaEl.textContent = `${total} message${total === 1 ? "" : "s"}`;
@@ -3927,8 +3932,8 @@
   }
 
   function syncWorkTabs() {
-    const panes = ["flow", "conversation", "work", "runs", "releases"];
-    if (!panes.includes(state.activeWorkTab)) state.activeWorkTab = "flow";
+    const panes = ["overview", "flow", "conversation", "work", "runs", "releases"];
+    if (!panes.includes(state.activeWorkTab)) state.activeWorkTab = "overview";
     // The Flow tab holds two panes: the graph, and the full log of messages beside it.
     const inFlow = state.activeWorkTab === "flow" || state.activeWorkTab === "conversation";
     const tabsWrap = $("work-tabs");
@@ -3955,6 +3960,10 @@
     }
     syncInspectorMode();
     if (window.LatchFlow) window.LatchFlow.setVisible(state.activeWorkTab === "flow");
+    // The dashboard covers every project, so the inspector and message box of the active one step aside.
+    const workspace = $("workspace");
+    if (workspace) workspace.classList.toggle("is-overview", state.activeWorkTab === "overview");
+    if (window.LatchOverview) window.LatchOverview.setVisible(state.activeWorkTab === "overview");
     if (state.snap) {
       renderWorkTabChrome(state.snap);
       if (state.activeWorkTab === "work") {
@@ -3992,8 +4001,47 @@
     });
   }
 
+  function initOverview() {
+    if (!window.LatchOverview) return;
+    const call = (name, ...args) => (api() && typeof api()[name] === "function" ? api()[name](...args) : Promise.resolve({ ok: false, output: "Unavailable in this preview." }));
+    window.LatchOverview.init({
+      esc, party: partyInfo, color: identityColor, age: formatRelativeAge, wire: wireRichTextActions,
+      fetchOverview: (force) => window.__STATIC_SNAPSHOT__ ? Promise.resolve(window.__STATIC_SNAPSHOT__.overview || null) : call("get_overview", force),
+      saveNote: (...args) => call("save_project_note", ...args),
+      recordRunning: (...args) => call("record_running", ...args),
+      switchProject: (pid) => window.LatchProjects ? window.LatchProjects.switchTo(pid) : Promise.resolve(null),
+      openProjects: () => window.LatchProjects && window.LatchProjects.open(),
+      refresh: () => refresh(true),
+      openTarget: openProjectTarget,
+    });
+  }
+
+  /** Resume: the Work card of what is next, else its pull request. A question opens in Flow, where it can be answered. */
+  function openProjectTarget(target) {
+    const items = (state.snap && state.snap.workItems) || [];
+    const active = state.snap && state.snap.activeProject ? state.snap.activeProject.id : "";
+    const question = target && target.kind === "decision" && target.id && !target.pr;
+    const card = target && !question && items.find((w) => w && (
+      (target.id && Array.isArray(w.messageIds) && w.messageIds.includes(target.id)) || (target.pr && w.pr === target.pr && w.project === active)));
+    if (card) {
+      switchWorkTab("work");
+      selectWorkItem(card.id, { openDrawer: true });
+      return;
+    }
+    if (target && target.id && window.LatchFlow) window.LatchFlow.open(target.id);
+    else if (target && /^https:\/\//.test(target.url || "")) openWebLink(target.url);
+    switchWorkTab("flow");
+  }
+
+  /** The same as a click on a link in the page: the app opens it in the browser. */
+  function openWebLink(url) {
+    const a = document.createElement("a");
+    a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+    a.click();
+  }
+
   function switchWorkTab(tab) {
-    state.activeWorkTab = tab || "flow";
+    state.activeWorkTab = tab || "overview";
     syncWorkTabs();
   }
 
@@ -6601,6 +6649,7 @@
       renderRuns(snap);
       renderSideLists(snap);
       if (window.LatchFlow) window.LatchFlow.update(snap, forceFeed);
+      if (window.LatchOverview) window.LatchOverview.update(snap, forceFeed);
     } catch (err) {
       console.error("refresh error:", err);
     }
@@ -6863,6 +6912,7 @@
 
     // Workbench views & inspector tabs
     const workViews = [
+      { id: "overview", title: "Switch View: All Projects", sub: "Every project: goal, latest milestone, next action and running version" },
       { id: "flow", title: "Switch View: Flow", sub: "Work as connected steps, one lane for each pull request" },
       { id: "conversation", title: "Switch View: Full Log", sub: "Every message, with search, filters and inline threads" },
       { id: "work", title: "Switch View: Work", sub: "Derived work items (stage tracks arrive in Phase 4)" },
@@ -7028,7 +7078,7 @@
            .sort((a, b) => b.sc - a.sc)
            .map((x) => x.it)
       : all;
-    state.paletteItems = matched.slice(0, 48);
+    state.paletteItems = matched.slice(0, 50);
     if (state.paletteIndex >= state.paletteItems.length) state.paletteIndex = 0;
     if (countEl) countEl.textContent = `${state.paletteItems.length} result${state.paletteItems.length === 1 ? "" : "s"}`;
 
@@ -7318,11 +7368,13 @@
       });
     }
 
-    // Work Column Tabs (Flow | Work | Runs | Releases), Flow's graph and full log, & Status Strip links
+    // Work Column Tabs (Projects | Flow | Work | Runs | Releases), Flow's graph and full log, & Status Strip links
     initFlow();
+    initOverview();
     document.querySelectorAll("[data-flow-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        savePref("latchcrew.flowMode", btn.dataset.flowMode);
+        state.flowMode = btn.dataset.flowMode;
+        savePref("latchcrew.flowMode", state.flowMode);
         switchWorkTab(btn.dataset.flowMode);
       });
     });
@@ -7336,7 +7388,7 @@
     const workTabs = $("work-tabs");
     if (workTabs) {
       workTabs.querySelectorAll(".work-tab[data-work-tab]").forEach((btn) => {
-        btn.addEventListener("click", () => switchWorkTab(btn.dataset.workTab));
+        btn.addEventListener("click", () => switchWorkTab(btn.dataset.workTab === "flow" ? state.flowMode : btn.dataset.workTab));
       });
     }
     const workViewSwitcher = $("work-view-switcher");
@@ -8305,7 +8357,7 @@
       if (ap === "1") savedParticles = true;
       const sp = localStorage.getItem("latchcrew.splitPct");
       if (sp) savedSplit = Number(sp);
-      if (localStorage.getItem("latchcrew.flowMode") === "conversation") state.activeWorkTab = "conversation";
+      if (localStorage.getItem("latchcrew.flowMode") === "conversation") state.flowMode = "conversation";
       const wv = localStorage.getItem("latchcrew.workView");
       if (wv && WORK_VIEW_MODES.includes(wv)) savedWorkView = wv;
     } catch (_) {}
@@ -8374,6 +8426,7 @@
     renderRuns(state.snap);
     renderSideLists(state.snap);
     if (window.LatchFlow) window.LatchFlow.update(state.snap, true);
+    if (window.LatchOverview) window.LatchOverview.update(state.snap, true);
   } else if (window.pywebview) {
     boot();
   } else {

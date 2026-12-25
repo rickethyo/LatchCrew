@@ -172,25 +172,32 @@
     return res.ok ? res.project.id : "";
   }
 
+  /** Every switch goes through here. The dashboard first asks for a line on where the current project was left. */
   async function switchTo(id) {
-    if (st.busy) return;
+    if (st.busy) return { ok: false };
+    const from = activeProject(), to = project(id);
+    if (from && to && from.id !== id && window.LatchOverview && !(await window.LatchOverview.leaving(from, to))) return { ok: false, cancelled: true };
     st.busy = true;
+    let res = { ok: false };
     const btn = $("btn-project-switch");
     if (btn) { btn.disabled = true; btn.textContent = "Switching…"; }
     const retry = $("btn-project-retry");
     if (retry) retry.disabled = true;
     try {
-      const res = await api().switch_project(id);
+      res = await api().switch_project(id);
       st.notice = res.retry ? { id, text: res.output } : null;   // kept in state, so a redraw doesn't drop Retry
       if (res.ok) {
         toast(res.output);
         $("project-modal").hidden = true;
-      } else if (!res.retry) toast(res.output, true);
+      } else if (!res.retry || $("project-modal").hidden) toast(res.output, true);
     } finally {
       st.busy = false;
       await load(true);   // Retry holds focus inside the detail pane, which would skip the redraw
     }
+    return res;
   }
+
+  window.LatchProjects = { switchTo, open: () => open(false) };
 
   function wire() {
     $("project-chip").addEventListener("click", () => open(false));
