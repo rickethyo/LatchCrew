@@ -17,7 +17,7 @@
     search: "",
     fullBodies: false,
     showSystemMsgs: false,
-    activeWorkTab: "work",
+    activeWorkTab: "flow",
     workView: "overview",
     selectedWorkId: "",
     workSearch: "",
@@ -1947,7 +1947,7 @@
     `;
   }
 
-  const WORK_VIEW_MODES = ["overview", "graph", "matrix", "list"];
+  const WORK_VIEW_MODES = ["overview", "matrix", "list"];
 
   function applyWorkView(view, persist = true) {
     const next = WORK_VIEW_MODES.includes(view) ? view : "overview";
@@ -2308,16 +2308,15 @@
       return;
     }
 
-    const isExpanded = state.workView === "graph";
-    const W = isExpanded ? 980 : 760;
-    const leftW = isExpanded ? 214 : 186;
-    const rightPad = isExpanded ? 64 : 42;
+    const W = 760;
+    const leftW = 186;
+    const rightPad = 42;
     const stageSpan = W - leftW - rightPad;
     const stageXs = WORK_STAGES.map((_, idx) => Math.round(leftW + 24 + (idx / (WORK_STAGES.length - 1)) * (stageSpan - 48)));
     const trunkY = 44;
-    const laneStep = isExpanded ? 76 : 58;
+    const laneStep = 58;
     const firstLaneY = 98;
-    const H = Math.max(150, firstLaneY + (lanes.length - 1) * laneStep + (isExpanded ? 54 : 46));
+    const H = Math.max(150, firstLaneY + (lanes.length - 1) * laneStep + 46);
 
     // Find latest verified release version for trunk badge
     let latestReleaseVer = "";
@@ -2428,7 +2427,7 @@
         const baseX = stageXs[sIdx];
         bucket.forEach((entry, bIdx) => {
           const { item, meta } = entry;
-          const spread = bucket.length > 1 ? (bIdx - (bucket.length - 1) / 2) * (isExpanded ? 34 : 26) : 0;
+          const spread = bucket.length > 1 ? (bIdx - (bucket.length - 1) / 2) * 26 : 0;
           const nx = Math.max(leftW + 18, Math.min(trunkX2 - 14, Math.round(baseX + spread)));
           const ny = ly;
           nodePosById.set(item.id, { x: nx, y: ny, lane, item, meta });
@@ -2521,10 +2520,6 @@
       }
 
       const tag = item.pr ? `#${item.pr}` : item.id;
-      const maxTitle = isExpanded ? 20 : 13;
-      const shortTitle = (item.title || "").length > maxTitle
-        ? (item.title || "").slice(0, maxTitle - 1) + "…"
-        : (item.title || "");
       const age = formatRelativeAge(item.updatedAt || item.startedAt, nowMs);
       const tip = [
         `${item.id}${item.pr ? ` (PR #${item.pr})` : ""}: ${item.title}`,
@@ -2541,7 +2536,6 @@
           <circle cx="${x}" cy="${y}" r="8.5" fill="${fill}" stroke="${stroke}" stroke-width="2.2" />
           ${glyph ? `<text x="${x}" y="${y + 3.5}" text-anchor="middle" class="wbg-node-glyph" fill="${glyphFill}">${esc(glyph)}</text>` : `<circle cx="${x}" cy="${y}" r="3" fill="${lane.color}" />`}
           <text x="${x}" y="${y + 21}" text-anchor="middle" class="wbg-node-tag mono">${esc(tag)}</text>
-          ${isExpanded && shortTitle ? `<text x="${x}" y="${y + 36}" text-anchor="middle" class="wbg-node-sub">${esc(shortTitle)}</text>` : ""}
         </g>
       `);
     }
@@ -3302,7 +3296,10 @@
     }
     const itemView = $("inspector-item-view");
     const triageView = $("inspector-triage-view");
-    if (itemView) itemView.hidden = mode !== "item";
+    const flowView = $("inspector-flow-view");
+    const onFlow = Boolean(flowView) && state.activeWorkTab === "flow";
+    if (itemView) itemView.hidden = mode !== "item" || onFlow;
+    if (flowView) flowView.hidden = mode !== "item" || !onFlow;
     if (triageView) triageView.hidden = mode !== "triage";
   }
 
@@ -3832,8 +3829,9 @@
     const titleEl = $("work-col-title");
     const metaEl = $("work-col-meta");
     const tabTitles = {
+      flow: "Flow",
       work: "Work",
-      conversation: "Conversation",
+      conversation: "Full log",
       runs: "Live Runs",
       releases: "Releases",
     };
@@ -3929,20 +3927,34 @@
   }
 
   function syncWorkTabs() {
-    const valid = new Set(["work", "conversation", "runs", "releases"]);
-    if (!valid.has(state.activeWorkTab)) state.activeWorkTab = "work";
+    const panes = ["flow", "conversation", "work", "runs", "releases"];
+    if (!panes.includes(state.activeWorkTab)) state.activeWorkTab = "flow";
+    // The Flow tab holds two panes: the graph, and the full log of messages beside it.
+    const inFlow = state.activeWorkTab === "flow" || state.activeWorkTab === "conversation";
     const tabsWrap = $("work-tabs");
     if (tabsWrap) {
       tabsWrap.querySelectorAll(".work-tab[data-work-tab]").forEach((btn) => {
-        const on = btn.dataset.workTab === state.activeWorkTab;
+        const on = btn.dataset.workTab === (inFlow ? "flow" : state.activeWorkTab);
         btn.classList.toggle("active", on);
         btn.setAttribute("aria-selected", on ? "true" : "false");
       });
     }
-    ["work", "conversation", "runs", "releases"].forEach((tab) => {
+    panes.forEach((tab) => {
       const pane = $(`work-pane-${tab}`);
       if (pane) pane.hidden = tab !== state.activeWorkTab;
     });
+    const flowBar = $("flow-bar");
+    if (flowBar) {
+      flowBar.hidden = !inFlow;
+      flowBar.classList.toggle("is-log", state.activeWorkTab === "conversation");
+      flowBar.querySelectorAll("[data-flow-mode]").forEach((btn) => {
+        const on = btn.dataset.flowMode === state.activeWorkTab;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    }
+    syncInspectorMode();
+    if (window.LatchFlow) window.LatchFlow.setVisible(state.activeWorkTab === "flow");
     if (state.snap) {
       renderWorkTabChrome(state.snap);
       if (state.activeWorkTab === "work") {
@@ -3956,8 +3968,32 @@
     }
   }
 
+  /** What flow.js may use of this page. */
+  function initFlow() {
+    if (!window.LatchFlow) return;
+    window.LatchFlow.init({
+      esc, party: partyInfo, color: identityColor, age: formatRelativeAge, toast: showToast, openDetail,
+      approve: openApproveModal, wire: wireRichTextActions, markRead: scheduleVisibleReadAck, autoSize: autoSizeTextarea,
+      formatBody: formatMessageBody, fingerprint: snapshotMessageFingerprint,
+      time: formatResetShort, dateTime: (raw) => formatEastern(raw, { date: true }),
+      filterAgent: () => state.filterAgent,
+      readonly: () => Boolean(!state.snap || state.snap.readonly || !api()),
+      getPref: (key) => { try { return localStorage.getItem(key); } catch (_) { return ""; } },
+      setPref: savePref,
+      refresh: () => refresh(true),
+      reply: (...args) => api().reply_in_thread(...args),
+      fetchFlow: (run, seen) => window.__STATIC_SNAPSHOT__
+        ? Promise.resolve(window.__STATIC_SNAPSHOT__.flow || null)
+        : api() && typeof api().get_flow === "function" ? api().get_flow(run, seen) : Promise.resolve(null),
+      showDetails: () => {
+        if (state.zenFeed) toggleZenFeed(false);
+        setInspectorMode("item", { openDrawer: true });
+      },
+    });
+  }
+
   function switchWorkTab(tab) {
-    state.activeWorkTab = tab || "work";
+    state.activeWorkTab = tab || "flow";
     syncWorkTabs();
   }
 
@@ -4298,6 +4334,7 @@
   }
 
   function renderAgents(snap) {
+    if (window.LatchFlow) window.LatchFlow.filterChanged();
     const refreshBtn = $("btn-usage-refresh");
     const modalRefreshBtn = $("btn-usage-modal-refresh");
     const isRefreshing = Boolean(snap && snap.usageMeta && snap.usageMeta.refreshing);
@@ -6563,6 +6600,7 @@
       renderFeed(snap, forceFeed);
       renderRuns(snap);
       renderSideLists(snap);
+      if (window.LatchFlow) window.LatchFlow.update(snap, forceFeed);
     } catch (err) {
       console.error("refresh error:", err);
     }
@@ -6825,7 +6863,8 @@
 
     // Workbench views & inspector tabs
     const workViews = [
-      { id: "conversation", title: "Switch View: Conversation", sub: "Full message log with filters and inline threads" },
+      { id: "flow", title: "Switch View: Flow", sub: "Work as connected steps, one lane for each pull request" },
+      { id: "conversation", title: "Switch View: Full Log", sub: "Every message, with search, filters and inline threads" },
       { id: "work", title: "Switch View: Work", sub: "Derived work items (stage tracks arrive in Phase 4)" },
       { id: "runs", title: "Switch View: Live Runs", sub: "Inspect real-time headless agent output" },
       { id: "releases", title: "Switch View: Releases", sub: "Release status and LatchCrew updates" },
@@ -6989,7 +7028,7 @@
            .sort((a, b) => b.sc - a.sc)
            .map((x) => x.it)
       : all;
-    state.paletteItems = matched.slice(0, 40);
+    state.paletteItems = matched.slice(0, 48);
     if (state.paletteIndex >= state.paletteItems.length) state.paletteIndex = 0;
     if (countEl) countEl.textContent = `${state.paletteItems.length} result${state.paletteItems.length === 1 ? "" : "s"}`;
 
@@ -7279,7 +7318,21 @@
       });
     }
 
-    // Work Column Tabs (Work | Conversation | Runs | Releases) & Status Strip links
+    // Work Column Tabs (Flow | Work | Runs | Releases), Flow's graph and full log, & Status Strip links
+    initFlow();
+    document.querySelectorAll("[data-flow-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        savePref("latchcrew.flowMode", btn.dataset.flowMode);
+        switchWorkTab(btn.dataset.flowMode);
+      });
+    });
+    const btnInspGotoFlow = $("btn-insp-goto-flow");
+    if (btnInspGotoFlow) {
+      btnInspGotoFlow.addEventListener("click", () => {
+        if (state.selectedWorkId && window.LatchFlow) window.LatchFlow.open(state.selectedWorkId);
+        switchWorkTab("flow");
+      });
+    }
     const workTabs = $("work-tabs");
     if (workTabs) {
       workTabs.querySelectorAll(".work-tab[data-work-tab]").forEach((btn) => {
@@ -8252,6 +8305,7 @@
       if (ap === "1") savedParticles = true;
       const sp = localStorage.getItem("latchcrew.splitPct");
       if (sp) savedSplit = Number(sp);
+      if (localStorage.getItem("latchcrew.flowMode") === "conversation") state.activeWorkTab = "conversation";
       const wv = localStorage.getItem("latchcrew.workView");
       if (wv && WORK_VIEW_MODES.includes(wv)) savedWorkView = wv;
     } catch (_) {}
@@ -8319,6 +8373,7 @@
     renderFeed(state.snap, true);
     renderRuns(state.snap);
     renderSideLists(state.snap);
+    if (window.LatchFlow) window.LatchFlow.update(state.snap, true);
   } else if (window.pywebview) {
     boot();
   } else {

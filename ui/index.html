@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LatchCrew</title>
   <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="flow.css" />
 </head>
 <body>
   <canvas id="turnhub-ambient-canvas" class="turnhub-ambient-canvas" aria-hidden="true"></canvas>
@@ -121,19 +122,32 @@
             <button type="button" class="stat-pill stat-needs stat-btn" id="stat-needs" title="Click to jump to top Needs You item">All Clear</button>
           </div>
           <div class="work-tabs" id="work-tabs" role="tablist" aria-label="Workbench views">
-            <button type="button" class="work-tab active" role="tab" data-work-tab="work" aria-selected="true">Work <span class="work-tab-count" id="work-tab-count" hidden>0</span></button>
-            <button type="button" class="work-tab" role="tab" data-work-tab="conversation" aria-selected="false">Conversation</button>
+            <button type="button" class="work-tab active" role="tab" data-work-tab="flow" aria-selected="true">Flow</button>
+            <button type="button" class="work-tab" role="tab" data-work-tab="work" aria-selected="false">Work <span class="work-tab-count" id="work-tab-count" hidden>0</span></button>
             <button type="button" class="work-tab" role="tab" data-work-tab="runs" aria-selected="false">Runs <span class="work-tab-dot" id="work-runs-dot" hidden></span></button>
             <button type="button" class="work-tab" role="tab" data-work-tab="releases" aria-selected="false">Releases</button>
           </div>
         </div>
 
+        <!-- Flow tab: the graph (flow.js) or the full log of messages -->
+        <div class="flow-bar" id="flow-bar">
+          <div class="work-view-switcher" role="group" aria-label="Show the work as">
+            <button type="button" class="work-view-btn active" data-flow-mode="flow" aria-pressed="true" title="Work as connected steps">Graph</button>
+            <button type="button" class="work-view-btn" data-flow-mode="conversation" aria-pressed="false" title="Every message, newest last (Ctrl+K searches it)">Full log</button>
+          </div>
+          <div class="flow-runs" id="flow-runs" role="group" aria-label="Runs"></div>
+          <select class="select-compact" id="flow-older" aria-label="Open an older run" hidden></select>
+        </div>
+        <div class="work-pane flow-pane" id="work-pane-flow" data-work-pane="flow" role="tabpanel">
+          <div class="flow-since" id="flow-since" role="status"></div>
+          <div class="flow-view" id="flow-view"><div class="flow-empty">Loading…</div></div>
+        </div>
+
         <!-- Tab: Work (Mission Control: Active Claims, Branch Flow Graph, Coordination Matrices, and Work List) -->
-        <div class="work-pane work-pane-items" id="work-pane-work" data-work-pane="work" data-work-view="overview" role="tabpanel">
+        <div class="work-pane work-pane-items" id="work-pane-work" data-work-pane="work" data-work-view="overview" role="tabpanel" hidden>
           <div class="work-toolbar" id="work-toolbar">
             <div class="work-view-switcher" id="work-view-switcher" role="tablist" aria-label="Work layout view">
               <button type="button" class="work-view-btn active" role="tab" data-work-view-btn="overview" aria-selected="true" title="Graphical overview, branch flow, matrices, and work list">Overview</button>
-              <button type="button" class="work-view-btn" role="tab" data-work-view-btn="graph" aria-selected="false" title="Expanded Git branch &amp; handoff flow graph">Branches</button>
               <button type="button" class="work-view-btn" role="tab" data-work-view-btn="matrix" aria-selected="false" title="Who needs to do what, stage pipeline, and claims ownership matrices">Matrix</button>
               <button type="button" class="work-view-btn" role="tab" data-work-view-btn="list" aria-selected="false" title="Compact work item list with 6-step stage tracks">List</button>
             </div>
@@ -245,7 +259,7 @@
           </div>
         </div>
 
-        <!-- Tab: Conversation (scoped to the active project by default) -->
+        <!-- Flow tab, Full log (scoped to the active project by default) -->
         <div class="work-pane" id="work-pane-conversation" data-work-pane="conversation" role="tabpanel" hidden>
           <div class="filter-bar">
             <div class="search-wrap">
@@ -257,7 +271,7 @@
               <button class="chip active" data-agent="">All</button>
             </div>
             <div class="filter-right">
-              <select id="conversation-project-filter" class="select-compact" aria-label="Conversation project" hidden>
+              <select id="conversation-project-filter" class="select-compact" aria-label="Project shown in the full log" hidden>
                 <option value="current">Current project</option>
                 <option value="all">All projects</option>
               </select>
@@ -335,7 +349,7 @@
             </p>
             <div class="shell-placeholder-actions">
               <button type="button" class="btn btn-primary" id="btn-releases-open-updates">Open Updates…</button>
-              <button type="button" class="btn btn-ghost" data-goto-work-tab="conversation">Back to Conversation</button>
+              <button type="button" class="btn btn-ghost" data-goto-work-tab="flow">Back to Flow</button>
             </div>
           </div>
         </div>
@@ -445,7 +459,8 @@
                   <span class="section-title">Timeline</span>
                   <div class="insp-timeline-actions">
                     <button type="button" class="mini-btn" id="btn-insp-open-thread" title="Open full thread detail modal">Full thread</button>
-                    <button type="button" class="mini-btn" id="btn-insp-goto-conv" title="View in Conversation tab">Conversation</button>
+                    <button type="button" class="mini-btn" id="btn-insp-goto-flow" title="Show this work as connected steps">Flow</button>
+                    <button type="button" class="mini-btn" id="btn-insp-goto-conv" title="Find its messages in the full log">Full log</button>
                   </div>
                 </div>
                 <div class="insp-timeline" id="insp-timeline"></div>
@@ -472,6 +487,22 @@
               </form>
             </div>
           </div>
+        </div>
+
+        <!-- Mode 1 on the Flow tab: the selected step (flow.js) -->
+        <div class="inspector-flow-view" id="inspector-flow-view" hidden>
+          <header class="insp-head" id="flow-head"></header>
+          <div class="flow-body" id="flow-body"></div>
+          <form class="insp-composer" id="flow-form" hidden>
+            <div class="insp-composer-top">
+              <div class="insp-seg" id="flow-kinds" role="group" aria-label="Message kind"></div>
+              <span class="flow-to" id="flow-to"></span>
+            </div>
+            <div class="insp-composer-form">
+              <textarea id="flow-input" rows="1" class="insp-composer-input" aria-label="Write about this step" autocomplete="off"></textarea>
+              <button type="submit" class="btn btn-primary btn-xs" id="flow-send">Send <kbd class="kbd-inline">Ctrl↵</kbd></button>
+            </div>
+          </form>
         </div>
 
         <!-- Mode 2: Triage (Needs You + Asks / Lists & Claims / Tasks) -->
@@ -521,7 +552,7 @@
         <span class="strip-sep" aria-hidden="true">·</span>
         <span class="strip-count" id="strip-msg-count">0 messages</span>
         <span class="strip-sep" aria-hidden="true">·</span>
-        <button type="button" class="strip-conv-link" id="btn-strip-conversation"><strong>Conversation</strong> shows project messages</button>
+        <button type="button" class="strip-conv-link" id="btn-strip-conversation"><strong>Full log</strong> shows every project message</button>
       </div>
     </footer>
   </div>
@@ -1023,6 +1054,7 @@
   <script src="prefs.js"></script>
   <script src="turnhub-ambient.js"></script>
   <script src="sync-progress.js"></script>
+  <script src="flow.js"></script>
   <script src="app.js"></script>
   <script src="projects.js"></script>
 </body>

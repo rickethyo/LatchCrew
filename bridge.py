@@ -28,6 +28,7 @@ import agent_tools
 import agent_usage
 import console_settings
 import diagnostics
+import flow_graph
 import local_mods
 import party_names
 import projects
@@ -91,6 +92,8 @@ class BusBridge:
         self._st = types.SimpleNamespace(topic=None, mute=set(), full=False)
         self._usage = agent_usage.UsageTracker()
         self._work_stages = StageCache()
+        self._merged_prs: set[tuple[str, int]] = set()   # (project, PR) pairs GitHub confirmed as merged
+        self._merges_known: bool | None = None   # False while the first check is still running
         self._prev_running: dict[str, bool] = {}
         self._local_mods_cache: tuple[float, dict] | None = None
 
@@ -881,6 +884,8 @@ class BusBridge:
                 msgs, self._bus.links, open_asks, running, self._letter_of, iso=self._iso,
                 projects=self._bus.known_projects() if hasattr(self._bus, "known_projects") else (),
                 stage_cache=self._work_stages, running_ids=running_ids)
+            self._merged_prs |= {(i["project"], i["pr"]) for i in workitems if i.get("merged") == "verified" and i.get("pr")}
+            if not self._merges_known: self._merges_known = not self._work_stages.running()
             # Hide resolved work using the same reversible history preferences.
             # Open questions always remain visible, just as in Conversation.
             workitems = [item for item in workitems
@@ -999,6 +1004,41 @@ class BusBridge:
                     "lines": list(self._doctor_lines),
                 },
             }
+
+    def get_flow(self, run_id: str = "", seen: str = "") -> dict:
+        """The active project's work as a graph: every run in short, and one run in full with its messages.
+        run_id "notes" returns the messages that belong to no work. seen is when the owner last looked."""
+        with self._lock:
+            msgs = self._bus.load()
+            open_asks = self._bus.open_asks(msgs)
+            open_ids = {m.id for m in open_asks}
+            project = self._bus.active_project() or {}
+            pid = project.get("id") or ""
+            shown = [m for m in msgs if self._bus.in_project(m, pid)]
+            running_ids: dict[str, set[str]] = {}
+            running = self._running_map(running_ids)
+            try: hidden = set(json.loads(self._bus.rd(str(self._bus_dir / "state" / "feed-hidden.json"), "[]")))
+            except (ValueError, TypeError): hidden = set()
+            try: last_seen = datetime.fromisoformat(str(seen).replace("Z", "+00:00")) if seen else None
+            except ValueError: last_seen = None
+            if last_seen and last_seen.tzinfo is None: last_seen = last_seen.replace(tzinfo=timezone.utc)
+            claims = [{"slug": c.slug, "ownerLetter": self._letter_of(c.owner)} for c in self._bus.claim_list()]
+            graph = flow_graph.Graph(
+                shown, self._letter_of, active=self._bus.active_agents(), branches=self._project_branches(pid),
+                taken={x: self._bus.taken_ids(x) for x in AGENTS}, resolved=getattr(self._bus, "resolved_ids", set)(), open_asks=open_asks,
+                running=running, running_ids=running_ids, merged={pr for p, pr in self._merged_prs if p == pid},
+                claims=claims, checking=self._merges_known is False, now=datetime.now(timezone.utc), seen=last_seen)
+            flow = graph.build(run_id, hidden=hidden - open_ids)
+            wanted = {m["id"] for m in flow["run"]["messages"]} | set(flow["run"]["notes"]) if flow["run"] else \
+                set(flow["looseNotes"]) if run_id == "notes" else set()
+            revoked = self._bus.revoked_ids(msgs)
+            rows = self._attach_receipts([self._serialize_msg(m, open_ids, revoked) for m in shown if m.id in wanted], shown)
+            return {**flow, "checking": self._merges_known is False, "project": {"id": pid, "name": project.get("name") or pid}, "messages": {row["id"]: row for row in rows}}
+
+    def _project_branches(self, pid: str) -> dict[str, str]:
+        found = next((p for p in self._bus.known_projects() if p["id"] == pid), {}) if pid else {}
+        branches = found.get("branches")
+        return {x: b for x, b in branches.items() if isinstance(b, str)} if isinstance(branches, dict) else {}
 
     def _update_worker(self, phase, action):
         if self.readonly: return {"ok": False, "output": "Read-only preview mode."}

@@ -34,9 +34,9 @@ When the main checkout is named `Include`, new worktrees use its parent folder's
 
 To change agents, permission levels, timing, names or the theme later, press **⚙ Settings** in the console header. Your theme and layout choices are kept when you install an update. While the console is open it checks for a new LatchCrew version every hour and tells you when one is available.
 Name one recipient on each implementation ask or handoff. For independent answers from the crew, use
-`/ask-all` or `@all` in Conversation, chain several agents (`@ann @ben`, `@ann,ben` or `@ann:ben`, as many as you
+`/ask-all` or `@all` in the message box, chain several agents (`@ann @ben`, `@ann,ben` or `@ann:ben`, as many as you
 have), or use `--shared` with `bus.py post --ask`. Use `bus.py handoff --review` for group reviews.
-Older group work stays in Conversation. It opens the active project's threads, and **All projects** shows the full history. Send a new ask or handoff to a named recipient to start older group work.
+Older group work stays in **Full log**, next to **Graph** in the Flow tab. It opens the active project's threads, and **All projects** shows the full history. Send a new ask or handoff to a named recipient to start older group work.
 Each handoff gets one headless attempt per recipient. Unanswered asks and approvals can get up to three.
 
 To attach a test result to a handoff or mini, use the full tested `--commit` and `--evidence tests=pass`. Use
@@ -78,7 +78,7 @@ Uninstalling keeps the data folder; delete it yourself if you don't want it.
 
 ## Visible sync feedback
 
-Run `/sync` or choose Sync now. A compact panel above the workspace shows discovery, the current checkout and completed count, then keeps the summary and expandable per-repository results. This feedback is visible even when Conversation hides system messages. Failed and interrupted runs stay visible; run `/sync` again to retry.
+Run `/sync` or choose Sync now. A compact panel above the workspace shows discovery, the current checkout and completed count, then keeps the summary and expandable per-repository results. This feedback is visible even when the full log hides system messages. Failed and interrupted runs stay visible; run `/sync` again to retry.
 
 ## Resolving work
 

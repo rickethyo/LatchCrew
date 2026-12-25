@@ -26,7 +26,9 @@ import threading
 import time
 import urllib.parse
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Callable, Iterable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,6 +51,51 @@ def _app_version() -> str:
     except Exception:
         pass
     return "9.2.4"
+
+
+def build_fixture_flow() -> dict:
+    """What ``get_flow`` returns for a made-up run: three pull requests in different states, drawn by the real builder."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    import flow_graph
+
+    names = {"A": "Ann", "S": "Ben", "G": "Sam", "R": "Owner"}
+    letters = {name: letter for letter, name in names.items()}
+    start = datetime(2026, 12, 18, 13, 40, tzinfo=timezone.utc)
+    story = [  # id, minute, to, kind, subject, fields
+        ("R20", 0, "A", "handoff", "Add a theme picker to Settings", {}),
+        ("A21", 3, "S", "handoff", "Build the picker and save the choice", {"from-work": "R20"}),
+        ("A22", 4, "G", "handoff", "Draw the five theme previews", {"from-work": "R20"}),
+        ("A23", 5, "S", "handoff", "Write the picker's help page", {"from-work": "R20"}),
+        ("S24", 7, "A", "fyi", "Started: the choice is stored for each user", {"work": "A21"}),
+        ("S25", 18, "A", "mini", "The picker works and is in PR 21", {"work": "A21", "pr": "21", "commit": "1a2b3c4d5e", "tests": "42 pass"}),
+        ("S26", 19, "A", "handoff", "Review PR 21 at 1a2b3c4", {"purpose": "review", "pr": "21", "from-work": "A21", "commit": "1a2b3c4d5e"}),
+        ("G27", 20, "A", "mini", "All five previews are in PR 22", {"work": "A22", "pr": "22", "commit": "2b3c4d5e6f"}),
+        ("G28", 21, "S", "handoff", "Review PR 22", {"purpose": "review", "pr": "22", "from-work": "A22", "commit": "2b3c4d5e6f"}),
+        ("A29", 26, "S", "mini", "PR 21 passes: no findings", {"work": "S26", "commit": "1a2b3c4d5e", "tests": "42 pass, picker tried by hand"}),
+        ("S30", 30, "G", "handoff", "Two previews are cut off at 125% scaling", {"pr": "22", "from-work": "G28"}),
+        ("G31", 33, "S", "fyi", "Fixing both; the Christmas one needs a new crop", {"work": "S30"}),
+        ("S32", 36, "R", "ask", "Should the help page show pictures of each theme?", {"work": "A23"}),
+        ("R33", 38, "all", "fyi", "Lunch until 3 PM", {}),
+    ]
+    msgs = []
+    for mid, minute, to, kind, subject, fields in story:
+        if kind == "handoff":
+            fields = {"work": mid, **fields}
+        msgs.append(SimpleNamespace(
+            id=mid, frm=names[mid[0]], to=[names.get(to, to)], kind=kind, first=subject, fields=fields, re=[], closes=[],
+            topic="theme-picker" if mid != "R33" else "", t=start + timedelta(minutes=minute)))
+    question = SimpleNamespace(id="S32", waiting=["R"])
+    flow = flow_graph.Graph(
+        msgs, lambda name: letters.get(name, ""), active="ASG", taken={"S": {"A23"}}, open_asks=[question],
+        branches={"A": "claude/main", "S": "codex/main", "G": "gemini/main"}, claims=[{"slug": "previews", "ownerLetter": "G"}],
+        now=start + timedelta(minutes=40), seen=start + timedelta(minutes=29)).build()
+    messages = {m.id: {
+        "id": m.id, "frm": m.frm, "letter": m.id[0], "to": m.to, "kind": m.kind, "subject": m.first, "taken": [],
+        "when": m.t.strftime("%Y-%m-%dT%H:%M:%SZ"), "purpose": m.fields.get("purpose", ""), "commit": m.fields.get("commit", ""),
+        "tests": m.fields.get("tests", ""), "isOpenAsk": m.id == "S32",
+        "body": "Each theme needs its own picture, so this adds about 400 KB." if m.id == "S32" else ""} for m in msgs}
+    return {**flow, "checking": False, "project": {"id": "", "name": ""}, "messages": messages}
 
 
 def build_fixture_snapshot(version: str | None = None) -> dict:
@@ -790,6 +837,7 @@ def build_fixture_snapshot(version: str | None = None) -> dict:
             },
         ],
         "totalMessages": len(messages),
+        "flow": build_fixture_flow(),
         "runs": {
             "A": [
                 {"kind": "banner", "text": "===== 2026-12-18T14:24:00Z started ====="},

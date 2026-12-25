@@ -119,14 +119,14 @@ while ((m = idRe.exec(html)) !== null) {
   elements.set(id, el);
 }
 
-const workTabBtns = ["work", "conversation", "runs", "releases"].map((tab) => {
-  const btn = makeEl(`work-tab-${tab}`, "button", tab === "work" ? "work-tab active" : "work-tab");
+const workTabBtns = ["flow", "work", "runs", "releases"].map((tab) => {
+  const btn = makeEl(`work-tab-${tab}`, "button", tab === "flow" ? "work-tab active" : "work-tab");
   btn.dataset.workTab = tab;
   return btn;
 });
 elements.get("work-tabs").querySelectorAll = (sel) => (sel.includes("work-tab") ? workTabBtns : []);
 
-const workViewBtns = ["overview", "graph", "matrix", "list"].map((mode) => {
+const workViewBtns = ["overview", "matrix", "list"].map((mode) => {
   const btn = makeEl(`work-view-${mode}`, "button", mode === "overview" ? "work-view-btn active" : "work-view-btn");
   btn.dataset.workViewBtn = mode;
   return btn;
@@ -514,8 +514,9 @@ function assert(cond, msg) {
   if (!cond) throw new Error("ASSERTION FAILED: " + msg);
 }
 
-// 1. Work is the home view and renders stages including blocked & merged/not-released
-assert(elements.get("work-pane-work").hidden === false, "Work pane must be default home view");
+// 1. Work renders stages including blocked & merged/not-released
+workTabBtns[1].click();
+assert(elements.get("work-pane-work").hidden === false, "The Work tab must show the Work pane");
 const workHtml = elements.get("work-list").innerHTML;
 assert(workHtml.includes("Waiting on you"), "R1 should show Waiting on you chip");
 assert(workHtml.includes("Not released"), "R4 merged item must show Not released chip");
@@ -675,9 +676,9 @@ Promise.resolve().then(async () => {
   assert(elements.get("composer-broadcast-warn").hidden === true, "Main composer warning must not fire on explicit /ask-all group question");
   assert(elements.get("composer-mode-pill").textContent === "ASK · Group", "Composer mode pill should show ASK · Group for /ask-all");
 
-  // 7. Conversation tab hides system sync posts by default and shows them when Show system is toggled
-  workTabBtns[1].click(); // Conversation
-  assert(!elements.get("message-feed").innerHTML.includes("Started Sync All Repos"), "Conversation should hide system sync posts by default");
+  // 7. The full log hides system sync posts by default and shows them when Show system is toggled
+  elements.get("btn-strip-conversation").click(); // Full log
+  assert(!elements.get("message-feed").innerHTML.includes("Started Sync All Repos"), "The full log should hide system sync posts by default");
   assert(elements.get("btn-show-system").textContent.includes("Show system (1)"), "Show system button should report hidden system count: " + elements.get("btn-show-system").textContent);
   elements.get("btn-show-system").click();
   assert(elements.get("message-feed").innerHTML.includes("Started Sync All Repos"), "Toggling Show system should reveal hidden sync posts");
@@ -689,7 +690,7 @@ Promise.resolve().then(async () => {
   assert(elements.get("inspector-item-view").hidden === false && elements.get("inspector-triage-view").hidden === true, "Inspector tab should return to Work Item view");
 
   // 9. Active Claims visibility across header pill, Crew Rail badges, and Work Claims strip (R146)
-  workTabBtns[0].click(); // Back to Work tab
+  workTabBtns[1].click(); // Back to Work tab
   const statClaimsEl = elements.get("stat-claims");
   assert(statClaimsEl.textContent.includes("2 Claims"), "Header claims pill should report active claim count: " + statClaimsEl.textContent);
   const agentsHtml = elements.get("agent-grid").innerHTML;
@@ -751,14 +752,10 @@ Promise.resolve().then(async () => {
     "Claims ownership matrix should list all active claims and paths");
 
   // View switcher toggles modes and persists latchcrew.workView
-  workViewBtns[1].click(); // graph
-  assert(elements.get("work-pane-work").dataset.workView === "graph" && localStorage.getItem("latchcrew.workView") === "graph",
-    "Switching to Branches view should update data-work-view and persist preference");
-  assert(elements.get("work-branch-graph").innerHTML.includes("wbg-node-sub"),
-    "Expanded Branches view should render node subtitle labels");
-  workViewBtns[2].click(); // matrix
-  assert(elements.get("work-pane-work").dataset.workView === "matrix", "Matrix view button should activate matrix mode");
-  workViewBtns[3].click(); // list
+  workViewBtns[1].click(); // matrix
+  assert(elements.get("work-pane-work").dataset.workView === "matrix" && localStorage.getItem("latchcrew.workView") === "matrix",
+    "Matrix view button should activate matrix mode and persist it");
+  workViewBtns[2].click(); // list
   assert(elements.get("work-pane-work").dataset.workView === "list", "List view button should activate list mode");
   workViewBtns[0].click(); // overview
   assert(elements.get("work-pane-work").dataset.workView === "overview", "Overview view button should return to overview mode");
@@ -1278,8 +1275,8 @@ async function flush() {
     "Work list must refresh when new item R9 arrives");
   assert(elements.get("insp-timeline").innerHTML.includes('data-tl-msg="A2"') && elements.get("insp-timeline").innerHTML.includes("is-soft-linked"),
     "Inspector timeline must refresh immediately when soft-linked follow-up A2 arrives");
-  assert(elements.get("work-col-meta").textContent === "2 active",
-    "Work tab meta should reflect 2 active items, got: " + elements.get("work-col-meta").textContent);
+  assert(elements.get("work-tab-count").textContent === "2",
+    "Work tab count should reflect 2 active items, got: " + elements.get("work-tab-count").textContent);
 
   // Another message arrives: R1 becomes 'done' (newest updatedAt) + references older soft-linked A4 outside snap.messages
   currentSnap = makeSnap([msgR1, msgA2, msgR9], [
@@ -1308,8 +1305,8 @@ async function flush() {
     "Work list must update R1 to Done badge when closing message arrives");
   assert(updatedListHtml.indexOf("Update install notes") < updatedListHtml.indexOf("Refresh Work tab on new messages"),
     "Newly-done R1 must sort below active R9");
-  assert(elements.get("work-col-meta").textContent === "1 active · 1 done",
-    "Work meta should update to 1 active · 1 done, got: " + elements.get("work-col-meta").textContent);
+  assert(elements.get("work-tab-count").textContent === "1",
+    "Work tab count should drop to 1 active item, got: " + elements.get("work-tab-count").textContent);
   assert(detailCalls.includes("msg:A4"),
     "Inspector must fetch missing soft-linked follow-up A4 via get_detail: " + JSON.stringify(detailCalls));
   assert(elements.get("insp-timeline").innerHTML.includes("R1 archived follow-up loaded via detail"),
