@@ -225,6 +225,10 @@ class StageCache:
             self._entries = {key: self._entries[key] for key in subjects if key in self._entries}
             return results
 
+    def running(self):
+        with self._lock:
+            return self._running
+
     def _refresh(self, subjects):
         results = {}
         try:

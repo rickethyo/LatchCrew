@@ -112,8 +112,8 @@ while ((m = idRe.exec(html)) !== null) {
 }
 
 // Create interactive tab buttons for #work-tabs and #side-tabs so click handlers bind
-const workTabBtns = ["work", "conversation", "runs", "releases"].map((tab) => {
-  const btn = makeEl(`work-tab-${tab}`, "button", tab === "work" ? "work-tab active" : "work-tab");
+const workTabBtns = ["flow", "work", "runs", "releases"].map((tab) => {
+  const btn = makeEl(`work-tab-${tab}`, "button", tab === "flow" ? "work-tab active" : "work-tab");
   btn.dataset.workTab = tab;
   return btn;
 });
@@ -313,12 +313,18 @@ function assert(cond, msg) {
   if (!cond) throw new Error("ASSERTION FAILED: " + msg);
 }
 
-// 1. Default view is Work (Phase 4 home view); other Work panes are hidden
-assert(elements.get("work-pane-work").hidden === false, "Work pane must be visible by default in Phase 4");
-assert(elements.get("work-pane-conversation").hidden === true, "Conversation pane must start hidden in Phase 4");
+// 1. Flow is the first view, with its own details beside it; every other pane is hidden
+assert(elements.get("work-pane-flow").hidden === false && elements.get("flow-bar").hidden === false, "Flow pane must be visible by default");
+assert(elements.get("inspector-flow-view").hidden === false && elements.get("inspector-item-view").hidden === true, "Flow must show the selected step in the inspector");
+assert(elements.get("work-col-title").textContent === "Flow", "Work column title should start as Flow");
+assert(elements.get("work-pane-work").hidden === true, "Work pane must start hidden");
+assert(elements.get("work-pane-conversation").hidden === true, "Full log must start hidden");
 assert(elements.get("work-pane-runs").hidden === true, "Runs pane must start hidden");
 assert(elements.get("work-pane-releases").hidden === true, "Releases pane must start hidden");
-assert(elements.get("work-col-title").textContent === "Work", "Work column title should start as Work");
+workTabBtns[1].click(); // Work
+assert(elements.get("work-pane-work").hidden === false && elements.get("work-pane-flow").hidden === true && elements.get("flow-bar").hidden === true, "Work tab should show only the Work pane");
+assert(elements.get("inspector-flow-view").hidden === true && elements.get("inspector-item-view").hidden === false, "Work must show the selected work item in the inspector");
+assert(elements.get("work-col-title").textContent === "Work", "Work column title should follow the tab");
 assert(elements.get("work-col-meta").textContent === "1 active · 1 done", "Work meta should separate active and done counts: " + elements.get("work-col-meta").textContent);
 assert(elements.get("work-tab-count").textContent === "1" && elements.get("work-tab-count").hidden === false, "Work tab count should show active items only");
 assert(elements.get("work-stage-filters").innerHTML.includes('data-work-stage="done"'), "Work stage filters must include Done chip");
@@ -353,11 +359,14 @@ assert(elements.get("bus-path").textContent === "/sample/latchcrew", "Status str
 assert(elements.get("strip-msg-count").textContent === "3 messages", "Status strip should show total message count");
 
 // 5. Work column tab switching works across all four tabs and status strip link
-workTabBtns[1].click(); // Conversation
-assert(elements.get("work-pane-conversation").hidden === false && elements.get("work-pane-work").hidden === true, "Conversation tab should show conversation pane");
-assert(elements.get("work-col-title").textContent === "Conversation", "Conversation tab title should update");
+elements.get("btn-strip-conversation").click(); // Full log, inside the Flow tab
+assert(elements.get("work-pane-conversation").hidden === false && elements.get("work-pane-work").hidden === true, "The strip link should show the full log");
+assert(elements.get("work-col-title").textContent === "Full log", "Full log title should update");
+assert(workTabBtns[0].getAttribute("aria-selected") === "true" && elements.get("flow-bar").hidden === false, "The full log belongs to the Flow tab");
+workTabBtns[0].click(); // back to the graph
+assert(elements.get("work-pane-flow").hidden === false && elements.get("work-pane-conversation").hidden === true, "The Flow tab should show the graph");
 
-workTabBtns[0].click(); // Work
+workTabBtns[1].click(); // Work
 assert(elements.get("work-pane-work").hidden === false && elements.get("work-pane-conversation").hidden === true, "Work tab should show work pane");
 assert(elements.get("work-col-title").textContent === "Work", "Work tab title should update");
 assert(elements.get("work-list").innerHTML.includes("Build workbench shell layout"), "Work list should display derived work item");
@@ -369,14 +378,15 @@ assert(elements.get("work-col-title").textContent === "Live Runs", "Runs tab tit
 workTabBtns[3].click(); // Releases
 assert(elements.get("work-pane-releases").hidden === false, "Releases tab should show releases pane");
 
-elements.get("btn-strip-conversation").click(); // back to Conversation
-assert(elements.get("work-pane-conversation").hidden === false && elements.get("work-pane-releases").hidden === true, "Status strip link should switch back to Conversation");
+elements.get("btn-strip-conversation").click(); // Full log again
+assert(elements.get("work-pane-conversation").hidden === false && elements.get("work-pane-releases").hidden === true, "Status strip link should switch to the full log");
 
 // 6. Command Palette lists Workbench view switches & Doctor works without topbar #btn-doctor
 for (const fn of (docListeners.keydown || [])) {
   fn({ ctrlKey: true, key: "p", preventDefault() {} });
 }
 const palList = elements.get("palette-list").innerHTML;
+assert(palList.includes("Switch View: Flow") && palList.includes("Switch View: Full Log"), "Palette should list the graph and the full log");
 assert(palList.includes("Switch View: Work") && palList.includes("Switch View: Live Runs") && palList.includes("Switch View: Releases"), "Palette should list Workbench view tabs");
 assert(palList.includes("Run Doctor Checks"), "Palette should still include Run Doctor Checks");
 
@@ -428,6 +438,9 @@ class WorkbenchShellTests(unittest.TestCase):
             "work-col-title",
             "work-col-meta",
             "work-tabs",
+            "flow-bar",
+            "work-pane-flow",
+            "inspector-flow-view",
             "work-pane-conversation",
             "work-pane-work",
             "work-pane-runs",
