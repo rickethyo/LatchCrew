@@ -260,7 +260,7 @@ class BusBridge:
                     in_body = True
                     continue
                 # Skip structured header lines already shown as badges
-                if re.match(r"^(closes|approved-by|action|target|expires|session|job|source|relayed-by|scope|quote|where|branch|commit|tests|purpose|project|pr|evidence):", stripped, re.I):
+                if re.match(r"^(closes|approved-by|action|target|expires|session|job|source|relayed-by|scope|quote|where|branch|commit|tests|purpose|project|pr|evidence|work|from-work|step):", stripped, re.I):
                     continue
             if stripped.startswith(("session: ", "job: ")):
                 continue
@@ -307,6 +307,9 @@ class BusBridge:
             "commit": m.fields.get("commit", ""),
             "tests": m.fields.get("tests", ""),
             "purpose": m.fields.get("purpose", ""),
+            "work": m.fields.get("work", ""),
+            "fromWork": m.fields.get("from-work", ""),
+            "step": m.fields.get("step", ""),
         }
 
     def _configured_agents_map(self) -> dict[str, dict]:

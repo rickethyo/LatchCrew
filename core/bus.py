@@ -37,7 +37,8 @@ CHATS = ("Codex chat", "Claude Code", "Antigravity", "Claude project")
 CARD_END = "<!-- end of agent card -->"
 FIELDS = ("project", "attachments", "closes", "approved-by", "action", "branch", "commit", "tests", "task", "job",
           "source", "relayed-by", "scope", "quote", "where", "revokes", "session", "target", "expires", "purpose",
-          "pr", "evidence")
+          "pr", "evidence", "work", "from-work", "step")
+STEP_MAX = 40                            # a handoff's short name, shown as its box in a project view
 CFG = os.path.join(ROOT, "agents.json")
 TASKS_JSON = os.path.join(ROOT, "tasks.json")
 ARCHIVE = "_archive"                     # finished checklists are moved here by task 15
@@ -707,6 +708,61 @@ def c_take(a):
     touch(x); working(x); print("taken: " + " ".join(a.ids))
 
 
+# ---------- work tags: which piece of work a message belongs to ----------
+def work_of(mid, by_id):
+    """The work a message belongs to, or "": its tag; else, for messages from before tags, the thread it answers.
+    A handoff is its own work, and so is an ask that answers nothing."""
+    seen, pending = set(), [mid]
+    while pending:
+        m = by_id.get(pending.pop(0))
+        if not m or m.id in seen: continue
+        seen.add(m.id)
+        if m.fields.get("work"): return m.fields["work"]
+        if m.kind == "handoff": return m.id
+        parents = [i for i in (*m.re, *m.closes) if i in by_id]
+        if m.kind == "ask" and not parents: return m.id
+        pending += parents
+    return ""
+
+def resolved_ids():
+    """Messages of the work items the owner marked released, not pursuing or informational."""
+    try:
+        records = json.loads(rd(os.path.join(D["state"], "work-resolutions.json"), "{}"))
+        return {mid for record in records.values() if isinstance(record, dict)
+                and record.get("outcome") in ("released", "not_pursuing", "informational")
+                for mid in record.get("messageIds", [])} if isinstance(records, dict) else set()
+    except (ValueError, TypeError): return set()
+
+def open_work(letter, msgs):
+    """Handoffs an agent took that no mini of its own and no decision of the owner has ended: this session's, else
+    those taken in the last day."""
+    by_id = {m.id: m for m in msgs}
+    answered = resolved_ids() | {i for m in msgs if m.kind == "mini" and sent_by(m, letter) for i in m.re}
+    rows = [r for r in _receipt_store().takes(letter)
+            if r["id"] in by_id and by_id[r["id"]].kind == "handoff" and r["id"] not in answered]
+    mine = [r for r in rows if r["session_id"] == RUN_ID]
+    since = datetime.now(timezone.utc) - timedelta(days=1)
+    return list(dict.fromkeys(r["id"] for r in mine or [r for r in rows if r["time"] and parse_t(r["time"]) >= since]))
+
+def explicit_work(text, by_id):
+    """The work named with --work: any message of it will do."""
+    if text not in by_id: sys.exit(f"--work {text}: no such message. Name the handoff or ask this belongs to, or none")
+    found = work_of(text, by_id)
+    if not found: sys.exit(f"--work {text}: that message belongs to no work. Name the handoff or ask it is about")
+    return found
+
+def find_work(letter, re_, closes, msgs, project):
+    """(work, candidates) for a message that names no work. Only facts count: the thread it answers, else the one
+    handoff its sender has open. Several possibilities give no tag, never a guess."""
+    by_id = {m.id: m for m in msgs}
+    linked = [i for i in dict.fromkeys(ids_in(re_) + ids_in(closes)) if i in by_id]
+    if linked: found = [w for w in dict.fromkeys(work_of(i, by_id) for i in linked) if w]
+    elif letter in AGENTS: found = open_work(letter, msgs)
+    else: found = []
+    if project: found = [w for w in found if w in by_id and project_of(by_id[w]) in ("", project)]
+    return (found[0] if len(found) == 1 else ""), found
+
+
 def reply_children(msgs):
     children = {}
     for message in msgs:
@@ -845,13 +901,28 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
     recipients = ["all" if t.strip().lower() == "all" else NAMES[L(t)] for t in to.split(",")]
     if problem := assignment_problem(kind, recipients, extra):
         sys.exit(problem)
+    by_id = {m.id: m for m in msgs}
+    asked = extra.pop("work", None)
+    named = explicit_work(asked, by_id) if asked and asked != "none" else ""
+    pinned_project = extra.get("project") or (env("PROJECT") if agent else "")
+    if named and pinned_project and project_of(by_id.get(named) or by_id[asked]) not in ("", pinned_project):
+        sys.exit(f"--work {asked} belongs to another project ({project_label(project_of(by_id.get(named) or by_id[asked]))}). "
+                 "Add --project with that project's name, or name work in this one")
+    # New work goes to the active project: an open handoff from another project must not pull it there unnoticed.
+    unlinked = kind == "handoff" and not re_ and not closes
+    within = pinned_project or ((active_project() or {}).get("id", "") if unlinked else "")
+    work, choices = (named, []) if asked else find_work(letter, re_, closes, msgs, within)
+    if extra.get("step"):
+        if kind != "handoff": sys.exit("only a handoff has a step name")
+        if len(extra["step"]) > STEP_MAX: sys.exit(f"--step is {len(extra['step'])} characters (max {STEP_MAX})")
     if not extra.get("project"):
         # Scope the message: an explicit --project (set by the caller) wins; else the poster's pinned run, else the
-        # thread it answers, else the active project.
+        # thread it answers, else the work it is tagged with, else the active project.
         parent = next((m for m in msgs if m.id in ids_in(re_ or "")), None) if re_ else None
         pinned = env("PROJECT") if agent else ""
         current = active_project()
-        extra = {"project": pinned or (project_of(parent) if parent else "") or (current or {}).get("id", ""), **extra}
+        extra = {"project": pinned or (project_of(parent) if parent else "")
+                 or (project_of(by_id[work]) if work in by_id else "") or (current or {}).get("id", ""), **extra}
     if isinstance(extra.get("evidence"), dict):
         if not extra.get("project"):
             sys.exit("--evidence needs a project scope")
@@ -882,6 +953,9 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
     os.makedirs(D["msgs"], exist_ok=True)
     for _ in range(50):
         mid = next_id(letter)
+        # A handoff starts work of its own and records the work it came from; an ask outside any work starts its own.
+        if kind == "handoff": extra.update({"work": mid, "from-work": work})
+        else: extra["work"] = work or (mid if kind == "ask" else "")
         lines = [f"### {mid} | {NAMES[letter]} > {to} | re: {re_ or '-'} | {topic} | {kind} | {now()}",
                  f"{label}: {line}"]
         if closes: lines.append(f"closes: {closes}")
@@ -902,6 +976,9 @@ def _post(letter, to, kind, line, topic="-", re_=None, closes=None, body="", ext
     wr(os.path.join(D["state"], f"{letter}.posted"), str(time.time()))
     if agent: working(letter)
     print(f"posted {mid}")
+    if agent and not extra["work"] and asked != "none":
+        print(f"  no work tag{': you have ' + ', '.join(choices) + ' open' if len(choices) > 1 else ''}. "
+              "Next time add --work <handoff id>, or --work none if it belongs to no work")
     render(quiet=True)
     return mid
 
@@ -1252,7 +1329,7 @@ def c_post(a):
     for n, (kind, text) in enumerate(items):
         mid = post(x, a.to, kind, text, a.topic, a.re, a.closes if n == 0 else None, body if n == 0 else "",
                    {"approved-by": a.approved_by if n == 0 else None, "action": a.action, "target": a.target, "task": a.task,
-                    "project": project, "purpose": "shared" if shared and kind == "ask" else None}, a.force,
+                    "project": project, "work": getattr(a, "work", None), "purpose": "shared" if shared and kind == "ask" else None}, a.force,
                    attach=(a.attach or []) if n == 0 else [])
         if mid: ids.append(mid)
     report_unread(x)
@@ -1313,7 +1390,8 @@ def c_handoff(a):
     fields = handoff_fields(a)
     warn_coverage(x, a.commit, a.branch)
     post(x, a.to, "handoff", a.summary, a.topic, a.re, None, body_of(a),
-         {**fields, "purpose": purpose, "project": resolve_project(a.project)}, a.force, attach=getattr(a, "attach", None) or [])
+         {**fields, "purpose": purpose, "project": resolve_project(a.project), "work": getattr(a, "work", None),
+          "step": (getattr(a, "step", None) or "").strip()}, a.force, attach=getattr(a, "attach", None) or [])
     report_unread(x)
 
 def c_mini(a):
@@ -1322,7 +1400,7 @@ def c_mini(a):
     x = identify(L(a.sender), a.as_)
     h = mini_problem(x, a.handoff, load())
     fields = handoff_fields(a)
-    fields["project"] = project_of(h)
+    fields.update(project=project_of(h), work=h.id)
     warn_coverage(x, a.commit, a.branch)
     post(x, mini_recipients(x, h), "mini", a.summary, a.topic if a.topic != "-" else h.topic, h.id, None, body_of(a),
          fields, a.force, attach=getattr(a, "attach", None) or [])
@@ -1424,7 +1502,8 @@ def c_pr(a):
     """One-line PR note: 'PR #N ready/failed/merged' (+ optional short note)."""
     x = identify(L(a.sender), a.as_)
     line = f"PR #{a.number.lstrip('#')} {a.state}" + (f": {a.note}" if a.note else "")
-    post(x, a.to, "fyi", line, a.topic, a.re, a.closes, body_of(a), {"project": resolve_project(a.project)}, force=True)
+    post(x, a.to, "fyi", line, a.topic, a.re, a.closes, body_of(a),
+         {"project": resolve_project(a.project), "work": getattr(a, "work", None)}, force=True)
     report_unread(x)
 
 def c_status(a):
@@ -2099,6 +2178,7 @@ def main():
     q.add_argument("--review", action="store_true", help="a review handoff (may go to all); default is a work handoff")
     q.add_argument("--attach", action="append", metavar="FILE", help=attach_help)
     q.add_argument("--project", metavar="NAME", help="the project this is about (name or id; default: the thread's, else the active one)")
+    q.add_argument("--step", metavar="NAME", help=f"short name for this step in a project view, such as 'Review PR 12' (max {STEP_MAX} characters)")
     q = sp("mini", c_mini, "sender", "handoff", "summary")
     for k in ("branch", "commit", "tests", "body", "body-file"): q.add_argument(f"--{k}")
     q.add_argument("--topic", default="-"); q.add_argument("--force", action="store_true")
@@ -2118,6 +2198,10 @@ def main():
     for k in ("re", "closes", "body", "body-file"): q.add_argument(f"--{k}")
     q.add_argument("--topic", default="-")
     q.add_argument("--project", metavar="NAME", help="the project this is about (name or id; default: the thread's, else the active one)")
+    for command in ("post", "handoff", "pr"):
+        s.choices[command].add_argument("--work", metavar="ID",
+            help=("the work this handoff came from" if command == "handoff" else "the handoff or ask this belongs to")
+                 + ", or none (default: the thread it answers, else the one handoff you have open)")
     sp("status", c_status, "who", "text")
     for name in ("checklist", "task"): sp(name, c_task, "by", "slug", "who", "title")
     q = sp("done", c_done, "who", "slug"); q.add_argument("note", nargs="?", default="")
