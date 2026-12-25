@@ -81,12 +81,11 @@
   function trackSteps(r) {
     const m = r.milestone || {}, t = r.tests || {}, places = r.running || [];
     const states = places.map((p) => p.state);
-    const hasBehind = states.some((s) => s === "behind" || s === "diverged");
-    const hasUnreleased = states.some((s) => s === "unreleased");
+    const hasUnreleased = states.includes("unreleased");
     const allCurrent = states.length > 0 && states.every((s) => s === "current");
     const rel = r.release || {};
-    const stopped = hasBehind || hasUnreleased || t.state === "fail" || t.state === "none" || t.state === "before" || !allCurrent;
-    const done = stopped ? "past" : "ok";
+    // Green only when the tests passed and every place runs the newest work; until then finished steps stay neutral.
+    const done = allCurrent && (t.state === "pass" || t.state === "reported") ? "ok" : "past";
 
     const merged = m.kind === "merged" || m.kind === "released"
       ? { state: done, title: m.text || "Merged" }
@@ -114,7 +113,7 @@
     const running = badPlace
       ? { state: "warn", title: `${badPlace.where || "Running"}: ${badPlace.text}` }
       : allCurrent
-        ? { state: t.state === "fail" ? "past" : "ok", title: "Running version is up to date" }
+        ? { state: done, title: "Running version is up to date" }
         : { state: "idle", title: places.length ? "Not every place could be compared" : "Running version not recorded" };
 
     return [

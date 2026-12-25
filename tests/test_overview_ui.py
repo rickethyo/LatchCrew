@@ -191,6 +191,16 @@ function makeForm(values, alertEl) {
   assert(unrelSlice.includes('ov-step is-past" title="Merged') && unrelSlice.includes('ov-step is-warn" title="Released') && unrelSlice.includes('ov-step is-warn" title="Running'),
     "unreleased work stops at Released and Running: " + unrelSlice.slice(0, 800));
 
+  // Without a passed test nothing is green, whatever else is finished.
+  for (const [n, state] of ["running", "unknown", "none", "before", "fail"].entries()) {
+    const pendingOv = JSON.parse(JSON.stringify(baseOverview));
+    pendingOv.rows[0].tests = { ...pendingOv.rows[0].tests, state, text: "Tests: " + state };
+    currentOverview = pendingOv;
+    LO.update({ ...snap, busMessageCount: 200 + n }); await settle();
+    const slice = els["ov-rows"].innerHTML.split("SampleSim")[0];
+    assert(slice.includes("Tests: " + state) && !slice.includes("ov-step is-ok"), "no green step while tests are " + state + ": " + slice.slice(0, 900));
+  }
+
   // One place that could not be compared keeps the whole track from looking finished, and an old release is named as old.
   const mixedOv = JSON.parse(JSON.stringify(baseOverview));
   mixedOv.rows[0].running.push({ ...mixedOv.rows[0].running[0], where: "Tablet", state: "unknown", text: "Not compared yet" });
