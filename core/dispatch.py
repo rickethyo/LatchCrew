@@ -22,13 +22,7 @@ def pending_for(letter, msgs):
     revoked = bus.revoked_ids(msgs)
     taken = bus.taken_ids(letter)
     # An owner-resolved thread must not requeue its old unread handoffs.
-    try:
-        resolutions = json.loads(bus.rd(os.path.join(bus.D["state"], "work-resolutions.json"), "{}"))
-        resolved = {mid for record in resolutions.values() if isinstance(record, dict)
-                    and record.get("outcome") in ("released", "not_pursuing", "informational")
-                    for mid in record.get("messageIds", [])} if isinstance(resolutions, dict) else set()
-    except (ValueError, TypeError):
-        resolved = set()
+    resolved = bus.resolved_ids()
     pid = (bus.active_project() or {}).get("id", "")
     return [m for m in asks + [m for m in msgs if bus.for_me(m, letter) and m.kind in ("handoff", "approve")
                                and m.id not in revoked and m.id not in taken and m.id not in replied]

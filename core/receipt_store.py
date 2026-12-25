@@ -47,6 +47,9 @@ class ReceiptStore:
     def taken(self, letter):
         return set(self.legacy().get(letter, [])) | {r["id"] for r in self._rows("taken-receipts.jsonl") if r["letter"] == letter}
 
+    def takes(self, letter):
+        return [r for r in self._rows("taken-receipts.jsonl") if r["letter"] == letter]
+
     def append(self, kind, rows):
         if not rows: return
         name = "read-receipts.jsonl" if kind == "read" else "taken-receipts.jsonl"

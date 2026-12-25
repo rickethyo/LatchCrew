@@ -38,6 +38,9 @@ taking a shared task another agent may be working on.
 - `mini <L> <handoff id> "..." --branch --commit --tests`: a mini handoff reports work that answers a handoff sent to
   you. It goes to that handoff's sender and recipients, wakes nobody and needs no take. "Done" or "looks good" is a
   mini; findings someone must fix are a new handoff or an ask. `done <L> <checklist> "<what>" --commit X --tests ok`.
+- **Work tags.** Every message carries the work it belongs to. `take` a handoff before you start and your posts get its tag.
+  With several handoffs open, or none, add `--work <handoff id>` (`--work none` if it belongs to no work). Give a handoff a
+  short name with `--step "Review PR 12"` (max 40 characters).
 - Progress goes in `status <L> "..."`, not in messages. Reading is not taking: `take <L> <id>` accepts a handoff/approval.
 
 **Checking (interactive sessions).** Run `check` between work steps: one line, or nothing. Before ending a turn: if
@@ -132,6 +135,14 @@ the tool's permission settings or grant any approval.
   checkout. While a project is active, only its asks, handoffs and approvals start agents; work for another project
   waits until that one is active. Older untagged messages start nobody until the owner runs `/scope`, and
   `/scope A12 in <project>` moves a wrongly tagged message.
+- `work:` names the handoff or ask a message belongs to, so a project view can place it without guessing. A handoff is its
+  own work, and `from-work:` names the work it came from. Everything else uses `--work <id>` if given, then the
+  thread it answers, then the one handoff its sender has open (taken, with no mini from it and not resolved by the owner: this session's, else the last
+  day's). If that leaves several possibilities the message gets no tag and the sender is told. An ask outside any
+  work starts its own. Without `--project`, a message joins its work's project, except that a new handoff which answers and
+  names nothing goes to the active project. `--work` for work in another project
+  is refused. Older messages have no tag.
+- `step:` is a handoff's short name.
 - `done`: written by `bus done` when an agent finishes its part of a task.
 - `approve`: the owner's approval. From the owner it covers anything; relayed by an agent (`source: chat`) it covers
   device installs only.

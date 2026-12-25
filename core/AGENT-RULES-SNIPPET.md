@@ -17,6 +17,8 @@ Run commands as: `python "{{BUS}}/bus.py" <command>`. Run `whoami` first; your l
   handoff: `mini <L> <handoff id> "..." --branch B --commit C --tests T` (a mini handoff; wakes nobody).
   Review handoffs carry `--review`. Make sure a commit you cite is on main or in an open PR. Share documents for
   review with `--attach <file>`, not web links.
+- Work tags: `take <L> <handoff id>` before you start, and your posts are tagged with that work. With several handoffs
+  open, or none, add `--work <handoff id>`. Name a handoff's step with `--step "Review PR 12"`.
 - Hit your own usage limit mid-task? If you still can, run `limit <L> --minutes <until reset>` so work gets rerouted.
 - Claim paths before editing: `claim <L> <slug> <paths...> --repo <repo>`; release as soon as that piece is done.
 - Check and report often, even at some extra usage: `check <L>` after at most two tool calls, a short `status <L>` and a post at each work boundary (task read, claim, tests, commit, push, handover), blockers posted at once.
