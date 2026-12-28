@@ -41,10 +41,12 @@ def _plural(n, word):
 _PASSED = re.compile(r"\b(?:no|0) (?:[\w-]+ ){0,3}(?:findings?|issues?|blockers?|problems?)\b|\blooks? (?:good|correct|great)\b"
                      r"|\b(?:approved|pass(?:ed|es)|ready to merge|verified clean)\b", re.I)
 _OBJECTS = re.compile(r"\bnot (?:yet )?(?:approved|ready|pass)|\bfound (?!no\b)|\bfail(?:s|ed)?\b|\brequests? (?:\w+ ){0,2}(?:fix|change)", re.I)
+_NONE_FAILED = re.compile(r"(?<![\d.,])\b(?:0|no|zero)(?: (?:tests?|new|known|unexpected))* fail(?:s|ed)?\b", re.I)      # good news, not an objection
 
 
 def passed(review):
-    return review["state"] == "done" and bool(_PASSED.search(review["line"])) and not _OBJECTS.search(review["line"])
+    line = _NONE_FAILED.sub("", review["line"])
+    return review["state"] == "done" and bool(_PASSED.search(line)) and not _OBJECTS.search(line)
 
 
 def _pulls(prs):

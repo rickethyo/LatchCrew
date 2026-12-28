@@ -568,6 +568,15 @@
     return out.join("");
   }
 
+  /** How a reported test result is colored. "0 failed" is good news, so counts of zero are taken out before looking for failures. */
+  function testsVerdict(text) {
+    const none = /(?<![\d.,])\b(?:0|no|zero)(?: (?:tests?|new|known|unexpected))* (?:fail(?:s|ed|ures?)?|errors?|broken)\b|\b(?:fail(?:ed|ures?)?|errors?) ?[:=] ?0\b(?![.,]\d)/gi;
+    const rest = text.replace(none, "");
+    if (/\b(?:fail|failed|failures|errors?|broken|1 failure)\b/i.test(rest)) return "is-fail";
+    if (/\b(?:ok|pass|passed|green|clean)\b/i.test(rest)) return "is-ok";
+    return rest !== text && !/\b(?:not|no local) (?:re)?run\b/i.test(text) ? "is-ok" : "";
+  }
+
   function renderDevMetaBar(m) {
     const branch = m && m.branch ? String(m.branch).trim() : "";
     const commit = m && m.commit ? String(m.commit).trim() : "";
@@ -588,10 +597,8 @@
       pills.push(`<button type="button" class="dev-pill dev-pill-commit" data-copy-raw="${esc(commit)}" data-copy-label="Copied commit ${esc(shortSha)}" title="Click to copy commit SHA ${esc(commit)}">◉ ${esc(shortSha)}</button>`);
     }
     if (tests) {
-      const isFail = /\b(fail|failed|error|broken)\b/i.test(tests);
-      const isOk = !isFail && /\b(ok|pass|passed|green|clean)\b/i.test(tests);
-      const tCls = isFail ? "is-fail" : (isOk ? "is-ok" : "");
-      const icon = isFail ? "✕" : (isOk ? "✓" : "●");
+      const tCls = testsVerdict(tests);
+      const icon = { "is-fail": "✕", "is-ok": "✓" }[tCls] || "●";
       pills.push(`<span class="dev-pill dev-pill-tests ${tCls}" title="Tests: ${esc(tests)}">${icon} ${esc(tests)}</span>`);
     }
     return `<div class="dev-meta-bar">${pills.join("")}</div>`;

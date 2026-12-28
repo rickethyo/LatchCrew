@@ -198,10 +198,12 @@ class OverviewTests(unittest.TestCase):
     def test_how_reviews_say_that_they_passed(self):
         said = lambda line: overview.passed({"state": "done", "line": line})
         for line in ("No findings in the requested changes.", "Re-review found no blocking issues; CI passes.", "PR 4 looks good: no blocking findings",
-                     "PR 4 approved: the wording matches the code", "Core review passed", "Verified clean in two browsers; 0 open findings."):
+                     "PR 4 approved: the wording matches the code", "Core review passed", "Verified clean in two browsers; 0 open findings.",
+                     "PR 4 approved: 295 run, 4 skipped, 0 failed", "No findings; no tests failed"):
             self.assertTrue(said(line), line)
         for line in ("", "Closed", "Core review complete; two notes request two fixes before merge.", "Review complete; one finding sent in a separate handoff.",
-                     "Not approved yet", "Identified seven improvements", "Tests failed, otherwise it looks good"):
+                     "Not approved yet", "Identified seven improvements", "Tests failed, otherwise it looks good",
+                     "Looks good, but 10 failed", "295 run, 0 failed"):
             self.assertFalse(said(line), line)
 
     def test_needs_are_sorted_across_projects(self):
