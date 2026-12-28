@@ -318,6 +318,17 @@ assert(feedHtml.includes("⎇ codex/main"), "expected branch pill");
 assert(feedHtml.includes("◉ a1b2c3d"), "expected short commit SHA pill");
 assert(feedHtml.includes("305 unittest ok"), "expected tests pill");
 assert(feedHtml.includes("dev-pill-tests is-ok"), "expected ok test styling");
+const testsVerdict = vm.runInNewContext("(" + /function testsVerdict\(text\) \{[\s\S]*?\n  \}/.exec(appCode)[0] + ")");
+const verdicts = {
+  "is-ok": ["305 unittest ok", "VM: 295 run, 4 skipped, 0 failed at dacf7f0", "294 run, 0 fail, 4 skipped", "285 discovered, 0 failures",
+    "No errors", "no tests failed", "failures=0, errors=0", "Failed: 0", "Edge 6 failure cases passed"],
+  "is-fail": ["295 run, 3 failed", "10 failed", "1,000 failed", "20 errors", "292 passed, 3 failures", "294 passed, 1 failure", "0 failed, 2 errors",
+    "0 skipped, 3 failed", "failures=3", "Failed: 10", "Unit: 0 failed. Edge: 1 failed", "build broken"],
+  "": ["305 run", "Not run; handoff reports 152 run, 0 failed", "No local rerun; handoff reports 0 failures"],
+};
+for (const [want, texts] of Object.entries(verdicts)) {
+  for (const text of texts) assert(testsVerdict(text) === want, `"${text}" is colored "${testsVerdict(text)}", not "${want}"`);
+}
 assert(feedHtml.includes("md-codeblock") && feedHtml.includes("md-code-lang\">python"), "expected fenced python code block");
 assert(feedHtml.includes("md-inline-code\">bridge.py"), "expected inline code pill");
 assert(feedHtml.includes("<strong>zero</strong>"), "expected bold formatting");
