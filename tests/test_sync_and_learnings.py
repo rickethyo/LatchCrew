@@ -152,6 +152,26 @@ class LearningTests(CoreCase):
         self.dispatch.take_lock()
         self.assertTrue(self.dispatch.own_lock())
 
+    def test_take_lock_waits_while_another_process_reads_the_stale_lock(self):
+        self.bus.wr(self.dispatch.LOCK, "99999999 1")
+        remove, tries = os.remove, []
+        def busy(path):
+            tries.append(path)
+            if len(tries) < 3: raise PermissionError(13, "in use by another process")
+            remove(path)
+        with patch.object(self.dispatch.os, "remove", busy): self.dispatch.take_lock()
+        self.assertEqual(len(tries), 3)
+        self.assertTrue(self.dispatch.own_lock())
+
+    def test_take_lock_leaves_a_dispatcher_that_started_during_the_wait_alone(self):
+        self.bus.wr(self.dispatch.LOCK, "99999999 1")
+        def other_wins(path):
+            with open(self.dispatch.LOCK, "w", encoding="utf-8") as f: f.write(str(os.getppid()))
+            raise PermissionError(13, "in use by another process")
+        with patch.object(self.dispatch.os, "remove", other_wins), self.assertRaises(SystemExit):
+            self.dispatch.take_lock()
+        self.assertEqual(self.bus.rd(self.dispatch.LOCK), str(os.getppid()))
+
     def test_prompt_names_checkout_branch_and_pr_base(self):
         cfg = {"branch": "claude/main", "cwd": str(self.root)}
         text = self.dispatch.branch_note(cfg, {"id": "p", "base_branch": "main"})

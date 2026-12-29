@@ -110,6 +110,17 @@ function assert(ok, msg) { if (!ok) throw new Error("ASSERTION FAILED: " + msg);
   els["flow-form"].fire("submit", {}); await settle();
   assert(JSON.stringify(calls.reply[1]) === JSON.stringify(["S30", "G", "ask", "How long?", []]), "ask: " + JSON.stringify(calls.reply[1]));
 
+  // A question asked outside a handoff sits in the owner's own box, but its answer goes to the agent who asked.
+  const saved = JSON.parse(JSON.stringify(flow)), asking = flow.run.lanes.flatMap((l) => l.boxes).find((b) => b.asks.length);
+  asking.who = "R"; flow.messages[asking.asks[asking.asks.length - 1]].letter = "S";
+  LF.update({ ...snap, fp: "own" }, true); await settle();
+  els["flow-view"].fire("click", pick({ box: asking.key }));
+  assert(els["flow-since"].innerHTML.includes("Ben asks you something."), "the asker is named: " + els["flow-since"].innerHTML);
+  assert(box(asking.key).includes("Ben") && !box(asking.key).includes("Owner"), "the box shows the asker: " + box(asking.key));
+  input.value = "Go ahead"; els["flow-form"].fire("submit", {}); await settle();
+  assert(calls.reply[2][1] === "S" && calls.reply[2][2] === "fyi", "the answer goes to the asker: " + JSON.stringify(calls.reply[2]));
+  Object.assign(flow, saved); LF.update({ ...snap, fp: "own2" }, true); await settle();
+
   // Arrow keys move between steps.
   const press = (key, from) => els["flow-view"].fire("keydown", { key, target: { closest: () => ({ dataset: { box: from } }) } });
   document.querySelectorAll = (sel) => sel.includes(".flow-box") ? flow.run.lanes.flatMap((l) => l.boxes).map((b) => ({ dataset: { box: b.key }, classList: { toggle() {} }, setAttribute() {}, focus() {}, scrollIntoView() { calls.scrolled.push(b.key); } })) : [];

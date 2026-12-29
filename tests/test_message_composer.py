@@ -84,6 +84,32 @@ assert.equal(c.format('',0,0,'block','<script>').text,'```\ncode\n```');
 '''], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_preview_hides_the_editor_and_a_sent_message_brings_it_back(self):
+        css = (ROOT / "ui/style.css").read_text(encoding="utf-8")
+        self.assertIn(".message-editor[hidden] { display: none !important; }", css)
+        if not shutil.which("node"): self.skipTest("Node is not installed")
+        result = subprocess.run(["node", "-e", r'''
+const assert = require('node:assert/strict');
+const c = require('./ui/composer.js');
+const made = [];
+function el() {
+  const on = {}, e = {hidden:false, value:'', children:[], classList:{add(){}}, setAttribute(){}, focus(){},
+    append(...x){e.children.push(...x);}, after(){}, addEventListener(t,f){(on[t] ||= []).push(f);}, fire(t){(on[t]||[]).forEach(f=>f({}));}};
+  made.push(e); return e;
+}
+const input = el(); input.ownerDocument = {createElement: el};
+c.attach(input, t => t);
+const toggle = made.find(e => e.textContent === 'Preview'), preview = made.find(e => e.className === 'composer-preview');
+toggle.fire('click'); assert(input.hidden && !preview.hidden); c.refresh(input);
+assert(input.hidden, 'an empty preview stays open until it is closed');
+toggle.fire('click'); input.value = 'Hello'; toggle.fire('click');
+assert.equal(preview.innerHTML, 'Hello'); assert.equal(toggle.textContent, 'Edit');
+input.value = ''; c.refresh(input);
+assert(!input.hidden && preview.hidden, 'the editor returns once the message is sent');
+assert.equal(toggle.textContent, 'Preview');
+'''], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 class LiteralMessageTests(unittest.TestCase):
     def setUp(self):

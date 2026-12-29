@@ -10804,5 +10804,6 @@ html[data-theme="xp"] .work-col .composer-dock { background: var(--canvas); }
 .thread-reply-form { display: flex; flex-direction: column; align-items: stretch; }
 .thread-reply-form .thread-reply-input { width: 100%; min-height: 70px; max-height: 200px; resize: vertical; font: 13px/1.5 var(--sans); padding: 9px; box-sizing: border-box; }
 .thread-reply-form > button { align-self: flex-end; }
-html[data-theme] .message-editor[hidden] { display: none; }
+/* Must beat the id rule that lays out #cmd-input, or the editor stays on screen during Preview. */
+.message-editor[hidden] { display: none !important; }
 .composer-preview { min-height: 76px; }
