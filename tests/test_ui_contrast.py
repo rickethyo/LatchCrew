@@ -54,7 +54,7 @@ class ContrastMatrixTests(unittest.TestCase):
             self.assertEqual(t["--id-alder"].upper(), "#FF8A65")
             self.assertEqual(t["--id-owner"].upper(), "#E9E4F0")
 
-        for light_theme in ("light", "xp"):
+        for light_theme in ("light",):
             t = tokens[light_theme]
             self.assertEqual(t["--canvas"].upper(), "#F4F2F7")
             self.assertEqual(t["--surface-1"].upper(), "#FFFFFF")
@@ -69,6 +69,14 @@ class ContrastMatrixTests(unittest.TestCase):
             self.assertEqual(t["--info"].upper(), "#2A62C9")
             # G80 light monogram fix: white text on identity badges
             self.assertEqual(t["--id-monogram-on"].upper(), "#FFFFFF")
+
+        # XP is a Luna dialog theme, not Mica Light with a blue header.
+        xp = tokens["xp"]
+        self.assertEqual(xp["--canvas"].upper(), "#ECE9D8")
+        self.assertEqual(xp["--surface-1"].upper(), "#FFFFFF")
+        self.assertEqual(xp["--surface-3"].upper(), "#E4E1D0")
+        self.assertIn("Tahoma", xp["--sans"])
+        self.assertEqual(xp["--r-md"], "3px")
 
     def test_identity_colours_are_distinct_from_status_colours(self) -> None:
         tokens = check_contrast.extract_theme_tokens(STYLE_CSS.read_text(encoding="utf-8"))

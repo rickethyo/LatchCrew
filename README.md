@@ -1,5 +1,8 @@
 # LatchCrew
 
+**XP Luna** uses warm beige dialog panels, Tahoma text, raised buttons, bordered inputs and blue window chrome
+throughout Projects, Flow, Work and the Inspector. Other themes keep their own styling.
+
 Doctor rechecks health every five minutes while the console is open. It uses the signed-in GitHub CLI
 to flag open asks referencing merged or closed PRs in the active project. Checks run in the background,
 are cached for five minutes, and leave questions open for an explicit decision. Network or sign-in

@@ -1663,25 +1663,25 @@ html, body {
 }
 
 /* =====================================================================
- * Windows XP Luna Theme — Shared Light Content Layer + Nostalgic Blue Frame
+ * Windows XP Luna Theme — warm dialog surfaces and blue window chrome
  * ===================================================================== */
 html[data-theme="xp"] {
   color-scheme: light;
-  --canvas: #F4F2F7;
+  --canvas: #ECE9D8;
   --surface-1: #FFFFFF;
-  --surface-2: #FBFAFD;
-  --surface-3: #EFECF4;
-  --hair: rgba(20, 10, 40, 0.08);
-  --hair-strong: rgba(20, 10, 40, 0.15);
+  --surface-2: #F5F4EA;
+  --surface-3: #E4E1D0;
+  --hair: #ACA899;
+  --hair-strong: #7F9DB9;
 
-  --text-1: #1C1724;
-  --text-2: #4A4356;
-  --text-3: #6B6478;
+  --text-1: #17202A;
+  --text-2: #38424C;
+  --text-3: #505A64;
 
   --ok: #0F6E3C;
   --warn: #8F4E00;
-  --err: #C8302B;
-  --info: #2A62C9;
+  --err: #B12824;
+  --info: #245AB8;
   --ok-bg: #E6F4EC;
   --ok-soft: #E6F4EC;
   --warn-bg: #FBF1E3;
@@ -1704,10 +1704,10 @@ html[data-theme="xp"] {
   --amb-3: #2B8214;
   --amb-rule: linear-gradient(90deg, #0A61E8, #2C62B8);
 
-  --id-alder: #B8421E;
+  --id-alder: #A63B1B;
   --id-sable: #245DC0;
   --id-leo: #6B3AC4;
-  --id-copilot: #0B7367;
+  --id-copilot: #09685D;
   --id-grok: #AC2B6E;
   --id-owner: #3B3446;
   --id-system: #5B5568;
@@ -1740,13 +1740,15 @@ html[data-theme="xp"] {
   --err-red: var(--err);
   --err-soft: var(--err);
 
-  --r-lg: 12px;
-  --r-md: 8px;
-  --r-sm: 6px;
-  --radius-lg: 12px;
-  --radius-md: 8px;
-  --radius-sm: 6px;
+  --r-lg: 4px;
+  --r-md: 3px;
+  --r-sm: 2px;
+  --radius-lg: 4px;
+  --radius-md: 3px;
+  --radius-sm: 2px;
 
+  --sans: Tahoma, "MS Sans Serif", Arial, sans-serif;
+  --mono: "Lucida Console", Consolas, monospace;
   --font-sans: var(--sans);
   --font-mono: var(--mono);
 }
@@ -7189,110 +7191,6 @@ html[data-theme="light"] .stat-needs.has-error {
   border-color: transparent;
 }
 
-/* ---- XP Luna Calm Light Content Parity (keeps blue titlebar, shares light content layer) ---- */
-html[data-theme="xp"] .msg-card {
-  border-left: 1px solid var(--hair);
-  padding: 12px 15px 12px 18px;
-}
-
-html[data-theme="xp"] .msg-card::before {
-  display: block;
-}
-
-html[data-theme="xp"] .agent-seat {
-  background: var(--surface-2);
-  border: 1px solid transparent;
-  border-top: 1px solid transparent;
-  padding: 9px 11px 9px 15px;
-}
-
-html[data-theme="xp"] .agent-seat::before {
-  display: block;
-}
-
-html[data-theme="xp"] .seat-usage {
-  background: var(--surface-3);
-  border: 1px solid transparent;
-  border-radius: var(--r-sm);
-}
-
-html[data-theme="xp"] .seat-usage:hover {
-  background: var(--surface-1);
-  border-color: var(--hair-strong);
-}
-
-html[data-theme="xp"] .seg-tabs {
-  background: var(--surface-2);
-  border: 1px solid transparent;
-  border-radius: var(--r-md);
-}
-
-html[data-theme="xp"] .seg-tab {
-  color: var(--text-3);
-}
-
-html[data-theme="xp"] .seg-tab.active {
-  background: var(--surface-1);
-  color: var(--text-1);
-  border-top: none;
-  box-shadow: none;
-}
-
-html[data-theme="xp"] .seg-tab.active::after {
-  display: block;
-  background: var(--accent);
-}
-
-html[data-theme="xp"] .run-pill {
-  background: var(--surface-2);
-  border: 1px solid transparent;
-  color: var(--text-2);
-}
-
-html[data-theme="xp"] .run-pill.active {
-  background: var(--accent-bg);
-  color: var(--accent);
-  border-color: transparent;
-}
-
-html[data-theme="xp"] .btn-inline-manage {
-  background: var(--surface-3);
-  border: 1px solid transparent;
-  color: var(--text-2);
-}
-
-html[data-theme="xp"] .btn-inline-manage:hover {
-  background: var(--surface-2);
-  border-color: var(--hair-strong);
-  color: var(--text-1);
-}
-
-html[data-theme="xp"] .section-head {
-  background: transparent;
-  border-bottom: none;
-  padding: 0;
-  margin-bottom: 9px;
-}
-
-html[data-theme="xp"] .run-log {
-  background: var(--surface-2);
-  color: var(--text-2);
-  border: 1px solid transparent;
-  border-radius: var(--r-md);
-}
-
-html[data-theme="xp"] .run-line.text {
-  color: var(--text-1);
-}
-
-html[data-theme="xp"] .run-line.tool {
-  color: var(--warn);
-}
-
-html[data-theme="xp"] .run-line.finished {
-  color: var(--ok);
-}
-
 /* ---- AA Soft Chips & Status Signals (G80 light-mode soft chip fix included) ---- */
 html[data-theme] .chip.active,
 html[data-theme] .sess-tag.remote,
@@ -10729,3 +10627,128 @@ html[data-theme="light"] .lm-ow-pill.is-ok { color: #0F7B0F; }
 .work-assign-controls, .work-resolve-controls { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:10px; font-size:12px; }
 .work-assign-controls select, .work-resolve-controls select { min-width:0; max-width:100%; background:var(--surface-1); color:var(--text-1); border:1px solid var(--hair); border-radius:6px; padding:4px; }
 #work-resolution-label { color:var(--text-muted); overflow-wrap:anywhere; }
+
+/* XP finishes belong after shared component resets. Keep new workbench views
+   on the same Luna controls instead of inheriting the flat light theme. */
+html[data-theme="xp"] .workspace.workbench-grid,
+html[data-theme="xp"] .work-col,
+html[data-theme="xp"] .crew-rail,
+html[data-theme="xp"] .workspace.workbench-grid .inspector.side-col,
+html[data-theme="xp"] .inspector-mode-bar,
+html[data-theme="xp"] .composer-dock,
+html[data-theme="xp"] .statusbar {
+  background: #ECE9D8;
+  border-color: #ACA899;
+}
+html[data-theme="xp"] .composer-dock,
+html[data-theme="xp"] .statusbar {
+  box-shadow: inset 0 1px #FFFFFF;
+}
+html[data-theme="xp"] :is(.filter-bar, .panel-block, .sync-progress-panel, .work-tabs,
+    .inspector-mode-tabs, .work-view-toggle, .ov-card, .ov-row, .flow-run,
+    .work-panel-card, .work-claims-bar, .work-list) {
+  background: #F5F4EA;
+  border: 1px solid #ACA899;
+  border-radius: 3px;
+  box-shadow: inset 0 1px #FFFFFF;
+}
+html[data-theme="xp"] :is(.msg-card, .msg-card.is-reply, .run-log, .work-item,
+    .insp-ev-cell, .insp-branch-cell, .ov-need, .flow-card) {
+  background: #FFFFFF;
+  border: 1px solid #7F9DB9;
+  border-radius: 2px;
+  box-shadow: none;
+}
+html[data-theme="xp"] .msg-card:hover {
+  background: #F2F7FF;
+  border-color: #316AC5;
+}
+html[data-theme="xp"] .msg-card.is-open-ask {
+  background: #FFFFE1;
+  border-color: #B89A45;
+}
+html[data-theme="xp"] .crew-seat.agent-seat {
+  background: #F5F4EA;
+  border: 1px solid #ACA899;
+  border-radius: 3px;
+  box-shadow: inset 0 1px #FFFFFF;
+}
+html[data-theme="xp"] .crew-seat.agent-seat:hover,
+html[data-theme="xp"] .crew-seat.agent-seat.is-running {
+  background: #FFF8D8;
+  border-color: #C48B26;
+}
+html[data-theme="xp"] .crew-seat.agent-seat.is-error { border-color: var(--err); }
+html[data-theme="xp"] :is(.btn, .chip, .quick-chip, .mini-btn, .run-kind-btn,
+    .run-tool-btn, .work-view-btn, .inspector-mode-tab, .seg-tab, .run-pill,
+    .btn-inline-manage, .work-tab, .rail-icon-btn) {
+  background: linear-gradient(#FFFFFF, #F0EFE6 60%, #DDD9C8);
+  color: #17202A;
+  border: 1px solid #7F9DB9;
+  border-radius: 3px;
+  box-shadow: inset 1px 1px #FFFFFF, inset -1px -1px #D1CDBD;
+  text-shadow: none;
+}
+html[data-theme="xp"] :is(.btn, .chip, .quick-chip, .mini-btn, .work-view-btn,
+    .inspector-mode-tab, .seg-tab, .run-pill, .work-tab, .rail-icon-btn):hover {
+  border-color: #003C74;
+  box-shadow: inset 0 0 0 1px #E9A22B;
+}
+html[data-theme="xp"] :is(.btn, .chip, .quick-chip, .mini-btn, .work-view-btn,
+    .inspector-mode-tab, .seg-tab, .run-pill, .work-tab):active,
+html[data-theme="xp"] :is(.chip.active, .work-view-btn.active, .inspector-mode-tab.active,
+    .seg-tab.active, .run-pill.active) {
+  background: #D8E5F5;
+  color: #003C74;
+  border-color: #003C74;
+  box-shadow: inset 1px 1px 2px #9AAFC7;
+}
+html[data-theme="xp"] .chip.active span { color: inherit !important; }
+html[data-theme="xp"] .work-tab {
+  border-radius: 4px 4px 0 0;
+  border-bottom: none;
+}
+html[data-theme="xp"] .work-tab.active {
+  background: #FFFFFF;
+  color: #003399;
+  border-top: 3px solid #E9A22B;
+  box-shadow: none;
+}
+html[data-theme="xp"] .seg-tab.active::after { display: none; }
+html[data-theme="xp"] :is(.search-wrap, .run-search-wrap, .composer-input-wrap,
+    .select-compact, .form-control, .insp-composer-form,
+    .work-assign-controls select, .work-resolve-controls select) {
+  background: #FFFFFF;
+  color: #17202A;
+  border: 1px solid #7F9DB9;
+  border-radius: 2px;
+  box-shadow: inset 1px 1px 2px #D8D8D8;
+}
+html[data-theme="xp"] .composer-input-wrap #cmd-input {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+html[data-theme="xp"] .btn-primary {
+  border: 1px solid #003C74;
+  box-shadow: inset 0 0 0 1px #91B4E5, inset 0 1px #FFFFFF;
+}
+html[data-theme="xp"] .modal-surface {
+  background: #ECE9D8;
+  border: 2px solid #0054E3;
+  border-radius: 7px 7px 3px 3px;
+  box-shadow: 3px 5px 14px #00000055;
+}
+html[data-theme="xp"] .modal-foot { background: #ECE9D8; }
+html[data-theme="xp"] .topbar-search-btn {
+  background: #FFFFFF;
+  color: #17202A;
+  border: 1px solid #003C74;
+  border-radius: 3px;
+  box-shadow: inset 1px 1px 2px #C7D3E5;
+}
+html[data-theme="xp"] .topbar .icon-btn {
+  border-radius: 3px;
+  border-color: #FFFFFF99;
+  box-shadow: inset 0 1px #FFFFFF66;
+}
