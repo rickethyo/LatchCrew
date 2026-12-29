@@ -93,3 +93,11 @@ Work marks a completed handoff **Done** when its conversation has no open questi
 Choose a card, select Released, Not pursuing or Informational only in the Inspector, then Resolve. The Resolved filter keeps these cards available with Reopen; no message history is deleted. Open questions ask for confirmation before closing. Owner release decisions remain separate from verified release evidence.
 
 Choose an enabled Team leader in the Work Inspector and Assign to hand that item to one agent. Reassign changes the leader. This is a real work handoff, not only a display label.
+
+
+## Message editor
+
+Messages and replies support multiline text, Markdown formatting, code blocks with a language label and a preview.
+Use the recipient picker or @ mentions to choose who receives a message. Attachments stay queued until a send succeeds.
+Settings > Appearance > Message Enter key selects Enter to add a line (default) or Enter to send.
+Ctrl+Enter always sends; Shift+Enter always adds a line. Failed sends keep the draft for retrying.

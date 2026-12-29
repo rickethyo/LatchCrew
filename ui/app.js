@@ -59,6 +59,8 @@
     collapsedThreads: new Set(),
     activeThreadReplyId: "",
     attachments: [],
+    composerSending: false,
+    composerEnter: "newline",
     threadReplyDraft: { rootId: "", letter: "S", kind: "fyi", text: "", closeIds: [] },
     lastFeedSig: "",
     lastAgentsSig: "",
@@ -495,7 +497,7 @@
 
     const knownIds = knownMessageIdSet();
     const blocks = [];
-    const withTokens = text.replace(/```([a-zA-Z0-9_+-]*)[ \t]*\r?\n([\s\S]*?)```/g, (_, lang, code) => {
+    const withTokens = text.replace(/(^|\n)(`{3,})([a-zA-Z0-9_+-]*)[ \t]*\r?\n([\s\S]*?)\r?\n\2(?!`)/g, (_, prefix, fence, lang, code) => {
       const idx = blocks.length;
       const cleanCode = code.replace(/\r?\n$/, "");
       const langLbl = lang ? lang.toLowerCase() : "code";
@@ -5115,7 +5117,7 @@
         </div>
         ${closesHtml}
         <form class="thread-reply-form" data-reply-form-for="${esc(rootId)}">
-          <input type="text" class="thread-reply-input" placeholder="Reply linked to ${esc(rootId)}…" value="${esc(draft.text)}" autocomplete="off" />
+          <textarea rows="3" class="thread-reply-input" aria-label="Thread reply" placeholder="Reply linked to ${esc(rootId)}…" autocomplete="off">${esc(draft.text)}</textarea>
           <button type="submit" class="btn btn-primary btn-xs">Send ↵</button>
           <button type="button" class="btn btn-ghost btn-xs thread-reply-cancel">Cancel</button>
         </form>
@@ -5433,7 +5435,15 @@
 
       if (agentSel) agentSel.addEventListener("change", syncDraft);
       if (kindSel) kindSel.addEventListener("change", syncDraft);
-      if (inputEl) inputEl.addEventListener("input", syncDraft);
+      if (inputEl) {
+        if (window.LatchComposer) window.LatchComposer.attach(inputEl, formatMessageBody, wireRichTextActions);
+        inputEl.addEventListener("input", () => { syncDraft(); autoSizeTextarea(inputEl, 200); });
+        inputEl.addEventListener("keydown", e => {
+          if (window.LatchComposer && window.LatchComposer.shouldSend(e, state.composerEnter)) {
+            e.preventDefault(); form.requestSubmit();
+          }
+        });
+      }
       box.querySelectorAll(".thread-close-chk").forEach((c) => c.addEventListener("change", syncDraft));
 
       if (cancelBtn) {
@@ -6718,6 +6728,7 @@
 
   function autoSizeTextarea(el, maxPx = 132) {
     if (!el || !el.style) return;
+    if (window.LatchComposer) window.LatchComposer.refresh(el);
     if (!String(el.value || "")) {
       el.style.height = "";
       return;
@@ -6733,12 +6744,25 @@
     const pill = $("composer-mode-pill");
     const inp = $("cmd-input");
     if (!pill || !inp) return;
-    autoSizeTextarea(inp, 132);
+    autoSizeTextarea(inp, 240);
     const raw = inp.value;
     const mode = computeComposerMode(raw);
     pill.textContent = mode.label;
     pill.className = `composer-mode-pill ${mode.cls}`;
     pill.title = mode.tip;
+    const recipient = $("composer-recipient");
+    if (recipient) {
+      const labels = AGENT_LETTERS.filter(l => !state.snap || (state.snap.agents || []).some(a => a.letter === l))
+        .map(l => partyInfo(l).name);
+      const names = labels.map(n => n.toLowerCase());
+      const signature = labels.join("|");
+      if (recipient.dataset.names !== signature) {
+        recipient.innerHTML = `<option value="">Crew</option>` + labels.map(n => `<option value="${esc(n.toLowerCase())}">${esc(n)}</option>`).join("");
+        recipient.dataset.names = signature;
+      }
+      const direct = /^(?:!fyi\s+)?@([a-z0-9_-]+)\s/i.exec(raw);
+      recipient.value = direct && names.includes(direct[1].toLowerCase()) ? direct[1].toLowerCase() : "";
+    }
 
     const warnEl = $("composer-broadcast-warn");
     if (warnEl) {
@@ -7564,10 +7588,10 @@
     const inspInp = $("insp-composer-input");
     if (inspInp) {
       inspInp.addEventListener("input", () => {
-        autoSizeTextarea(inspInp, 112);
+        autoSizeTextarea(inspInp, 200);
       });
       inspInp.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && (e.ctrlKey || (!e.shiftKey && !e.metaKey && !e.altKey && !e.isComposing))) {
+        if (window.LatchComposer ? window.LatchComposer.shouldSend(e, state.composerEnter) : (e.key === "Enter" && e.ctrlKey && !e.isComposing)) {
           e.preventDefault();
           submitInspectorComposer();
         }
@@ -7924,6 +7948,16 @@
 
     // Composer submission + live mode + autocomplete + history
     const cmdInput = $("cmd-input");
+    const recipientSelect = $("composer-recipient");
+    if (recipientSelect) recipientSelect.addEventListener("change", () => {
+      if (cmdInput.value.trimStart().startsWith("/")) { showToast("Choose a recipient when writing a message, not a command.", false); updateComposerMode(); return; }
+      const target = recipientSelect.value;
+      let body = cmdInput.value, prefix = "";
+      if (/^!fyi\s+/i.test(body)) { body = body.replace(/^!fyi\s+/i, ""); prefix = "!fyi "; }
+      body = body.replace(/^@[a-z0-9_-]+(?:(?:\s+@|\s*,\s*@|[,:+]@?)[a-z0-9_-]+)*[,:]?\s*/i, "");
+      cmdInput.value = prefix + (target ? `@${target} ` : "") + body;
+      updateComposerMode(); cmdInput.focus();
+    });
     cmdInput.addEventListener("input", () => {
       updateComposerMode();
       renderComposerSuggest();
@@ -7956,12 +7990,8 @@
           return;
         }
       }
-      if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.altKey && !e.isComposing) {
+      if (window.LatchComposer ? window.LatchComposer.shouldSend(e, state.composerEnter) : (e.key === "Enter" && e.ctrlKey && !e.isComposing)) {
         e.preventDefault();
-        if (state.suggestOpen && state.suggestItems.length && e.ctrlKey) {
-          acceptComposerSuggestion(state.suggestIndex);
-          return;
-        }
         submitMainComposer();
         return;
       }
@@ -8095,39 +8125,39 @@
     }
 
     async function submitMainComposer() {
+      if (state.composerSending) return;
       closeComposerSuggest();
       const line = cmdInput.value.trim();
       if (!line) return;
-      const files = state.attachments.map((f) => f.path);
-      state.cmdHistory.push(line);
-      state.cmdHistIdx = -1;
-
-      if (handleLocalSlashCommand(line)) {
-        cmdInput.value = "";
-        updateComposerMode();
-        return;
+      const files = state.attachments.map(f => f.path);
+      const send = $("btn-send");
+      state.composerSending = true;
+      if (send) { send.disabled = true; send.textContent = "Sending…"; }
+      try {
+        if (handleLocalSlashCommand(line)) { cmdInput.value = ""; updateComposerMode(); return; }
+        const chk = await api().check_reply_needed(line);
+        if (chk && chk.needsPicker) { openReplyPicker({ ...chk, draftLine: line, files }); return; }
+        // Normal messages are literal text. Only an explicit slash command can chain actions.
+        const res = await api().run_command(line, files, true);
+        if (res && res.ok) {
+          state.cmdHistory.push(line); state.cmdHistIdx = -1;
+          if (cmdInput.value.trim() === line) cmdInput.value = "";
+          state.attachments = state.attachments.filter(f => !files.includes(f.path));
+          renderAttachTray(); updateComposerMode();
+        }
+        if (res && typeof res.openApprove === "string") {
+          if (res.output) showToast(res.output, false);
+          openApproveModal(res.openApprove); return;
+        }
+        if (!res || !res.ok) showToast(res?.output || "Message was not sent. Your draft is still here.", true);
+        else if (res.output) showToast(res.output, false);
+        refresh(true);
+      } catch (error) {
+        showToast("Send failed. Your draft is still here. " + String(error?.message || error), true);
+      } finally {
+        state.composerSending = false;
+        if (send) { send.disabled = false; send.textContent = "Send"; }
       }
-
-      // Check C4 explicit reply picker before sending
-      const chk = await api().check_reply_needed(line);
-      if (chk && chk.needsPicker) {
-        cmdInput.value = "";
-        updateComposerMode();
-        openReplyPicker(chk);
-        return;
-      }
-
-      cmdInput.value = "";
-      updateComposerMode();
-      const res = await api().run_command(line, files);
-      if (res && res.ok) { state.attachments = []; renderAttachTray(); }
-      if (res && typeof res.openApprove === "string") {
-        if (res.output) showToast(res.output, false);
-        openApproveModal(res.openApprove);
-        return;
-      }
-      if (res && res.output) showToast(res.output, !res.ok);
-      refresh(true);
     }
 
     $("btn-attach").addEventListener("click", pickAttachments);
@@ -8136,24 +8166,28 @@
       await submitMainComposer();
     });
 
-    // Reply Picker Modal buttons
-    $("btn-reply-close").addEventListener("click", async () => {
+    // A failed or cancelled reply keeps the same draft and attachment queue.
+    async function sendPickedReply(ids) {
       const p = state.pendingReply;
-      if (!p) return;
-      const ids = Array.from($("reply-asks-list").querySelectorAll("input:checked")).map((i) => i.value);
-      $("reply-modal").hidden = true;
-      const res = await api().send_explicit_reply(p.letter, p.kind, p.text, ids);
-      showToast(res.output, !res.ok);
-      refresh(true);
+      if (!p || p.sending) return;
+      p.sending = true;
+      try {
+        const res = await api().send_explicit_reply(p.letter, p.kind, p.text, ids, p.files || []);
+        showToast(res.output, !res.ok);
+        if (res.ok) {
+          if (p.draftLine && cmdInput.value.trim() === p.draftLine) cmdInput.value = "";
+          state.attachments = state.attachments.filter(f => !(p.files || []).includes(f.path));
+          renderAttachTray(); updateComposerMode();
+          $("reply-modal").hidden = true; state.pendingReply = null; refresh(true);
+        }
+      } catch (error) { showToast("Reply failed. Your draft is still here.", true); }
+      finally { p.sending = false; }
+    }
+    $("btn-reply-close").addEventListener("click", () => {
+      const ids = Array.from($("reply-asks-list").querySelectorAll("input:checked")).map(i => i.value);
+      sendPickedReply(ids);
     });
-    $("btn-reply-none").addEventListener("click", async () => {
-      const p = state.pendingReply;
-      if (!p) return;
-      $("reply-modal").hidden = true;
-      const res = await api().send_explicit_reply(p.letter, p.kind, p.text, []);
-      showToast(res.output, !res.ok);
-      refresh(true);
-    });
+    $("btn-reply-none").addEventListener("click", () => sendPickedReply([]));
 
     // Approve Modal fields & submit
     ["ap-agent", "ap-action", "ap-expiry", "ap-target"].forEach((id) => {
@@ -8265,6 +8299,8 @@
         applyTheme(themeSel.value, true);
       });
     }
+    const enterSel = $("composer-enter-select");
+    if (enterSel) enterSel.addEventListener("change", () => applyComposerEnter(enterSel.value));
     const densitySel = $("density-select");
     if (densitySel) {
       densitySel.addEventListener("change", () => {
@@ -8350,6 +8386,16 @@
     }
   }
 
+  function applyComposerEnter(value) {
+    state.composerEnter = value === "send" ? "send" : "newline";
+    savePref("latchcrew.composerEnter", state.composerEnter);
+    const select = $("composer-enter-select");
+    if (select) select.value = state.composerEnter;
+    document.querySelectorAll("[data-composer-key-hint]").forEach(el => {
+      el.textContent = state.composerEnter === "send" ? "Enter to send · Shift+Enter for a new line" : "Enter for a new line · Ctrl+Enter to send";
+    });
+  }
+
   function initPreferences() {
     let savedDensity = "comfortable";
     let savedRich = true;
@@ -8368,6 +8414,10 @@
       const wv = localStorage.getItem("latchcrew.workView");
       if (wv && WORK_VIEW_MODES.includes(wv)) savedWorkView = wv;
     } catch (_) {}
+    try { applyComposerEnter(localStorage.getItem("latchcrew.composerEnter")); } catch (_) {}
+    for (const id of ["cmd-input", "insp-composer-input", "flow-input"]) {
+      if (window.LatchComposer) window.LatchComposer.attach($(id), formatMessageBody, wireRichTextActions);
+    }
     applyDensity(savedDensity, false);
     applyRichFormat(savedRich, false);
     applyAmbientParticles(savedParticles, false);

@@ -822,6 +822,8 @@ def is_stop(line): return line.strip().strip(".!").upper() == "STOP"
 def split_line(line, body):
     """A first line with line breaks keeps its first line as the header; the rest joins the body."""
     parts = (line or "").strip().splitlines() or [""]
+    if re.fullmatch(r"`{3,}[a-zA-Z0-9_+-]*", parts[0].strip()):
+        return "Code snippet", "\n".join(x for x in ((line or "").strip(), (body or "").strip()) if x)
     rest = "\n".join(parts[1:]).strip()
     return parts[0].strip(), "\n".join(x for x in (rest, (body or "").strip()) if x)
 

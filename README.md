@@ -1,5 +1,11 @@
 # LatchCrew
 
+The message composer has a multiline writing area, recipient picker, attachment queue and Markdown toolbar
+for bold, italic, inline code, language-labelled code blocks and lists. Preview checks formatting before sending.
+The same editing tools work in scoped and inline thread replies. In **Settings > Appearance > Message Enter key**,
+choose whether Enter adds a line (default) or sends. Ctrl+Enter always sends and Shift+Enter adds a line.
+Failed sends keep the draft. Bus shortcuts are available in the expandable section below the editor.
+
 **XP Luna** uses warm beige dialog panels, Tahoma text, raised buttons, bordered inputs and blue window chrome
 throughout Projects, Flow, Work and the Inspector. Other themes keep their own styling.
 

@@ -506,7 +506,7 @@
     // "toggle" does not bubble, so it is caught on the way down.
     details.addEventListener("toggle", (e) => { if (e.target.dataset && e.target.dataset.round) roundOpen.set(e.target.dataset.round, e.target.open); }, true);
     input.addEventListener("input", () => { drafts.set(form.dataset.box, input.value); ctx.autoSize(input); });
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });
+    input.addEventListener("keydown", (e) => { if (window.LatchComposer ? window.LatchComposer.shouldSend(e, (window.LatchPrefs ? window.LatchPrefs.get("latchcrew.composerEnter") : localStorage.getItem("latchcrew.composerEnter")) || "newline") : (e.key === "Enter" && e.ctrlKey && !e.isComposing)) { e.preventDefault(); send(); } });
     form.addEventListener("submit", (e) => { e.preventDefault(); send(); });
     if (typeof ResizeObserver !== "undefined") {
       new ResizeObserver(() => { if (visible && data && Math.abs((view.clientWidth || 0) - width) > 1) { renderRuns(); renderGraph(); tick(); } }).observe(view);

@@ -1428,12 +1428,13 @@ class BusBridge:
             ],
         }
 
-    def send_explicit_reply(self, letter: str, kind: str, text: str, close_ids: list[str]) -> dict:
+    def send_explicit_reply(self, letter: str, kind: str, text: str, close_ids: list[str], attachments=None) -> dict:
         if self.readonly:
             return {"ok": False, "output": "Read-only preview mode: posting disabled."}
         with self._lock:
             try:
-                mid = self._acts.send_reply(letter, kind, text, close_ids)
+                with self._bus.with_attachments(attachments or []):
+                    mid = self._acts.send_reply(letter, kind, text, close_ids)
                 extra = f"closed {', '.join(close_ids)}" if close_ids else "closed nothing"
                 return {"ok": True, "id": mid, "output": f"Posted {mid} ({extra})"}
             except BaseException as e:
@@ -1537,7 +1538,7 @@ class BusBridge:
             except (Exception, SystemExit) as error:
                 return {"ok": False, "output": str(error)}
 
-    def run_command(self, line: str, attachments=None) -> dict:
+    def run_command(self, line: str, attachments=None, literal_message=False) -> dict:
         """Run any LatchCrew console command through bus.run_line (supports chains ; and &&)."""
         line = (line or "").strip()
         if not line:
@@ -1562,7 +1563,11 @@ class BusBridge:
         with self._lock:
             try:
                 with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf), self._bus.with_attachments(attachments or []):
-                    succeeded = self._bus.run_line(line, self._st, out=print)
+                    if literal_message and not line.startswith("/"):
+                        self._bus.console_cmd(line, self._st)
+                        succeeded = True
+                    else:
+                        succeeded = self._bus.run_line(line, self._st, out=print)
             except SystemExit as e:
                 if e.code == "quit":
                     return {"ok": True, "quit": True, "output": "Closing…"}
