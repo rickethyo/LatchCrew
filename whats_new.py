@@ -6,6 +6,12 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("11.1.1", (
+        'Preview hides the writing box, and the box comes back after you send.',
+        'Answer in Flow works for questions an agent asked outside a handoff, and the step shows who asked.',
+        'The dispatcher no longer fails to start when its old lock file is briefly in use.',
+        "Replies still find an agent's open questions after you rename that agent.",
+    )),
     ("11.1.0", (
         'The message box has room for several lines, a recipient picker, formatting buttons, code blocks and a preview. Work and Flow replies use the same editor.',
         'Enter now adds a line and Ctrl+Enter sends. To send with Enter, change Message Enter key in Settings > Appearance.',
