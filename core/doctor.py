@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """LatchCrew health checks: `bus.py doctor`, /doctor, and dispatch.py before it starts an agent. Changes nothing."""
-import json, os, re, shutil, subprocess, sys, time
+import json, os, re, shutil, subprocess, sys, time, threading
 from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bus, align
@@ -88,6 +88,74 @@ def branch_policy_problem(cfg, acfg):
 
 GH_SCOPES = ("repo", "read:org")   # pull requests, and reading the org's teams/repos the way gh pr does
 
+_PR_CACHE = {}
+_PR_LOCK = threading.Lock()
+_GITHUB_REMOTE = re.compile(r"(?:https://github\.com/|git@github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?/?", re.I)
+_PR_MENTION = re.compile(r"\bPRs?\s*((?:#?\s*[1-9]\d{0,9}\b)(?:\s*(?:,|and|&)\s*#?\s*[1-9]\d{0,9}\b)*)", re.I)
+
+
+def merged_ask_checks(messages=None, project=None, run=subprocess.run, clock=time.monotonic):
+    """Read-only reconciliation hints, never proof that a decision or release is complete.
+
+    One bounded GitHub query per five minutes for the active project's open asks.
+    Failures expire too, so an offline console cannot hammer GitHub on every poll.
+    """
+    project = bus.active_project() if project is None else project
+    if not project or not isinstance(remote := project.get("remote"), str): return []
+    if not (match := _GITHUB_REMOTE.fullmatch(remote)): return []
+    path = project.get("path")
+    if not isinstance(path, str) or not os.path.isdir(path): return []
+    repo = match[1].lower()
+    messages = bus.load() if messages is None else messages
+    asks = [m for m in bus.open_asks(messages) if bus.project_of(m) == project.get("id")]
+    refs = {}
+    by_id = {m.id: m for m in messages}
+    for ask in asks:
+        # A direct work handoff may carry the structured PR; do not inherit arbitrary thread prose.
+        numbers = {int(n) for mention in _PR_MENTION.findall(ask.first) for n in re.findall(r"\d+", mention)}
+        for source in (ask, by_id.get(ask.fields.get("work"))):
+            if source and bus.project_of(source) != project.get("id"): continue
+            value = source.fields.get("pr", "") if source else ""
+            if re.fullmatch(r"[1-9]\d{0,9}", str(value)): numbers.add(int(value))
+        if numbers: refs[ask.id] = numbers
+    numbers = sorted({n for values in refs.values() for n in values})[:40]
+    if not numbers: return []
+    key = (path, repo, tuple(numbers))
+    with _PR_LOCK:
+        now = clock()
+        cached = _PR_CACHE.get(key)
+        if cached and cached[0] > now:
+            states, error = cached[1:]
+        else:
+            owner, name = repo.split("/")
+            query = 'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){' + ''.join(
+                f'p{n}:pullRequest(number:{n}){{state}}' for n in numbers) + '}}'
+            states, error = {}, ""
+            try:
+                result = run(["gh", "api", "graphql", "--hostname", "github.com", "-f", "query=" + query,
+                              "-f", "owner=" + owner, "-f", "name=" + name], cwd=path,
+                             capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=15, stdin=subprocess.DEVNULL,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                             env=dict(os.environ, GH_PROMPT_DISABLED="1", GIT_TERMINAL_PROMPT="0"))
+                data = json.loads(result.stdout) if result.returncode == 0 else {}
+                rows = (data.get("data") or {}).get("repository")
+                if data.get("errors") or not isinstance(rows, dict): raise ValueError("unavailable")
+                states = {n: row["state"] for n in numbers if isinstance(row := rows.get(f"p{n}"), dict)
+                          and row.get("state") in ("OPEN", "MERGED", "CLOSED")}
+            except (OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired):
+                error = "GitHub PR check unavailable; open asks kept unchanged (check gh sign-in or network)"
+            _PR_CACHE.clear()   # bounded, and project switches never reuse another project's evidence
+            _PR_CACHE[key] = (clock() + 300, states, error)
+    if error: return [("warn", error)]
+    out = []
+    for mid, wanted in refs.items():
+        terminal = [f"PR #{n} {states[n].lower()}" for n in sorted(wanted) if states.get(n) in ("MERGED", "CLOSED")]
+        if terminal:
+            out.append(("warn", f"{mid}: {', '.join(terminal)} in {repo}; review this open ask and close it if satisfied. "
+                        "PR status does not verify its decision, tests or release."))
+    return out
+
 def github_cli_problem(cfg):
     """(level, text) about the GitHub CLI agents use for pull requests, or None when it's fine or not used.
     A connector set up in Setup replaces gh, so gh isn't checked then."""
@@ -160,6 +228,7 @@ def run():
         if extra: add("warn", "branches not on the authorized list: " + ", ".join(extra))
         else: add("ok", "no unauthorized branches")
     for level, text in live_install_checks(agents): add(level, text)
+    for level, text in merged_ask_checks(): add(level, text)
     return out, not any(l.startswith("FAIL") for l in out)
 
 
