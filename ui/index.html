@@ -370,7 +370,7 @@
 
         <!-- Calm Composer Dock anchored in Work Column -->
         <div class="composer-dock">
-          <div class="quick-bar">
+          <details class="composer-shortcuts"><summary>Bus shortcuts</summary><div class="quick-bar">
             <span class="quick-mentions" id="quick-mentions"></span>
             <button type="button" class="quick-chip" data-insert="!fyi @">!fyi</button>
             <button type="button" class="quick-chip" data-insert="@all " title="Ask every agent and wake them">@all</button>
@@ -382,22 +382,27 @@
               <kbd>Ctrl+P</kbd> Command · <kbd>Ctrl+K</kbd> Search · <kbd>F2</kbd> Approve
             </span>
           </div>
+          </details>
           <div class="attach-tray" id="attach-tray" hidden></div>
           <div class="composer-broadcast-warn" id="composer-broadcast-warn" role="alert" hidden></div>
           <div class="composer-suggest" id="composer-suggest" role="listbox" aria-label="Command and mention suggestions" hidden></div>
           <form class="composer-form" id="composer-form">
-            <button type="button" class="btn btn-ghost attach-btn" id="btn-attach" title="Attach images, audio, video or documents (up to 5, 10 MB each)" aria-label="Attach files">📎</button>
             <div class="composer-input-wrap">
-              <span class="composer-mode-pill is-ask" id="composer-mode-pill" title="Message routing preview">ASK · All</span>
+              <div class="composer-address"><label>To <select id="composer-recipient" aria-label="Message recipient"><option value="">Crew</option></select></label>
+              <span class="composer-mode-pill is-ask" id="composer-mode-pill" title="Message routing preview">ASK · All</span></div>
               <textarea
                 id="cmd-input"
-                rows="1"
+                rows="3"
                 aria-label="Send command or message to LatchCrew"
-                placeholder="Message all · @agent ask · !fyi @agent note · /approve @agent merge PR 42 · /t 6 agent"
+                placeholder="Write a message… @ mentions someone; / opens commands."
                 autocomplete="off"
               ></textarea>
             </div>
-            <button type="submit" class="btn btn-primary" id="btn-send">Send ↵</button>
+            <div class="composer-footer">
+            <button type="button" class="btn btn-ghost attach-btn" id="btn-attach" title="Attach images, audio, video or documents (up to 5, 10 MB each)" aria-label="Attach files">📎 Attach</button>
+              <span class="composer-key-hint" data-composer-key-hint>Enter for a new line · Ctrl+Enter to send</span>
+              <button type="submit" class="btn btn-primary" id="btn-send">Send</button>
+            </div>
           </form>
         </div>
       </section>
@@ -496,7 +501,7 @@
               </div>
               <div class="insp-broadcast-warn" id="insp-broadcast-warn" role="alert" hidden></div>
               <form class="insp-composer-form" id="insp-composer-form">
-                <textarea id="insp-composer-input" rows="1" class="insp-composer-input" aria-label="Reply in selected work item" placeholder="Reply in this work item…" autocomplete="off"></textarea>
+                <textarea id="insp-composer-input" rows="3" class="insp-composer-input" aria-label="Reply in selected work item" placeholder="Reply in this work item…" autocomplete="off"></textarea>
                 <button type="submit" class="btn btn-primary btn-xs" id="btn-insp-send">Send <kbd class="kbd-inline">Ctrl↵</kbd></button>
               </form>
             </div>
@@ -513,7 +518,7 @@
               <span class="flow-to" id="flow-to"></span>
             </div>
             <div class="insp-composer-form">
-              <textarea id="flow-input" rows="1" class="insp-composer-input" aria-label="Write about this step" autocomplete="off"></textarea>
+              <textarea id="flow-input" rows="3" class="insp-composer-input" aria-label="Write about this step" autocomplete="off"></textarea>
               <button type="submit" class="btn btn-primary btn-xs" id="flow-send">Send <kbd class="kbd-inline">Ctrl↵</kbd></button>
             </div>
           </form>
@@ -696,6 +701,7 @@
             </label>
             <div class="theme-swatch-grid" id="theme-swatch-grid" role="radiogroup" aria-label="Visual theme gallery"></div>
             <h4 class="settings-subtitle">Workspace &amp; Readability</h4>
+            <label class="settings-row"><span class="settings-row-text"><span class="settings-label">Message Enter key</span><span class="settings-help">Applies to messages and replies. Ctrl+Enter always sends; Shift+Enter always adds a line.</span></span><select id="composer-enter-select" class="form-control settings-control" aria-label="Message Enter key"><option value="newline">Enter adds a line</option><option value="send">Enter sends</option></select></label>
             <label class="settings-row">
               <span class="settings-row-text"><span class="settings-label">Layout density</span>
                 <span class="settings-help">Compact fits more messages and agent telemetry on smaller screens.</span></span>
@@ -1092,6 +1098,7 @@
   <script src="sync-progress.js"></script>
   <script src="flow.js"></script>
   <script src="overview.js"></script>
+  <script src="composer.js"></script>
   <script src="app.js"></script>
   <script src="projects.js"></script>
 </body>
