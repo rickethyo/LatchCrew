@@ -6,6 +6,10 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("11.0.1", (
+        'Doctor rechecks health every five minutes while LatchCrew is open.',
+        'Open asks referencing merged or closed pull requests are flagged for review using GitHub CLI, with cached checks and clear offline warnings.',
+    )),
     ("11.0.0", (
         'LatchCrew opens on a new Projects tab. Each project has one row with its goal, latest milestone, next action and running version.',
         'Needs you lists the decisions, approvals and deployments from every project that wait for you.',
