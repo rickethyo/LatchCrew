@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("11.0.2", (
+        'Restores XP Luna with beige panels, Tahoma text, raised buttons and classic Windows-style tabs throughout the workspace.',
+    )),
     ("11.0.1", (
         'Doctor rechecks health every five minutes while LatchCrew is open.',
         'Open asks referencing merged or closed pull requests are flagged for review using GitHub CLI, with cached checks and clear offline warnings.',
