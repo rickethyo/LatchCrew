@@ -1,5 +1,10 @@
 # LatchCrew
 
+Doctor rechecks health every five minutes while the console is open. It uses the signed-in GitHub CLI
+to flag open asks referencing merged or closed PRs in the active project. Checks run in the background,
+are cached for five minutes, and leave questions open for an explicit decision. Network or sign-in
+failures appear as warnings and do not change task status. Run `/doctor` to recheck health manually.
+
 LatchCrew is a Windows desktop console for coordinating local CLI agents through a shared file-based bus. It includes agent setup, explicit approvals, per-session read receipts, task handoffs, and TurnHub-styled Mardi Gras, Christmas, and Graphite Dark themes alongside Mica Light and Windows XP Luna.
 
 ## Development

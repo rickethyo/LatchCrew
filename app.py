@@ -138,6 +138,8 @@ def start_services(bridge, bus_dir, logger):
     if hasattr(bridge, "ensure_local_mods_baseline"):
         bridge.ensure_local_mods_baseline()
     bridge.start_doctor()
+    if hasattr(bridge, "start_doctor_schedule"):
+        bridge.start_doctor_schedule()
     bridge.check_updates()
     if hasattr(bridge, "start_update_schedule"):
         bridge.start_update_schedule()   # then once an hour while the console stays open
@@ -192,7 +194,11 @@ def run_window(args, bus_dir, instance, logger):
     start_kwargs = {"gui": "edgechromium", "debug": args.debug}
     if icon_path.is_file():
         start_kwargs["icon"] = str(icon_path)
-    webview.start(**start_kwargs)
+    try:
+        webview.start(**start_kwargs)
+    finally:
+        if hasattr(bridge, "stop_doctor_schedule"):
+            bridge.stop_doctor_schedule()
     return 0
 
 

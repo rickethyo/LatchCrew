@@ -90,6 +90,7 @@ class BusBridge:
         self._doctor_lines: list[str] = []
         self._doctor_running = False
         self._doctor_ran = False
+        self._doctor_timer = None
         self._agy_text: dict[tuple, str] = {}
         self._st = types.SimpleNamespace(topic=None, mute=set(), full=False)
         self._usage = agent_usage.UsageTracker()
@@ -1966,9 +1967,10 @@ class BusBridge:
             return {**result, "output": text}
 
     def start_doctor(self) -> dict:
-        if self._doctor_running:
-            return {"started": False}
-        self._doctor_running = True
+        with self._lock:
+            if self._doctor_running:
+                return {"started": False}
+            self._doctor_running = True
 
         def _work():
             try:
@@ -1982,6 +1984,23 @@ class BusBridge:
 
         threading.Thread(target=_work, daemon=True).start()
         return {"started": True}
+
+    def start_doctor_schedule(self, interval: float = 300):
+        """Recheck health and stale PR asks every five minutes while the console is open."""
+        with self._lock:
+            if self.readonly or self._doctor_timer is not None: return
+            stop = threading.Event()
+            self._doctor_timer = stop
+        def loop():
+            while not stop.wait(interval):
+                self.start_doctor()
+        threading.Thread(target=loop, daemon=True, name="latchcrew-doctor-check").start()
+
+    def stop_doctor_schedule(self):
+        with self._lock:
+            if self._doctor_timer is not None:
+                self._doctor_timer.set()
+                self._doctor_timer = None
 
     def toggle_dispatcher_pause(self) -> dict:
         if self.readonly:

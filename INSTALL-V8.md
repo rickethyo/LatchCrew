@@ -64,6 +64,9 @@ Permission levels for agents running unattended:
 **Experimental agents.** Setup can also add **GitHub Copilot CLI** (letter P) and **Grok Build** (letter X). They aren't
 part of a new crew unless you press **+ Add**, they start turned off, and the main view hides them until you turn them on.
 An agent you remove or turn off also drops out of Doctor and Needs you, including any old usage-limit pause.
+Doctor runs at startup and every five minutes while the console is open. With GitHub CLI signed in,
+it checks PRs mentioned by open asks in the active project and flags merged or closed PRs for review.
+It keeps asks open until someone explicitly closes them; a merge alone does not settle every decision.
 Copilot installs with WinGet (`GitHub.Copilot`), needs a Copilot subscription and signs in with `copilot login`. Grok
 isn't on WinGet: **Install** runs xAI's own PowerShell installer in a visible window, and **Sign in** runs `grok login`.
 Neither has been tried unattended with LatchCrew yet, so expect rough edges.

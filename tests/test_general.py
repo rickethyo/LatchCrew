@@ -161,15 +161,16 @@ class StartServicesTests(unittest.TestCase):
         class Fake:
             def launch_dispatcher(self): calls.append("dispatcher"); return {"ok": True}
             def start_doctor(self): calls.append("doctor")
+            def start_doctor_schedule(self): calls.append("doctor-schedule")
             def check_updates(self): calls.append("updates")
 
         with tempfile.TemporaryDirectory() as folder:
             app.start_services(Fake(), folder, None)
-            self.assertEqual(calls, ["doctor", "updates"])
+            self.assertEqual(calls, ["doctor", "doctor-schedule", "updates"])
             (Path(folder) / "agents.json").write_text("{}")
             calls.clear()
             app.start_services(Fake(), folder, None)
-            self.assertEqual(calls, ["dispatcher", "doctor", "updates"])
+            self.assertEqual(calls, ["dispatcher", "doctor", "doctor-schedule", "updates"])
 
 
 CORE = Path(__file__).resolve().parents[1] / "core"
