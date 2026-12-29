@@ -6,6 +6,11 @@ import json
 from pathlib import Path
 
 CHANGES = (
+    ("11.1.0", (
+        'The message box has room for several lines, a recipient picker, formatting buttons, code blocks and a preview. Work and Flow replies use the same editor.',
+        'Enter now adds a line and Ctrl+Enter sends. To send with Enter, change Message Enter key in Settings > Appearance.',
+        'A message that fails to send keeps its text and attachments, and pasted code is never run as bus commands.',
+    )),
     ("11.0.2", (
         'Restores XP Luna with beige panels, Tahoma text, raised buttons and classic Windows-style tabs throughout the workspace.',
     )),
