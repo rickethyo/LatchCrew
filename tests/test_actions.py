@@ -12,6 +12,16 @@ from pathlib import Path
 DESKTOP_DIR = Path(__file__).resolve().parent.parent
 
 
+class ShippedCopyTests(unittest.TestCase):
+    def test_root_and_core_copies_match(self):
+        """build_exe.py copies root files over core/ ones, so a fix made only in core/ would never ship."""
+        for source in sorted((DESKTOP_DIR / "core").iterdir()):
+            root = DESKTOP_DIR / source.name
+            if source.is_file() and root.is_file():
+                with self.subTest(source.name):
+                    self.assertEqual(root.read_text(encoding="utf-8"), source.read_text(encoding="utf-8"))
+
+
 class ActionTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="busact-"))
