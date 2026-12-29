@@ -412,13 +412,17 @@ def own_lock():
     """True when this process wrote dispatch.lock."""
     return bus.rd(LOCK).split()[:1] == [str(os.getpid())]
 
+def drop_stale_lock():
+    """Remove a lock left over from a run that was closed. Asks again who holds it on every try."""
+    if lock_pid(): sys.exit("dispatcher already running")
+    with contextlib.suppress(FileNotFoundError): os.remove(LOCK)
+
 def take_lock():
     me = os.getpid()
     for _ in range(2):
-        try: bus.wr(LOCK, f"{me} {started(me) or ''}".strip(), exclusive=True); return
-        except FileExistsError:
-            if lock_pid(): sys.exit("dispatcher already running")
-            with contextlib.suppress(FileNotFoundError): os.remove(LOCK)   # left over from a run that was closed
+        # The window that starts the dispatcher reads this file while it waits, and Windows won't delete a file being read.
+        try: bus.patiently(lambda: bus.wr(LOCK, f"{me} {started(me) or ''}".strip(), exclusive=True)); return
+        except FileExistsError: bus.patiently(drop_stale_lock)
     sys.exit("could not take dispatch.lock")
 
 RUNNING = {}

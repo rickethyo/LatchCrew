@@ -59,21 +59,29 @@
       });
     }
     tools.append(language);
-    const toggle = button("Preview", "Preview message", () => {
-      preview.hidden = !preview.hidden;
-      input.hidden = !preview.hidden;
-      toggle.textContent = preview.hidden ? "Preview" : "Edit";
-      toggle.title = preview.hidden ? "Preview message" : "Edit message";
+    let previewed = "";
+    function draw() {
+      previewed = input.value;
+      preview.innerHTML = previewed ? render(previewed) : "<span class=\"composer-empty\">Nothing to preview yet.</span>";
+      wirePreview(preview);
+    }
+    function show(on) {
+      preview.hidden = !on; input.hidden = on;
+      toggle.textContent = on ? "Edit" : "Preview";
+      toggle.title = on ? "Edit message" : "Preview message";
       toggle.setAttribute("aria-label", toggle.title);
-      toggle.setAttribute("aria-pressed", String(!preview.hidden)); refresh(input);
+      toggle.setAttribute("aria-pressed", String(on));
+      if (on) draw();
+    }
+    const toggle = button("Preview", "Preview message", () => {
+      show(preview.hidden);
       if (preview.hidden) input.focus();
     }); toggle.setAttribute("aria-pressed", "false");
     input.after(tools, preview);
     editors.set(input, () => {
-      if (!preview.hidden) {
-        preview.innerHTML = input.value ? render(input.value) : "<span class=\"composer-empty\">Nothing to preview yet.</span>";
-        wirePreview(preview);
-      }
+      if (preview.hidden) return;
+      // The text was sent or cleared: bring the editor back, so there is somewhere to type.
+      if (previewed && !input.value) show(false); else draw();
     });
     input.addEventListener("input", () => { selection = null; refresh(input); });
   }

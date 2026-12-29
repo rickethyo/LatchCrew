@@ -152,7 +152,7 @@
     const need = boxes().filter((b) => b.state === "you");
     const elsewhere = data.runs.filter((r) => r.state === "you" && r.id !== runId);
     const fresh = data.runs.reduce((n, r) => n + r.new, 0);
-    const text = (b) => b.asks.length ? `${nameOf(b.who)} asks you something.` : `${b.title} is ready for you.`;
+    const text = (b) => b.asks.length ? `${nameOf(replyTo(b, null, "answer"))} asks you something.` : `${b.title} is ready for you.`;
     const parts = need.length
       ? [`<b class="flow-needs">${esc(text(need[0]))}</b><button type="button" class="mini-btn flow-look" data-look="${esc(need[0].key)}">Look at it</button>`,
         need.length > 1 ? `<span>${need.length - 1} more in this run.</span>` : ""]
@@ -182,12 +182,12 @@
     const live = b.state === "live" && b.rounds.length;
     const label = b.waitingOn.length && b.state !== "you" ? `Waiting on ${b.waitingOn.map(nameOf).join(", ")}` : b.label;
     const from = before.length ? ` After ${before.join(" and ")}.` : "";
-    const aria = `${b.title.replace(/[.:;,]+$/, "")}. ${nameOf(b.who)}: ${label}.${n > 1 ? ` Round ${n}.` : ""}${b.new ? ` ${plural(b.new, "new message")}.` : ""}${from}`;
+    const aria = `${b.title.replace(/[.:;,]+$/, "")}. ${nameOf(faceOf(b))}: ${label}.${n > 1 ? ` Round ${n}.` : ""}${b.new ? ` ${plural(b.new, "new message")}.` : ""}${from}`;
     const cls = [`flow-box is-${b.state}`, b.key === boxKey ? "active" : "", b.rounds.length > 1 ? "is-stacked" : "",
-      filter && filter !== nameOf(b.who) ? "is-dim" : ""].join(" ");
+      filter && filter !== nameOf(faceOf(b)) ? "is-dim" : ""].join(" ");
     return `<button type="button" class="${cls}" data-box="${esc(b.key)}" tabindex="${b.key === boxKey ? 0 : -1}" aria-pressed="${b.key === boxKey}" aria-label="${esc(aria)}"${style}>
       <span class="flow-box-head">${icon(b.state)}<b title="${esc(b.title)}">${esc(b.title)}</b></span>
-      <span class="flow-box-who">${avatar(b.who)}<span>${esc(nameOf(b.who))}</span><span class="flow-state is-${b.state}">${esc(label)}${live ? ` <span data-since="${esc(lastStart(b))}"></span>` : ""}</span>${n > 1 ? `<span class="flow-rounds">round ${n}</span>` : ""}</span>
+      <span class="flow-box-who">${avatar(faceOf(b))}<span>${esc(nameOf(faceOf(b)))}</span><span class="flow-state is-${b.state}">${esc(label)}${live ? ` <span data-since="${esc(lastStart(b))}"></span>` : ""}</span>${n > 1 ? `<span class="flow-rounds">round ${n}</span>` : ""}</span>
       <span class="flow-box-line">${esc(b.line)}</span>${before.length ? `<span class="flow-after">After ${esc(before.join(", "))}</span>` : ""}
       ${b.new ? `<span class="flow-new">${b.new} new</span>` : ""}
     </button>`;
@@ -294,7 +294,7 @@
       b.role !== "merge" && lane.branch && copyPill(lane.branch),
       b.claims.length && `<span class="insp-meta-pill" title="${esc(b.claims.join(", "))}">${esc(plural(b.claims.length, "claim"))}</span>`].filter(Boolean).join("");
     head.innerHTML = `<div class="insp-title">${esc(b.title)}</div>
-      <div class="flow-box-who">${avatar(b.who)}<span>${esc(nameOf(b.who))}</span>${icon(b.state)}<span class="flow-state is-${b.state}">${esc(b.label)}</span></div>
+      <div class="flow-box-who">${avatar(faceOf(b))}<span>${esc(nameOf(faceOf(b)))}</span>${icon(b.state)}<span class="flow-state is-${b.state}">${esc(b.label)}</span></div>
       ${chips ? `<div class="insp-chips">${chips}</div>` : ""}`;
     body.dataset.box = b.key;
     body.innerHTML = b.role === "merge" ? mergeHtml(b, lane) : roundsHtml(b);
@@ -360,14 +360,28 @@
   }
 
   // ---- replies ----
+  /** Who a reply goes to. Never the owner: a question asked outside a handoff sits in the owner's own box. */
+  function replyTo(b, lane, kind) {
+    const agent = (x) => x && x !== "R" ? x : "";
+    const ask = data.messages[b.asks[b.asks.length - 1]];
+    const asker = agent(ask && ask.letter);
+    if (kind === "answer" && asker) return asker;
+    if (b.role === "merge") return author(lane);
+    const round = b.rounds.slice().reverse().find((r) => agent(r.from));
+    return agent(b.who) || asker || (round ? round.from : "");
+  }
+
+  /** Who a step shows: the agent asking, when the question sits in the owner's own box. */
+  const faceOf = (b) => b.who === "R" && b.asks.length ? replyTo(b, null, "answer") || b.who : b.who;
+
   function syncForm(b, lane) {
     const form = $("flow-form"), input = $("flow-input");
-    const to = b.role === "merge" ? author(lane) : b.who;
-    form.hidden = !to;
-    if (!to) return;
     const options = b.asks.length ? ["answer", "ask", "fyi"] : ["ask", "fyi"];
     let kind = kinds.get(b.key);
     if (!options.includes(kind)) kind = options[0];
+    const to = replyTo(b, lane, kind);
+    form.hidden = !to;
+    if (!to) return;
     const words = { answer: "Answer", ask: "Ask", fyi: "Note" };
     $("flow-kinds").innerHTML = options.map((k) =>
       `<button type="button" class="insp-seg-btn${k === kind ? " active" : ""}" data-kind="${k}" aria-pressed="${k === kind}">${words[k]}</button>`).join("");
